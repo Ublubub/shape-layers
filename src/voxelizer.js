@@ -146,13 +146,17 @@ export function voxelize(job, onProgress) {
 
   // Joined shapes (roofs) use their outer solid; their cavities are applied after all
   // shapes, and only carve material owned by joined shapes.
+  const partNames = Array.isArray(job.parts) ? job.parts : [];
+  const partCount = Math.max(1, partNames.length) + 1;
   const shapes = job.shapes.map((s) => {
     const parts = makeParts(s.type, s.params);
     if (!parts) return null;
     const joined = !!(s.join && s.add);
     const hasInner = s.add && Number.isInteger(s.innerMat) && s.innerMat >= 0 && s.innerMat !== s.mat && !!parts.inner;
+    const partIdx = Number.isInteger(s.part) && s.part > 0 ? Math.min(255, s.part) : 1;
     return {
       ...s,
+      partIdx,
       joined,
       test: joined ? parts.outer : makeTest(s.type, s.params),
       cavity: joined ? parts.cavity || null : null,
@@ -163,14 +167,16 @@ export function voxelize(job, onProgress) {
   const kind = new Uint8Array(total);
   const mat = new Uint8Array(total);
   const meta = new Uint16Array(total); // stair mask, or index into `custom` for stamp blocks
+  const part = new Uint8Array(total);  // 1-indexed architectural part / group id (0 = air)
   const counts = new Float64Array(Math.max(1, opt.materialCount));
+  const partCounts = new Float64Array(Math.max(2, Math.min(256, partCount)));
   const oct = new Int32Array(8);
 
   // sample fractions along one axis, per octant half
   const fr = [[], []];
   for (let h = 0; h < 2; h++) for (let a = 0; a < q; a++) fr[h].push(h * 0.5 + ((a + 0.5) / q) * 0.5);
 
-  const rowShapes = [], active = [], usedMats = [];
+  const rowShapes = [], active = [], usedMats = [], usedParts = [];
 
   for (let j = 0; j < H; j++) {
     const y0 = oy + j * cy, y1 = y0 + cy;
@@ -191,9 +197,11 @@ export function voxelize(job, onProgress) {
           if (!hasAdd) continue;
 
           usedMats.length = 0;
+          usedParts.length = 0;
           for (const s of active) if (s.add) {
             counts[s.mat] = 0; usedMats.push(s.mat);
             if (s.inner) { counts[s.innerMat] = 0; usedMats.push(s.innerMat); }
+            if (s.partIdx < partCounts.length) { partCounts[s.partIdx] = 0; usedParts.push(s.partIdx); }
           }
           oct.fill(0);
 
@@ -205,7 +213,7 @@ export function voxelize(job, onProgress) {
                 const pz = z0 + fz * cz;
                 for (const fx of fr[hx]) {
                   const px = x0 + fx * cx;
-                  let occ = false, owner = 0, ownerJoined = false, inCavity = false;
+                  let occ = false, owner = 0, ownerPart = 1, ownerJoined = false, inCavity = false;
                   for (let n = 0; n < active.length; n++) {
                     const s = active[n], m = s.inv;
                     const lx = m[0] * px + m[4] * py + m[8] * pz + m[12];
@@ -215,13 +223,18 @@ export function voxelize(job, onProgress) {
                       if (s.add) {
                         occ = true;
                         owner = (s.inner && s.inner(lx, ly, lz)) ? s.innerMat : s.mat;
+                        ownerPart = s.partIdx;
                         ownerJoined = s.joined;
                       } else occ = false;
                     }
                     if (s.cavity && !inCavity && s.cavity(lx, ly, lz)) inCavity = true;
                   }
                   if (occ && ownerJoined && inCavity) occ = false;
-                  if (occ) { oct[bit]++; counts[owner]++; }
+                  if (occ) {
+                    oct[bit]++;
+                    counts[owner]++;
+                    if (ownerPart < partCounts.length) partCounts[ownerPart]++;
+                  }
                 }
               }
             }
@@ -229,6 +242,8 @@ export function voxelize(job, onProgress) {
 
           let best = usedMats[0], bc = -1;
           for (const mi of usedMats) if (counts[mi] > bc) { bc = counts[mi]; best = mi; }
+          let bestPart = usedParts[0] || 1, bpc = -1;
+          for (const pi of usedParts) if (partCounts[pi] > bpc) { bpc = partCounts[pi]; bestPart = pi; }
 
           let mask = 0;
           for (let b = 0; b < 8; b++) if (oct[b] >= need) mask |= 1 << b;
@@ -239,6 +254,7 @@ export function voxelize(job, onProgress) {
             const idx = i + k * W + j * W * D;
             kind[idx] = kd;
             mat[idx] = best;
+            part[idx] = bestPart;
             if (kd === STAIR) meta[idx] = mask;
           }
         }
@@ -247,22 +263,27 @@ export function voxelize(job, onProgress) {
     if (onProgress && (j & 3) === 0) onProgress((j + 1) / H);
   }
 
-  if (opt.hollow) hollowOut(kind, W, H, D);
+  if (opt.hollow) {
+    hollowOut(kind, W, H, D);
+    for (let idx = 0; idx < total; idx++) if (!kind[idx]) part[idx] = 0;
+  }
   // stamps: exact blocks pasted on top of everything ([cellIndex, paletteIndex] pairs)
   const custom = job.custom || [];
   const cells = job.stampCells || [];
+  const stampParts = job.stampParts || null;
   for (let n = 0; n + 1 < cells.length; n += 2) {
     const idx = cells[n];
     if (idx < 0 || idx >= total) continue;
     const pi = cells[n + 1];
     const st = custom[pi];
     if (st === 'minecraft:air' || st === 'minecraft:cave_air') {
-      kind[idx] = AIR; meta[idx] = 0; mat[idx] = 0;
+      kind[idx] = AIR; meta[idx] = 0; mat[idx] = 0; part[idx] = 0;
     } else {
       kind[idx] = CUSTOM; meta[idx] = pi; mat[idx] = 0;
+      part[idx] = stampParts ? (stampParts[n >> 1] || 1) : (part[idx] || 1);
     }
   }
-  return { W, H, D, kind, mat, meta, custom };
+  return { W, H, D, kind, mat, meta, custom, part, parts: partNames };
 }
 
 function decide(mask, lo, hi, needHalf, opt, canStair) {

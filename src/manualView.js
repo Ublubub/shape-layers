@@ -1,0 +1,804 @@
+// Interactive 3 · Layers Build Manual controller:
+//   - 4 instruction styles: Split (2D + 3D), 2D Blueprint (+ sections), 3D Build-Up, LEGO Step Booklet
+//   - Part & Phase workflow: Whole Build, Build Order (cumulative phases), Isolate Part (+ ghost context)
+//   - Auto-grouped repeated layers (Repeat ×N), ground-up timelapse Play, clickable block spotlighting
+//   - Printable Building Manual with isometric ground-up illustrations + top-down blueprints + parts boxes
+
+import { BLOCKS } from './blocks.js';
+import { stateColor } from './blockstates.js';
+import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
+import { Manual3DView } from './blockView.js';
+import { computePartStats, buildManualSteps } from './manual.js';
+import { stacks } from './exporters.js';
+
+const $ = (id) => document.getElementById(id);
+
+const PRESET_TO_ROT = { se: 0, sw: 1, nw: 2, ne: 3, top: 0 };
+
+function escHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export class ManualView {
+  constructor({ onLayerChange = null, onBuiltChange = null, getBuilt = () => new Set(), getSummary = () => null } = {}) {
+    this.onLayerChange = onLayerChange;
+    this.onBuiltChange = onBuiltChange;
+    this.getBuilt = getBuilt;
+    this.getSummary = getSummary;
+
+    this.v = null;
+    this.active = false;
+    this.viewMode = 'split'; // 'split' | '2d' | '3d' | 'booklet'
+    this.partMode = 'all';   // 'all' | 'phase' | 'isolate'
+    this.partIndex = 1;      // 1-indexed part ID when partMode !== 'all'
+    this.showContext = true;
+    this.groupIdentical = true;
+    this.showCounts = true;
+    this.highlightKey = null;
+    this.cameraPreset = 'se';
+    this.colorMode = 'material';
+
+    this.partStats = [];
+    this.stepPlan = { steps: [], totalActiveBlocks: 0, yMin: 0, yMax: 0 };
+    this.stepIdx = 0;
+    this.layer = 0;
+    this.playTimer = 0;
+    this.bookletObserver = null;
+
+    this.layerView = new LayerView($('layer-canvas'), $('tooltip'), {
+      onHoverCell: (cell) => {
+        if (this.viewMode === 'split' && this.view3d) this.view3d.setHoverCell(cell);
+      },
+    });
+    this.view3d = new Manual3DView($('manual-3d-canvas'), {
+      onHoverCell: (hit, e) => this._on3DHover(hit, e),
+    });
+
+    this._bindUI();
+    this._applyViewModeUI();
+  }
+
+  get filter() {
+    if (!this.v || this.partMode === 'all' || this.partStats.length <= 1) return null;
+    return { mode: this.partMode, partIndex: this.partIndex, showContext: this.showContext };
+  }
+
+  get currentStep() {
+    if (!this.stepPlan.steps.length) return null;
+    return this.stepPlan.steps[Math.max(0, Math.min(this.stepPlan.steps.length - 1, this.stepIdx))];
+  }
+
+  get focusBox() {
+    if (this.partMode === 'isolate' && this.partStats.length > 1) {
+      return this.partStats.find((p) => p.partIndex === this.partIndex) || null;
+    }
+    return null;
+  }
+
+  get mode2D() { return this.layerView.mode; }
+  get slice2D() { return this.layerView.slice; }
+
+  _bindUI() {
+    // 4 instruction modes
+    document.querySelectorAll('#manual-modes button').forEach((b) => {
+      b.onclick = () => this.setViewMode(b.dataset.mview);
+    });
+
+    // Part / phase mode selector
+    document.querySelectorAll('#manual-part-mode button').forEach((b) => {
+      b.onclick = () => this.setPartMode(b.dataset.pmode);
+    });
+
+    const ghostCtx = $('manual-ghost-ctx');
+    if (ghostCtx) {
+      ghostCtx.onchange = (e) => {
+        this.showContext = e.target.checked;
+        this._refreshVisuals();
+      };
+    }
+
+    // 2D section mode (Top / Front / Side)
+    document.querySelectorAll('#section-mode button').forEach((b) => {
+      b.onclick = () => this.setSectionMode(b.dataset.mode);
+    });
+    $('slice-slider').addEventListener('input', (e) => this.setSlice(+e.target.value));
+    $('slice-down').onclick = () => this.setSlice(this.layerView.slice[this.layerView.mode] - 1);
+    $('slice-up').onclick = () => this.setSlice(this.layerView.slice[this.layerView.mode] + 1);
+
+    // Camera angle presets (rotate both live 3D and booklet isometric views)
+    document.querySelectorAll('#manual-angles button').forEach((b) => {
+      b.onclick = () => this.setCameraPreset(b.dataset.angle);
+    });
+
+    // Toggles
+    $('manual-group-chk').onchange = (e) => {
+      this.groupIdentical = e.target.checked;
+      this._rebuildSteps(this.layer);
+      this._refreshAll();
+    };
+    $('manual-counts-chk').onchange = (e) => {
+      this.showCounts = e.target.checked;
+      this.layerView.setShowCounts(this.showCounts);
+      if (this.viewMode === 'booklet') this._renderBooklet();
+    };
+    $('manual-fit-btn').onclick = () => {
+      this.layerView.fit(this.focusBox);
+      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox);
+    };
+    $('manual-print-btn').onclick = () => this.printManual();
+
+    // Step navigation & timelapse play
+    $('manual-prev').onclick = () => this.stepBy(-1);
+    $('manual-next').onclick = () => this.stepBy(1);
+    $('manual-play').onclick = () => this.togglePlay();
+    $('manual-step-built').onclick = () => this.toggleCurrentStepBuilt();
+  }
+
+  _on3DHover(hit, e) {
+    const tip = $('manual-3d-tip');
+    if (!hit || !e) {
+      if (tip) tip.hidden = true;
+      if (this.viewMode === 'split') this.layerView.setHoverCell(null);
+      return;
+    }
+    if (tip) {
+      const r = $('manual-3d-pane').getBoundingClientRect();
+      tip.textContent = `${hit.label}  ·  x ${hit.x}, y ${hit.y}, z ${hit.z}` + (hit.partName ? `  [${hit.partName}]` : '');
+      tip.hidden = false;
+      tip.style.left = Math.min(r.width - 180, Math.max(8, e.clientX - r.left + 14)) + 'px';
+      tip.style.top = Math.min(r.height - 32, Math.max(8, e.clientY - r.top + 14)) + 'px';
+    }
+    if (this.viewMode === 'split') {
+      this.layerView.setHoverCell({ x: hit.x, y: hit.y, z: hit.z });
+    }
+  }
+
+  setActive(on) {
+    this.active = on;
+    if (!on) {
+      this.stopPlay();
+      this.view3d.stop();
+      return;
+    }
+    this._sync3DLoop();
+    requestAnimationFrame(() => {
+      this.layerView.resize();
+      this.view3d.resize();
+      if (this.viewMode === 'booklet') this._renderBooklet();
+    });
+  }
+
+  _sync3DLoop() {
+    if (this.active && (this.viewMode === 'split' || this.viewMode === '3d')) {
+      this.view3d.start();
+    } else {
+      this.view3d.stop();
+    }
+  }
+
+  applyTheme(light) {
+    this.view3d.applyTheme(light);
+    this.layerView.draw();
+    if (this.active && this.viewMode === 'booklet') this._renderBooklet();
+  }
+
+  setColorMode(m) {
+    this.colorMode = m;
+    this._sync3DStep();
+  }
+
+  setGhost(on) {
+    this.layerView.ghost = on;
+    this.layerView.draw();
+  }
+
+  setVoxels(v, refit = true) {
+    this.stopPlay();
+    this.v = v;
+    this.highlightKey = null;
+    if (!v) {
+      this.partStats = [];
+      this.stepPlan = { steps: [], totalActiveBlocks: 0, yMin: 0, yMax: 0 };
+      this.stepIdx = 0;
+      this.view3d.setVoxels(null);
+      this._renderPartsBar();
+      this._renderFooter();
+      if ($('manual-booklet')) $('manual-booklet').innerHTML = '';
+      return;
+    }
+    this.partStats = computePartStats(v);
+    if (this.partIndex > this.partStats.length || !this.partStats.some((p) => p.partIndex === this.partIndex)) {
+      this.partIndex = this.partStats.length ? this.partStats[0].partIndex : 1;
+    }
+    if (this.partStats.length <= 1 && this.partMode !== 'all') this.partMode = 'all';
+
+    this.layerView.setVoxels(v);
+    this.view3d.setVoxels(v, refit);
+    this._rebuildSteps(Math.min(this.layer, v.H - 1));
+    this._renderPartsBar();
+    this._refreshAll(refit);
+    this.updateSliceUI();
+  }
+
+  setLayer(y, { silent = false } = {}) {
+    if (!this.v) return;
+    this.layer = Math.max(0, Math.min(this.v.H - 1, y));
+    // Find the step covering `y` (or nearest step)
+    const steps = this.stepPlan.steps;
+    if (steps.length) {
+      let found = steps.findIndex((s) => this.layer >= s.yStart && this.layer <= s.yEnd);
+      if (found < 0) {
+        found = steps.findIndex((s) => s.yStart >= this.layer);
+        if (found < 0) found = steps.length - 1;
+      }
+      this.stepIdx = found;
+    }
+    this._refreshVisuals();
+    this._renderFooter();
+    if (!silent && this.onLayerChange) this.onLayerChange(this.layer);
+  }
+
+  setStepIndex(idx) {
+    const steps = this.stepPlan.steps;
+    if (!steps.length) return;
+    this.stepIdx = Math.max(0, Math.min(steps.length - 1, idx));
+    const st = steps[this.stepIdx];
+    this.layer = st.yStart;
+    this.highlightKey = null;
+    this._refreshVisuals();
+    this._renderFooter();
+    if (this.onLayerChange) this.onLayerChange(this.layer);
+  }
+
+  stepBy(delta) {
+    if (!this.stepPlan.steps.length) return;
+    this.setStepIndex(this.stepIdx + delta);
+  }
+
+  setViewMode(m) {
+    if (this.viewMode === m) return;
+    this.stopPlay();
+    this.viewMode = m;
+    if (m === 'split' && this.layerView.mode !== 'top') this.setSectionMode('top');
+    this._applyViewModeUI();
+    this._sync3DLoop();
+    requestAnimationFrame(() => {
+      if (m === 'split' || m === '2d') { this.layerView.resize(); this.layerView.fit(this.focusBox); }
+      if (m === 'split' || m === '3d') { this.view3d.resize(); this.view3d.setCameraPreset(this.cameraPreset, this.focusBox); }
+      if (m === 'booklet') this._renderBooklet();
+    });
+  }
+
+  _applyViewModeUI() {
+    document.querySelectorAll('#manual-modes button').forEach((b) => b.classList.toggle('active', b.dataset.mview === this.viewMode));
+    const body = $('manual-body');
+    if (body) body.dataset.layout = this.viewMode;
+    $('manual-2d-pane').hidden = !(this.viewMode === 'split' || this.viewMode === '2d');
+    $('manual-3d-pane').hidden = !(this.viewMode === 'split' || this.viewMode === '3d');
+    $('manual-booklet').hidden = this.viewMode !== 'booklet';
+    $('manual-footer').hidden = this.viewMode === 'booklet';
+    // Show 2D front/side section switcher in 2D mode; keep Split clean and focused on Top Blueprint
+    const secBar = $('section-bar');
+    if (secBar) secBar.hidden = this.viewMode !== '2d';
+    const angles = $('manual-angles');
+    if (angles) angles.hidden = this.viewMode === '2d';
+  }
+
+  setPartMode(mode) {
+    this.stopPlay();
+    this.partMode = mode;
+    if (mode !== 'all' && this.partStats.length && !this.partStats.some((p) => p.partIndex === this.partIndex)) {
+      this.partIndex = this.partStats[0].partIndex;
+    }
+    this.highlightKey = null;
+    this._rebuildSteps(0);
+    const st = this.currentStep;
+    if (st) this.layer = st.yStart;
+    this._renderPartsBar();
+    this._refreshAll(true);
+    if (st && this.onLayerChange) this.onLayerChange(this.layer);
+  }
+
+  selectPart(partIndex) {
+    this.stopPlay();
+    this.partIndex = partIndex;
+    if (this.partMode === 'all') this.partMode = 'phase';
+    this.highlightKey = null;
+    this._rebuildSteps(0);
+    const st = this.currentStep;
+    if (st) this.layer = st.yStart;
+    this._renderPartsBar();
+    this._refreshAll(true);
+    if (st && this.onLayerChange) this.onLayerChange(this.layer);
+  }
+
+  setCameraPreset(preset) {
+    this.cameraPreset = preset;
+    document.querySelectorAll('#manual-angles button').forEach((b) => b.classList.toggle('active', b.dataset.angle === preset));
+    this.view3d.setCameraPreset(preset, this.focusBox);
+    if (this.viewMode === 'booklet') this._renderBooklet();
+  }
+
+  setSectionMode(mode) {
+    this.layerView.setMode(mode);
+    document.querySelectorAll('#section-mode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+    this.updateSliceUI();
+  }
+
+  updateSliceUI() {
+    const mode = this.layerView.mode;
+    $('slice-wrap').hidden = mode === 'top';
+    if (mode === 'top' || !this.v) return;
+    const { N } = viewDims(this.v, mode);
+    const k = this.layerView.slice[mode];
+    $('slice-slider').max = N - 1;
+    $('slice-slider').value = k;
+    $('slice-label').textContent = mode === 'front' ? 'Slice z' : 'Slice x';
+    $('slice-out').textContent = `${k} / ${N - 1}`;
+  }
+
+  setSlice(k) {
+    this.layerView.setSlice(k);
+    this.updateSliceUI();
+  }
+
+  toggleHighlight(key) {
+    this.highlightKey = this.highlightKey === key ? null : key;
+    this._refreshVisuals();
+    this._renderFooter();
+  }
+
+  toggleCurrentStepBuilt() {
+    const st = this.currentStep;
+    if (!st) return;
+    const built = this.getBuilt();
+    const allBuilt = this._isStepBuilt(st, built);
+    for (let y = st.yStart; y <= st.yEnd; y++) {
+      if (allBuilt) built.delete(y); else built.add(y);
+    }
+    this._renderFooter();
+    this._renderPartsBar();
+    if (this.onBuiltChange) this.onBuiltChange();
+  }
+
+  _isStepBuilt(st, built = this.getBuilt()) {
+    for (let y = st.yStart; y <= st.yEnd; y++) if (!built.has(y)) return false;
+    return true;
+  }
+
+  syncBuiltUI() {
+    this._renderFooter();
+    this._renderPartsBar();
+    if (this.viewMode === 'booklet') {
+      const built = this.getBuilt();
+      document.querySelectorAll('#manual-booklet .step-card').forEach((card) => {
+        const y0 = +card.dataset.y0, y1 = +card.dataset.y1;
+        let done = true;
+        for (let y = y0; y <= y1; y++) if (!built.has(y)) { done = false; break; }
+        card.classList.toggle('done', done);
+        const chk = card.querySelector('.sc-built');
+        if (chk) chk.checked = done;
+      });
+    }
+  }
+
+  togglePlay() {
+    if (this.playTimer) { this.stopPlay(); return; }
+    if (!this.stepPlan.steps.length) return;
+    if (this.stepIdx >= this.stepPlan.steps.length - 1) this.setStepIndex(0);
+    const btn = $('manual-play');
+    if (btn) { btn.textContent = '⏸ Pause'; btn.classList.add('active'); }
+    this.playTimer = setInterval(() => {
+      if (this.stepIdx >= this.stepPlan.steps.length - 1) { this.stopPlay(); return; }
+      this.setStepIndex(this.stepIdx + 1);
+    }, 700);
+  }
+
+  stopPlay() {
+    if (this.playTimer) { clearInterval(this.playTimer); this.playTimer = 0; }
+    const btn = $('manual-play');
+    if (btn) { btn.textContent = '▶ Play'; btn.classList.remove('active'); }
+  }
+
+  _rebuildSteps(preferY = 0) {
+    if (!this.v) return;
+    this.stepPlan = buildManualSteps(this.v, { filter: this.filter, groupIdentical: this.groupIdentical });
+    const steps = this.stepPlan.steps;
+    if (!steps.length) { this.stepIdx = 0; return; }
+    let idx = steps.findIndex((s) => preferY >= s.yStart && preferY <= s.yEnd);
+    if (idx < 0) idx = steps.findIndex((s) => s.yStart >= preferY);
+    this.stepIdx = idx >= 0 ? idx : 0;
+  }
+
+  _refreshAll(refit = false) {
+    this._refreshVisuals();
+    if (refit) {
+      this.layerView.fit(this.focusBox);
+      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox);
+    }
+    this._renderFooter();
+    if (this.viewMode === 'booklet') this._renderBooklet();
+  }
+
+  _refreshVisuals() {
+    if (!this.v) return;
+    this.layerView.setFilter(this.filter);
+    this.layerView.setHighlightKey(this.highlightKey);
+    this.layerView.setShowCounts(this.showCounts);
+    this.layerView.setLayer(this.layer);
+    this._sync3DStep();
+  }
+
+  _sync3DStep() {
+    if (!this.v) return;
+    const st = this.currentStep;
+    const yStart = st ? st.yStart : this.layer;
+    const yEnd = st ? st.yEnd : this.layer;
+    this.view3d.setStep({
+      yStart,
+      yEnd,
+      filter: this.filter,
+      highlightKey: this.highlightKey,
+      colorMode: this.colorMode,
+      focusBox: this.focusBox,
+    });
+    const badge = $('manual-3d-badge');
+    if (badge && st) {
+      const partTxt = this.partMode !== 'all' && this.partStats.length > 1
+        ? ` · ${(this.partStats.find((p) => p.partIndex === this.partIndex) || {}).name || ''}`
+        : '';
+      badge.textContent = (st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (×${st.count})` : `Layer ${st.yStart + 1}`) + partTxt;
+    }
+  }
+
+  _renderPartsBar() {
+    const bar = $('manual-parts-bar');
+    if (!bar) return;
+    const multi = this.partStats.length > 1;
+    bar.hidden = !multi;
+    if (!multi) return;
+
+    document.querySelectorAll('#manual-part-mode button').forEach((b) => b.classList.toggle('active', b.dataset.pmode === this.partMode));
+    const ghostWrap = $('manual-ghost-wrap');
+    if (ghostWrap) ghostWrap.hidden = this.partMode !== 'isolate';
+    const ghostChk = $('manual-ghost-ctx');
+    if (ghostChk) ghostChk.checked = this.showContext;
+
+    const chips = $('manual-part-chips');
+    chips.innerHTML = '';
+    const built = this.getBuilt();
+    this.partStats.forEach((p, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = this.partMode !== 'all' && this.partIndex === p.partIndex;
+      const isDone = p.yMax >= p.yMin && Array.from({ length: p.yMax - p.yMin + 1 }, (_, k) => p.yMin + k).every((y) => built.has(y));
+      btn.className = 'part-chip' + (isSelected ? ' active' : '') + (isDone ? ' done' : '');
+      const yTxt = p.yMin === p.yMax ? `y${p.yMin + 1}` : `y${p.yMin + 1}–${p.yMax + 1}`;
+      btn.innerHTML = `<span class="pc-num">${idx + 1}</span><span>${escHtml(p.name)}</span><small>${yTxt}</small>`;
+      btn.title = `${p.name}: ${p.count.toLocaleString()} blocks (${yTxt}). Click to focus this phase.`;
+      btn.onclick = () => this.selectPart(p.partIndex);
+      chips.appendChild(btn);
+    });
+  }
+
+  _renderFooter() {
+    const st = this.currentStep;
+    const total = this.stepPlan.steps.length;
+    const titleEl = $('manual-step-title');
+    const subEl = $('manual-step-sub');
+    const palEl = $('manual-step-palette');
+    const builtBtn = $('manual-step-built');
+    const prevBtn = $('manual-prev');
+    const nextBtn = $('manual-next');
+
+    if (prevBtn) prevBtn.disabled = !total || this.stepIdx <= 0;
+    if (nextBtn) nextBtn.disabled = !total || this.stepIdx >= total - 1;
+
+    if (!st) {
+      if (titleEl) titleEl.textContent = 'No blocks in this view';
+      if (subEl) subEl.textContent = '';
+      if (palEl) palEl.innerHTML = '';
+      if (builtBtn) builtBtn.disabled = true;
+      return;
+    }
+
+    const layerTxt = st.count > 1
+      ? `Layers ${st.yStart + 1}–${st.yEnd + 1} · Repeat ×${st.count} tall`
+      : `Layer ${st.yStart + 1} (y +${st.yStart})`;
+    if (titleEl) titleEl.textContent = `Step ${st.stepNum} / ${total}`;
+    if (subEl) {
+      subEl.textContent = `${layerTxt} · ${st.blocks.toLocaleString()} blocks` + (st.count > 1 ? ` (${st.perLayerBlocks}/layer)` : '');
+    }
+
+    if (builtBtn) {
+      const done = this._isStepBuilt(st);
+      builtBtn.disabled = false;
+      builtBtn.classList.toggle('done', done);
+      builtBtn.textContent = done ? '✓ Step built' : 'Mark built';
+    }
+
+    if (palEl) {
+      palEl.innerHTML = '';
+      if (this.highlightKey) {
+        const clr = document.createElement('button');
+        clr.type = 'button';
+        clr.className = 'pal-chip pal-clear';
+        clr.textContent = '✕ Show all';
+        clr.title = 'Clear block spotlight';
+        clr.onclick = () => this.toggleHighlight(null);
+        palEl.appendChild(clr);
+      }
+      for (const item of st.palette) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pal-chip' + (this.highlightKey === item.key ? ' active' : '');
+        b.innerHTML = `<i style="background:${item.color}"></i><span>${escHtml(item.label)}</span><b>×${item.count}</b>`;
+        b.title = `Click to spotlight only ${item.label} on this step` + (st.count > 1 ? ` (${item.perLayer} per layer × ${st.count} layers)` : '');
+        b.onclick = () => this.toggleHighlight(item.key);
+        palEl.appendChild(b);
+      }
+    }
+  }
+
+  _renderBooklet() {
+    const wrap = $('manual-booklet');
+    if (!wrap) return;
+    if (this.bookletObserver) { this.bookletObserver.disconnect(); this.bookletObserver = null; }
+    wrap.innerHTML = '';
+    if (!this.v || !this.stepPlan.steps.length) {
+      wrap.innerHTML = '<div class="booklet-empty">No steps to show yet.</div>';
+      return;
+    }
+
+    const built = this.getBuilt();
+    const rot = PRESET_TO_ROT[this.cameraPreset] ?? 0;
+    const filter = this.filter;
+    const showCounts = this.showCounts;
+    const theme = document.documentElement.dataset.resolvedTheme === 'light' ? LIGHT_THEME : DARK_THEME;
+
+    // Header summary strip inside the booklet
+    const head = document.createElement('div');
+    head.className = 'booklet-head';
+    const partName = this.partMode !== 'all' && this.partStats.length > 1
+      ? (this.partStats.find((p) => p.partIndex === this.partIndex) || {}).name || ''
+      : 'Whole Building';
+    head.innerHTML = `
+      <div>
+        <b>📖 ${escHtml(partName)} — ${this.stepPlan.steps.length} Visual Steps</b>
+        <small>${this.stepPlan.totalActiveBlocks.toLocaleString()} blocks · Ground-up from above + 2D blueprint · Click any step to inspect interactively</small>
+      </div>
+      <div class="booklet-actions">
+        <button type="button" class="primary" id="bk-print">🖨 Print booklet</button>
+      </div>`;
+    head.querySelector('#bk-print').onclick = () => this.printManual();
+    wrap.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'booklet-grid';
+    wrap.appendChild(grid);
+
+    const drawCardCanvases = (card, st) => {
+      if (card.dataset.drawn === '1') return;
+      card.dataset.drawn = '1';
+      const isoC = card.querySelector('.sc-iso');
+      const topC = card.querySelector('.sc-top');
+      if (isoC) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = 260, h = 180;
+        isoC.width = w * dpr; isoC.height = h * dpr;
+        const ctx = isoC.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawIsometricStep(ctx, this.v, { width: w, height: h, yStart: st.yStart, yEnd: st.yEnd, rot, filter, theme });
+      }
+      if (topC) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = 220, h = 180;
+        topC.width = w * dpr; topC.height = h * dpr;
+        const ctx = topC.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = theme.bg;
+        ctx.fillRect(0, 0, w, h);
+        const pad = 16;
+        const cs = Math.max(2, Math.min((w - pad * 2) / this.v.W, (h - pad * 2) / this.v.D, 22));
+        const ox = (w - this.v.W * cs) / 2;
+        const oy = (h - this.v.D * cs) / 2;
+        drawLayer(ctx, this.v, st.yStart, { cs, ox, oy, ghost: true, grid: cs >= 5, theme, filter, showCounts: showCounts && cs >= 7 });
+      }
+    };
+
+    const cardsByEl = new WeakMap();
+    this.bookletObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) {
+          const st = cardsByEl.get(entry.target);
+          if (st) drawCardCanvases(entry.target, st);
+          this.bookletObserver.unobserve(entry.target);
+        }
+      }
+    }, { root: wrap, rootMargin: '250px' });
+
+    this.stepPlan.steps.forEach((st, idx) => {
+      const done = this._isStepBuilt(st, built);
+      const card = document.createElement('article');
+      card.className = 'step-card' + (done ? ' done' : '') + (idx === this.stepIdx ? ' current' : '');
+      card.dataset.y0 = st.yStart;
+      card.dataset.y1 = st.yEnd;
+      const layerRange = st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1}` : `Layer ${st.yStart + 1}`;
+      const repeatBadge = st.count > 1 ? `<span class="sc-repeat">×${st.count} tall</span>` : '';
+      const palHtml = st.palette.slice(0, 8).map((p) =>
+        `<span class="sc-part"><i style="background:${p.color}"></i>${escHtml(p.label)} <b>×${p.count}</b></span>`
+      ).join('') + (st.palette.length > 8 ? `<span class="sc-part muted">+${st.palette.length - 8} more</span>` : '');
+
+      card.innerHTML = `
+        <div class="sc-head">
+          <div class="sc-title">
+            <span class="sc-num">${st.stepNum}</span>
+            <b>${layerRange}</b>
+            ${repeatBadge}
+            <small>${st.blocks.toLocaleString()} blocks</small>
+          </div>
+          <label class="sc-chk" title="Mark step built"><input type="checkbox" class="sc-built" ${done ? 'checked' : ''} /> Built</label>
+        </div>
+        <div class="sc-visuals">
+          <figure><canvas class="sc-iso"></canvas><figcaption>Ground-up 3D</figcaption></figure>
+          <figure><canvas class="sc-top"></canvas><figcaption>Top-down plan</figcaption></figure>
+        </div>
+        <div class="sc-parts">${palHtml}</div>`;
+
+      const chk = card.querySelector('.sc-built');
+      chk.onclick = (e) => e.stopPropagation();
+      chk.onchange = () => {
+        const b = this.getBuilt();
+        for (let y = st.yStart; y <= st.yEnd; y++) {
+          if (chk.checked) b.add(y); else b.delete(y);
+        }
+        card.classList.toggle('done', chk.checked);
+        this._renderPartsBar();
+        if (this.onBuiltChange) this.onBuiltChange();
+      };
+
+      card.onclick = () => {
+        this.setStepIndex(idx);
+        this.setViewMode('split');
+      };
+
+      cardsByEl.set(card, st);
+      grid.appendChild(card);
+      this.bookletObserver.observe(card);
+    });
+  }
+
+  // Generate a clean, LEGO-style printable building manual in a new browser tab.
+  // Supports Whole Build Ground-Up and Phase-by-Phase chapters, with isometric + 2D blueprint + parts boxes.
+  printManual() {
+    if (!this.v) { alert('Convert your build first to print the manual.'); return; }
+    const w = window.open('', '_blank');
+    if (!w) { alert('Allow pop-ups to open the printable building manual.'); return; }
+
+    const v = this.v;
+    const summary = this.getSummary();
+    const rot = PRESET_TO_ROT[this.cameraPreset] ?? 0;
+
+    // Build chapters: if in Build Order with multiple parts, print all phases in construction order!
+    const chapters = [];
+    if (this.partMode === 'phase' && this.partStats.length > 1) {
+      this.partStats.forEach((p, idx) => {
+        const filter = { mode: 'phase', partIndex: p.partIndex, showContext: true };
+        const plan = buildManualSteps(v, { filter, groupIdentical: this.groupIdentical });
+        if (plan.steps.length) chapters.push({ title: `Phase ${idx + 1}: ${p.name}`, filter, plan });
+      });
+    } else if (this.partMode === 'isolate' && this.partStats.length > 1) {
+      const p = this.partStats.find((x) => x.partIndex === this.partIndex);
+      const filter = this.filter;
+      const plan = buildManualSteps(v, { filter, groupIdentical: this.groupIdentical });
+      chapters.push({ title: `Part: ${p ? p.name : 'Selected'}`, filter, plan });
+    } else {
+      const plan = buildManualSteps(v, { filter: null, groupIdentical: this.groupIdentical });
+      chapters.push({ title: 'Ground-Up Build Steps', filter: null, plan });
+    }
+
+    const renderIsoUrl = (st, filter) => {
+      const c = document.createElement('canvas');
+      c.width = 420; c.height = 300;
+      const ctx = c.getContext('2d');
+      drawIsometricStep(ctx, v, { width: 420, height: 300, yStart: st.yStart, yEnd: st.yEnd, rot, filter, theme: LIGHT_THEME });
+      return c.toDataURL('image/png');
+    };
+
+    const renderTopUrl = (st, filter) => {
+      const maxPx = 420;
+      const cs = Math.max(5, Math.min(20, Math.floor(maxPx / Math.max(v.W, v.D))));
+      const pad = 22;
+      const c = document.createElement('canvas');
+      c.width = v.W * cs + pad * 2;
+      c.height = v.D * cs + pad * 2;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      drawLayer(ctx, v, st.yStart, { cs, ox: pad, oy: pad, ghost: true, grid: cs >= 5, theme: LIGHT_THEME, filter, showCounts: cs >= 7 });
+      return c.toDataURL('image/png');
+    };
+
+    const matsHtml = [];
+    if (summary) {
+      summary.perMat.forEach((m, i) => {
+        if (!m.full && !m.slab && !m.stair) return;
+        const b = BLOCKS[i];
+        const parts = [];
+        if (m.full) parts.push(`${m.full} blocks (${stacks(m.full)})`);
+        if (m.slab) parts.push(`${m.slab} slabs`);
+        if (m.stair) parts.push(`${m.stair} stairs`);
+        matsHtml.push(`<li><i style="background:${b.color}"></i><b>${escHtml(b.name)}:</b> ${parts.join(', ')}</li>`);
+      });
+      for (const [id, n] of [...(summary.perCustom || new Map())].sort((a, b) => b[1] - a[1])) {
+        const clean = id.replace(/^minecraft:/, '').replace(/_/g, ' ');
+        matsHtml.push(`<li><i style="background:${stateColor(id)}"></i><b>${escHtml(clean)}:</b> ${n} (${stacks(n)})</li>`);
+      }
+    }
+
+    let globalStep = 0;
+    const chaptersHtml = chapters.map((ch) => {
+      const cards = ch.plan.steps.map((st) => {
+        globalStep++;
+        const layerTxt = st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (Repeat ×${st.count} tall)` : `Layer ${st.yStart + 1} (y +${st.yStart})`;
+        const partsHtml = st.palette.map((p) =>
+          `<span class="part"><i style="background:${p.color}"></i>${escHtml(p.label)} <b>×${p.count}</b>${st.count > 1 ? ` <small>(${p.perLayer}/layer)</small>` : ''}</span>`
+        ).join('');
+        return `
+          <article class="step">
+            <div class="step-head">
+              <span class="num">${globalStep}</span>
+              <div><b>${layerTxt}</b><small>${st.blocks.toLocaleString()} blocks</small></div>
+              <span class="box-chk">☐ Built</span>
+            </div>
+            <div class="imgs">
+              <figure><img src="${renderIsoUrl(st, ch.filter)}" alt="3D step ${globalStep}"><figcaption>Ground-up 3D view</figcaption></figure>
+              <figure><img src="${renderTopUrl(st, ch.filter)}" alt="Top plan ${globalStep}"><figcaption>Top-down blueprint (N ↑)</figcaption></figure>
+            </div>
+            <div class="parts">${partsHtml}</div>
+          </article>`;
+      }).join('');
+      return `<section class="chapter"><h2>${escHtml(ch.title)}</h2><div class="grid">${cards}</div></section>`;
+    }).join('');
+
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Shape Layers Building Manual — ${v.W}×${v.H}×${v.D}</title>
+<style>
+  *{box-sizing:border-box}
+  body{font:13px/1.45 system-ui,-apple-system,sans-serif;margin:24px;color:#1b1f27;background:#fff}
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #1b1f27;padding-bottom:12px;margin-bottom:16px}
+  h1{margin:0 0 4px;font-size:22px}
+  h2{font-size:16px;margin:20px 0 10px;padding:6px 10px;background:#f1f4f8;border-left:4px solid #2f9e44;border-radius:4px}
+  .meta{color:#556070;font-size:12px}
+  .mats{columns:3;column-gap:20px;list-style:none;padding:0;margin:0 0 16px;font-size:12px}
+  .mats li{break-inside:avoid;margin:2px 0;display:flex;align-items:center;gap:6px}
+  .mats i,.part i{width:11px;height:11px;border-radius:2px;border:1px solid rgba(0,0,0,.25);display:inline-block;flex:none}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .step{border:1px solid #d5dbe3;border-radius:8px;padding:10px;break-inside:avoid;background:#fff}
+  .step-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .num{width:26px;height:26px;border-radius:50%;background:#2f9e44;color:#fff;font-weight:700;display:grid;place-items:center;flex:none}
+  .step-head b{display:block;font-size:13px}
+  .step-head small{color:#5d6676;font-size:11px}
+  .box-chk{margin-left:auto;font-size:12px;color:#5d6676}
+  .imgs{display:grid;grid-template-columns:1.15fr 1fr;gap:8px;margin-bottom:8px}
+  figure{margin:0;text-align:center}
+  figure img{width:100%;height:auto;border:1px solid #e2e6ec;border-radius:5px;display:block}
+  figcaption{font-size:10px;color:#687284;margin-top:3px}
+  .parts{display:flex;flex-wrap:wrap;gap:5px;background:#f7f8fa;border:1px solid #e5e9f0;border-radius:6px;padding:6px}
+  .part{display:inline-flex;align-items:center;gap:4px;font-size:11px;background:#fff;border:1px solid #dfe4ec;border-radius:4px;padding:2px 6px}
+  .part small{color:#667084}
+  .print-btn{background:#2f9e44;color:#fff;border:none;border-radius:6px;padding:8px 16px;font-weight:600;cursor:pointer}
+  @media print{body{margin:10mm}.print-btn{display:none}.grid{gap:10px}}
+</style></head><body>
+  <header>
+    <div>
+      <h1>Building Manual — ${v.W} × ${v.H} × ${v.D} blocks</h1>
+      <div class="meta">Muted lower blocks = already built · Bright top blocks = place on this step · Numbers on 2D grid = straight wall run lengths · North ↑</div>
+    </div>
+    <button class="print-btn" onclick="window.print()">🖨 Print / Save PDF</button>
+  </header>
+  <ul class="mats">${matsHtml.join('')}</ul>
+  ${chaptersHtml}
+</body></html>`);
+    w.document.close();
+  }
+}

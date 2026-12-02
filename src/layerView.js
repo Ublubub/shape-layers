@@ -1,5 +1,6 @@
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo, blockLabel } from './blocks.js';
 import { parseState, shapeFamily, stateMask, stateColor, stateLabel } from './blockstates.js';
+import { cellRole, cellBlockKey, computeRunLengths } from './manual.js';
 
 const DIRS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 function drawArrow(ctx, x, y, r, facing, color) {
@@ -13,9 +14,28 @@ function drawArrow(ctx, x, y, r, facing, color) {
   ctx.fill();
 }
 
+// Shade a hex color by factor `f` (e.g. 1.12 for top face, 0.76 for right shadow face)
+const shadeCache = new Map();
+function shadeHex(hex, f) {
+  const key = hex + '|' + f;
+  let res = shadeCache.get(key);
+  if (res) return res;
+  const h = hex.startsWith('#') ? hex.slice(1) : hex;
+  const n = parseInt(h.length === 3 ? h.replace(/./g, '$&$&') : h, 16);
+  const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * f)));
+  const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * f)));
+  const b = Math.max(0, Math.min(255, Math.round((n & 255) * f)));
+  res = `rgb(${r},${g},${b})`;
+  if (shadeCache.size < 2048) shadeCache.set(key, res);
+  return res;
+}
+
 // Draw one layer (top-down, north = up, x to the right, z downward) into a 2D context.
 export function drawLayer(ctx, v, y, opts) {
-  const { cs, ox = 0, oy = 0, ghost = true, grid = true, theme } = opts;
+  const {
+    cs, ox = 0, oy = 0, ghost = true, grid = true, theme,
+    filter = null, highlightKey = null, showCounts = false, hoverCell = null,
+  } = opts;
   const { W, D, kind, mat } = v;
   const WD = W * D;
   const base = y * WD;
@@ -27,9 +47,14 @@ export function drawLayer(ctx, v, y, opts) {
   if (ghost && y > 0) {
     ctx.fillStyle = theme.ghost;
     const b = base - WD;
-    for (let z = 0; z < D; z++)
-      for (let x = 0; x < W; x++)
-        if (kind[b + x + z * W]) ctx.fillRect(ox + x * cs, oy + z * cs, cs, cs);
+    for (let z = 0; z < D; z++) {
+      for (let x = 0; x < W; x++) {
+        const idx = b + x + z * W;
+        if (!kind[idx]) continue;
+        if (cellRole(v, idx, filter) === 'hidden') continue;
+        ctx.fillRect(ox + x * cs, oy + z * cs, cs, cs);
+      }
+    }
   }
 
   for (let z = 0; z < D; z++) {
@@ -37,8 +62,25 @@ export function drawLayer(ctx, v, y, opts) {
       const i = base + x + z * W;
       const k = kind[i];
       if (!k) continue;
+      const role = cellRole(v, i, filter);
+      if (role === 'hidden') continue;
       const px = ox + x * cs, py = oy + z * cs;
+
+      // Context cells (already-built earlier phases or rest of building in isolate mode)
+      if (role === 'context') {
+        ctx.save();
+        ctx.globalAlpha = 0.24;
+        ctx.fillStyle = k === CUSTOM ? stateColor(v.custom[v.meta[i]]) : BLOCKS[mat[i]].color;
+        ctx.fillRect(px, py, cs, cs);
+        ctx.restore();
+        continue;
+      }
+
+      const isDimmed = highlightKey && cellBlockKey(v, i) !== highlightKey;
+      const isSpotlight = highlightKey && !isDimmed;
       const col = k === CUSTOM ? stateColor(v.custom[v.meta[i]]) : BLOCKS[mat[i]].color;
+      ctx.save();
+      if (isDimmed) ctx.globalAlpha = 0.18;
       ctx.fillStyle = col;
       if (k === CUSTOM) {
         const st = parseState(v.custom[v.meta[i]]);
@@ -56,20 +98,19 @@ export function drawLayer(ctx, v, y, opts) {
           const r = cs * 0.24;
           ctx.beginPath(); ctx.arc(px + h, py + h, r, 0, Math.PI * 2); ctx.fill();
         } else {
-          // exact block: quarters that are full height are solid, others tinted; letter + facing arrow
           const m = stateMask(v.custom[v.meta[i]]);
-          ctx.globalAlpha = 0.4;
+          ctx.globalAlpha = isDimmed ? 0.08 : 0.4;
           ctx.fillRect(px, py, cs, cs);
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = isDimmed ? 0.18 : 1;
           for (let qi = 0; qi < 4; qi++) {
             if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) ctx.fillRect(px + (qi & 1) * h, py + (qi >> 1) * h, h, h);
           }
         }
-        if (cs >= 12) {
+        if (cs >= 12 && !isDimmed) {
           ctx.fillStyle = theme.slabText;
           ctx.font = `bold ${Math.floor(cs * 0.36)}px system-ui, sans-serif`;
           ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-          const tag = st.name.endsWith('_fence') ? 'F' : st.name.endsWith('_wall') ? 'W' : st.name === 'chain' ? 'C' : st.name.replace('stripped_', '')[0].toUpperCase();
+          const tag = st.name.endsWith('_fence') ? 'F' : st.name.endsWith('_wall') ? 'W' : st.name === 'chain' ? 'C' : st.name.includes('glass') ? 'G' : st.name.replace('stripped_', '')[0].toUpperCase();
           ctx.fillText(tag, px + 2, py + 1);
           if (st.props.facing && DIRS[st.props.facing]) drawArrow(ctx, px + h, py + h, cs * 0.25, st.props.facing, theme.slabMark);
         }
@@ -78,26 +119,24 @@ export function drawLayer(ctx, v, y, opts) {
       } else if (k === FULL) {
         ctx.fillRect(px, py, cs, cs);
       } else if (k === STAIR) {
-        // stair: tinted cell, the full-height quarters solid, arrow toward facing
         const m = v.meta[i];
-        ctx.globalAlpha = 0.4;
+        ctx.globalAlpha = isDimmed ? 0.08 : 0.4;
         ctx.fillRect(px, py, cs, cs);
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = isDimmed ? 0.18 : 1;
         const h = cs / 2;
         for (let qi = 0; qi < 4; qi++) {
           if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) ctx.fillRect(px + (qi & 1) * h, py + (qi >> 1) * h, h, h);
         }
         const s = stairInfo(m);
-        if (s.half === 'top' && cs >= 6) {
+        if (s.half === 'top' && cs >= 6 && !isDimmed) {
           ctx.strokeStyle = theme.center; ctx.lineWidth = Math.max(1, cs / 12);
           ctx.strokeRect(px + ctx.lineWidth / 2, py + ctx.lineWidth / 2, cs - ctx.lineWidth, cs - ctx.lineWidth);
         }
-        if (cs >= 12) drawArrow(ctx, px + h, py + h, cs * 0.3, s.facing, theme.slabMark);
+        if (cs >= 12 && !isDimmed) drawArrow(ctx, px + h, py + h, cs * 0.3, s.facing, theme.slabMark);
       } else {
-        // slab: tinted cell with a "b" (bottom) or "t" (top)
-        ctx.globalAlpha = k === BOTTOM ? 0.45 : 0.7;
+        ctx.globalAlpha = (k === BOTTOM ? 0.45 : 0.7) * (isDimmed ? 0.25 : 1);
         ctx.fillRect(px, py, cs, cs);
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = isDimmed ? 0.18 : 1;
         if (cs >= 10) {
           ctx.fillStyle = theme.slabText;
           ctx.font = `bold ${Math.floor(cs * 0.5)}px system-ui, sans-serif`;
@@ -108,6 +147,13 @@ export function drawLayer(ctx, v, y, opts) {
           ctx.fillRect(px + cs * 0.3, py + (k === BOTTOM ? cs * 0.6 : cs * 0.2), cs * 0.4, cs * 0.2);
         }
       }
+      if (isSpotlight) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#ffd43b';
+        ctx.lineWidth = Math.max(1.5, cs * 0.12);
+        ctx.strokeRect(px + ctx.lineWidth / 2, py + ctx.lineWidth / 2, cs - ctx.lineWidth, cs - ctx.lineWidth);
+      }
+      ctx.restore();
     }
   }
 
@@ -122,6 +168,41 @@ export function drawLayer(ctx, v, y, opts) {
       ctx.beginPath(); ctx.moveTo(ox, Math.round(oy + z * cs) + 0.5); ctx.lineTo(ox + W * cs, Math.round(oy + z * cs) + 0.5); ctx.stroke();
     }
   }
+
+  // Hover sync highlight (e.g. from hovering in 3D or 2D)
+  if (hoverCell && hoverCell.x >= 0 && hoverCell.x < W && hoverCell.z >= 0 && hoverCell.z < D) {
+    ctx.strokeStyle = '#ffd43b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox + hoverCell.x * cs + 1, oy + hoverCell.z * cs + 1, cs - 2, cs - 2);
+  }
+
+  // Straight wall-length callout badges (e.g. "15", "7", "5")
+  if (showCounts && cs >= 7) {
+    const runs = computeRunLengths(v, y, filter, { minLen: 3, maxLabels: 32 });
+    const fontSz = Math.max(9, Math.min(13, Math.round(cs * 0.62)));
+    ctx.save();
+    ctx.font = `700 ${fontSz}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const r of runs) {
+      const tx = ox + r.midX * cs;
+      const ty = oy + r.midZ * cs;
+      const txt = String(r.len);
+      const tw = ctx.measureText(txt).width + 6;
+      const th = fontSz + 4;
+      ctx.fillStyle = theme.countBg || 'rgba(18,22,30,0.88)';
+      ctx.strokeStyle = theme.countBorder || '#5cc96b';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tx - tw / 2, ty - th / 2, tw, th, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = theme.countText || '#ffffff';
+      ctx.fillText(txt, tx, ty + 0.5);
+    }
+    ctx.restore();
+  }
+
   // center marks
   ctx.strokeStyle = theme.center;
   ctx.lineWidth = 2;
@@ -133,13 +214,178 @@ export function drawLayer(ctx, v, y, opts) {
   ctx.stroke();
 }
 
+/**
+ * Fast Canvas 2D elevated isometric 3D build-up view (looking down from above!).
+ * Used in LEGO Step Booklet cards and the Printable Building Manual.
+ * Layers 0..(yStart-1) render muted as already-built structure; [yStart..yEnd] pop vividly!
+ */
+export function drawIsometricStep(ctx, v, opts = {}) {
+  const {
+    width = 240, height = 160, yStart = 0, yEnd = v.H - 1,
+    rot = 0, filter = null, highlightKey = null, theme = DARK_THEME,
+  } = opts;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, width, height);
+  if (!v) return;
+
+  const { W, H, D, kind, mat, meta } = v;
+  const WD = W * D;
+  const topY = Math.max(0, Math.min(H - 1, yEnd));
+  const actY0 = Math.max(0, Math.min(topY, yStart));
+
+  // Rotated grid dimensions (rot: 0=SE, 1=SW, 2=NW, 3=NE looking toward center from above)
+  const rW = (rot % 2 === 0) ? W : D;
+  const rD = (rot % 2 === 0) ? D : W;
+  const mapCoord = (rx, rz) => {
+    if (rot === 1) return [W - 1 - rz, rx];
+    if (rot === 2) return [W - 1 - rx, D - 1 - rz];
+    if (rot === 3) return [rz, D - 1 - rx];
+    return [rx, rz];
+  };
+
+  // Isometric tile projection:
+  //   sx = cx + (rx - rz) * tw
+  //   sy = baseY + (rx + rz) * th - y * vh
+  // Solve scale to fit full building height (so the building grows smoothly from the ground up!)
+  const spanX = rW + rD;
+  const spanY = (rW + rD) * 0.5 + Math.max(H, topY + 1) * 0.95;
+  const pad = 10;
+  const unit = Math.max(1.2, Math.min((width - pad * 2) / Math.max(1, spanX), (height - pad * 2) / Math.max(1, spanY)));
+  const tw = unit;
+  const th = unit * 0.5;
+  const vh = unit * 0.95;
+  const ox = width / 2 + (rD - rW) * tw * 0.5;
+  const oy = height - pad - (rW + rD) * th;
+
+  // Ground footprint diamond outline
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(ox, oy);
+  ctx.lineTo(ox + rW * tw, oy + rW * th);
+  ctx.lineTo(ox + (rW - rD) * tw, oy + (rW + rD) * th);
+  ctx.lineTo(ox - rD * tw, oy + rD * th);
+  ctx.closePath();
+  ctx.fillStyle = theme.ghost;
+  ctx.fill();
+  ctx.strokeStyle = theme.grid5;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  const visibleRole = (x, y, z) => {
+    if (x < 0 || z < 0 || y < 0 || x >= W || z >= D || y > topY) return 'hidden';
+    const idx = x + z * W + y * WD;
+    if (!kind[idx]) return 'hidden';
+    return cellRole(v, idx, filter);
+  };
+  const isOpaqueSolid = (x, y, z) => {
+    const r = visibleRole(x, y, z);
+    if (r === 'hidden') return false;
+    if (filter && filter.mode === 'isolate' && r === 'context') return false;
+    const idx = x + z * W + y * WD;
+    const k = kind[idx];
+    if (k === FULL) return true;
+    if (k === CUSTOM) {
+      const st = String(v.custom[meta[idx]] || '');
+      return stateMask(st) === 0xff && !/glass|bars|_pane|fence|wall|chain|lantern|trapdoor/.test(st);
+    }
+    return false;
+  };
+
+  // Neighbor step directions toward the camera (+rx, +rz, +y in rotated space)
+  const [nRxX, nRxZ] = rot === 0 ? [1, 0] : rot === 1 ? [0, 1] : rot === 2 ? [-1, 0] : [0, -1];
+  const [nRzX, nRzZ] = rot === 0 ? [0, 1] : rot === 1 ? [-1, 0] : rot === 2 ? [0, -1] : [1, 0];
+
+  // Painter's order: ground up (y = 0..topY), back to front (rx = 0..rW-1, rz = 0..rD-1)
+  for (let y = 0; y <= topY; y++) {
+    const isActLayer = y >= actY0;
+    for (let rz = 0; rz < rD; rz++) {
+      for (let rx = 0; rx < rW; rx++) {
+        const [x, z] = mapCoord(rx, rz);
+        const idx = x + z * W + y * WD;
+        const k = kind[idx];
+        if (!k) continue;
+        const role = cellRole(v, idx, filter);
+        if (role === 'hidden') continue;
+        // Skip fully occluded interior blocks
+        if (y < topY && isOpaqueSolid(x, y + 1, z) && isOpaqueSolid(x + nRxX, y, z + nRxZ) && isOpaqueSolid(x + nRzX, y, z + nRzZ)) {
+          continue;
+        }
+
+        const isGhostContext = filter && filter.mode === 'isolate' && role === 'context';
+        const isBuiltBelow = !isActLayer || role === 'context';
+        const isDimmed = isActLayer && role === 'active' && highlightKey && cellBlockKey(v, idx) !== highlightKey;
+
+        const baseHex = k === CUSTOM ? stateColor(v.custom[meta[idx]]) : BLOCKS[mat[idx]].color;
+        const hFrac = k === BOTTOM ? 0.52 : k === TOP ? 0.52 : 1;
+        const yOff = k === TOP ? 0.48 : 0;
+
+        const sx = ox + (rx - rz) * tw;
+        const syBot = oy + (rx + rz + 1) * th - (y + yOff) * vh;
+        const syTop = syBot - hFrac * vh;
+
+        const mul = isBuiltBelow ? 0.62 : isDimmed ? 0.45 : 1.0;
+        const alpha = isGhostContext ? 0.14 : isDimmed ? 0.35 : 1.0;
+
+        ctx.globalAlpha = alpha;
+        // Top diamond face
+        ctx.fillStyle = shadeHex(baseHex, 1.12 * mul);
+        ctx.beginPath();
+        ctx.moveTo(sx, syTop - th);
+        ctx.lineTo(sx + tw, syTop);
+        ctx.lineTo(sx, syTop + th);
+        ctx.lineTo(sx - tw, syTop);
+        ctx.closePath();
+        ctx.fill();
+
+        // Left face
+        ctx.fillStyle = shadeHex(baseHex, 0.88 * mul);
+        ctx.beginPath();
+        ctx.moveTo(sx - tw, syTop);
+        ctx.lineTo(sx, syTop + th);
+        ctx.lineTo(sx, syBot + th);
+        ctx.lineTo(sx - tw, syBot);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right face
+        ctx.fillStyle = shadeHex(baseHex, 0.72 * mul);
+        ctx.beginPath();
+        ctx.moveTo(sx + tw, syTop);
+        ctx.lineTo(sx, syTop + th);
+        ctx.lineTo(sx, syBot + th);
+        ctx.lineTo(sx + tw, syBot);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp accent top edge for spotlighted blocks
+        if (isActLayer && role === 'active' && highlightKey && !isDimmed && tw >= 2.2) {
+          ctx.strokeStyle = '#ffd43b';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(sx, syTop - th);
+          ctx.lineTo(sx + tw, syTop);
+          ctx.lineTo(sx, syTop + th);
+          ctx.lineTo(sx - tw, syTop);
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 export const LIGHT_THEME = {
   bg: '#ffffff', ghost: 'rgba(0,0,0,0.10)', grid: 'rgba(0,0,0,0.12)', grid5: 'rgba(0,0,0,0.3)',
   grid10: 'rgba(0,0,0,0.6)', center: '#e0457b', slabMark: 'rgba(255,255,255,0.95)', slabText: 'rgba(0,0,0,0.7)', custom: '#7048e8',
+  countBg: 'rgba(255,255,255,0.92)', countBorder: '#2f9e44', countText: '#141820',
 };
 export const DARK_THEME = {
   bg: '#1b1d22', ghost: 'rgba(255,255,255,0.10)', grid: 'rgba(255,255,255,0.08)', grid5: 'rgba(255,255,255,0.22)',
   grid10: 'rgba(255,255,255,0.45)', center: '#ff6b9a', slabMark: 'rgba(255,255,255,0.95)', slabText: 'rgba(255,255,255,0.85)', custom: '#b197fc',
+  countBg: 'rgba(18,22,30,0.92)', countBorder: '#5cc96b', countText: '#f0f4f8',
 };
 
 // Octant mask (bit = x + 2*z + 4*y) for any voxel kind.
@@ -194,17 +440,15 @@ function drawGrid(ctx, U, V, cs, ox, oy, theme, fromBottom) {
 /**
  * Vertical cross-section. mode 'front' = slice at z = k (x right, y up);
  * 'side' = slice at x = k (z right, y up). Each block is drawn as 2 x 2 quarters
- * from its octants, so slabs and stairs show their real profile. A quarter that is
- * only half-filled along the viewing direction (e.g. a corner stair) is drawn faded.
+ * from its octants, so slabs and stairs show their real profile.
  */
 export function drawSection(ctx, v, mode, k, opts) {
-  const { cs, ox = 0, oy = 0, ghost = true, grid = true, theme, highlightY = -1 } = opts;
+  const { cs, ox = 0, oy = 0, ghost = true, grid = true, theme, highlightY = -1, filter = null } = opts;
   const { U, V } = viewDims(v, mode);
   const { kind, mat, meta } = v;
   ctx.fillStyle = theme.bg;
   ctx.fillRect(ox, oy, U * cs, V * cs);
 
-  // ghost: everything in other slices, flattened (shows pillars behind the cut)
   if (ghost) {
     const p = projection(v, mode);
     ctx.fillStyle = theme.ghost;
@@ -218,7 +462,11 @@ export function drawSection(ctx, v, mode, k, opts) {
       const i = sectionIndex(v, mode, u, row, k);
       const kd = kind[i];
       if (!kd) continue;
+      const role = cellRole(v, i, filter);
+      if (role === 'hidden') continue;
       const px = ox + u * cs, py = oy + row * cs;
+      ctx.save();
+      if (role === 'context') ctx.globalAlpha = 0.28;
       ctx.fillStyle = kd === CUSTOM ? stateColor(v.custom[meta[i]]) : BLOCKS[mat[i]].color;
       if (kd === CUSTOM) {
         const st = parseState(v.custom[meta[i]]);
@@ -244,28 +492,30 @@ export function drawSection(ctx, v, mode, k, opts) {
             if (hasL) ctx.fillRect(px, py, h, cs);
             if (hasR) ctx.fillRect(px + h, py, h, cs);
           }
+          ctx.restore();
           continue;
         }
         if (fam === 'small') {
           const hanging = st.props.hanging === 'true';
           if (hanging) ctx.fillRect(px + h - cs * 0.07, py, cs * 0.14, cs * 0.35);
           ctx.fillRect(px + h - cs * 0.2, py + (hanging ? cs * 0.32 : cs * 0.45), cs * 0.4, cs * 0.48);
+          ctx.restore();
           continue;
         }
       }
       const m = octMask(kd, meta[i], v);
+      const baseAlpha = role === 'context' ? 0.28 : 1;
       for (let hv = 0; hv < 2; hv++) {
         for (let hu = 0; hu < 2; hu++) {
-          // the two octants along the viewing direction
           const a = mode === 'front' ? hu + 4 * hv : 2 * hu + 4 * hv;
           const b = mode === 'front' ? a + 2 : a + 1;
           const n = ((m >> a) & 1) + ((m >> b) & 1);
           if (!n) continue;
-          ctx.globalAlpha = n === 2 ? 1 : 0.45;
+          ctx.globalAlpha = baseAlpha * (n === 2 ? 1 : 0.45);
           ctx.fillRect(px + hu * h, py + (1 - hv) * h, h, h);
         }
       }
-      ctx.globalAlpha = 1;
+      ctx.restore();
     }
   }
 
@@ -298,15 +548,20 @@ export function sectionStats(v, mode, k) {
 }
 
 export class LayerView {
-  constructor(canvas, tooltip) {
+  constructor(canvas, tooltip, { onHoverCell = null } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.tooltip = tooltip;
+    this.onHoverCell = onHoverCell;
     this.v = null; this.layer = 0;
     this.mode = 'top';                  // 'top' | 'front' | 'side'
     this.slice = { front: 0, side: 0 }; // z index for front, x index for side
     this.zoom = 0; this.pan = { x: 0, y: 0 };
     this.ghost = true;
+    this.showCounts = true;
+    this.filter = null;
+    this.highlightKey = null;
+    this.hoverCell = null;
     this.needsFit = true;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
 
@@ -317,7 +572,12 @@ export class LayerView {
       this.hover(e);
     });
     canvas.addEventListener('pointerup', () => { drag = null; });
-    canvas.addEventListener('pointerleave', () => { this.tooltip.hidden = true; });
+    canvas.addEventListener('pointerleave', () => {
+      this.tooltip.hidden = true;
+      this.hoverCell = null;
+      if (this.onHoverCell) this.onHoverCell(null);
+      this.draw();
+    });
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       const r = canvas.getBoundingClientRect();
@@ -347,7 +607,6 @@ export class LayerView {
   setVoxels(v) {
     const changed = !this.v || this.v.W !== v.W || this.v.D !== v.D || this.v.H !== v.H;
     if (changed) {
-      // keep slices inside the new bounds; start in the middle
       this.slice.front = this.v ? Math.min(this.slice.front, v.D - 1) : Math.floor(v.D / 2);
       this.slice.side = this.v ? Math.min(this.slice.side, v.W - 1) : Math.floor(v.W / 2);
       this.needsFit = true;
@@ -357,6 +616,10 @@ export class LayerView {
   }
   setLayer(y) { this.layer = y; this.draw(); }
   setMode(mode) { this.mode = mode; this.needsFit = true; this.fit(); }
+  setFilter(filter) { this.filter = filter; this.draw(); }
+  setHighlightKey(key) { this.highlightKey = key; this.draw(); }
+  setShowCounts(on) { this.showCounts = on; this.draw(); }
+  setHoverCell(cell) { this.hoverCell = cell; this.draw(); }
   setSlice(k) {
     if (this.mode === 'top' || !this.v) return;
     const { N } = viewDims(this.v, this.mode);
@@ -364,14 +627,24 @@ export class LayerView {
     this.draw();
   }
 
-  fit() {
+  fit(focusBox = null) {
     if (!this.v || !this.w) return;
     this.needsFit = false;
-    const pad = 56;
+    const pad = 42;
     const { U, V } = viewDims(this.v, this.mode);
-    this.zoom = Math.max(1, Math.min((this.w - pad * 2) / U, (this.h - pad * 2 - 70) / V, 60));
-    this.pan.x = (this.w - U * this.zoom) / 2;
-    this.pan.y = (this.h - V * this.zoom) / 2 + 30;
+    if (focusBox && this.mode === 'top') {
+      const bw = Math.max(4, focusBox.xMax - focusBox.xMin + 5);
+      const bd = Math.max(4, focusBox.zMax - focusBox.zMin + 5);
+      const midX = (focusBox.xMin + focusBox.xMax + 1) / 2;
+      const midZ = (focusBox.zMin + focusBox.zMax + 1) / 2;
+      this.zoom = Math.max(1, Math.min((this.w - pad * 2) / bw, (this.h - pad * 2 - 20) / bd, 60));
+      this.pan.x = this.w / 2 - midX * this.zoom;
+      this.pan.y = this.h / 2 - midZ * this.zoom + 8;
+    } else {
+      this.zoom = Math.max(1, Math.min((this.w - pad * 2) / U, (this.h - pad * 2 - 20) / V, 60));
+      this.pan.x = (this.w - U * this.zoom) / 2;
+      this.pan.y = (this.h - V * this.zoom) / 2 + 8;
+    }
     this.draw();
   }
 
@@ -383,10 +656,14 @@ export class LayerView {
     const { U, V } = viewDims(this.v, this.mode);
     const cs = this.zoom, ox = this.pan.x, oy = this.pan.y;
     if (this.mode === 'top') {
-      drawLayer(ctx, this.v, this.layer, { cs, ox, oy, ghost: this.ghost, theme: t });
-      // dashed lines: where the front / side sections cut this layer
+      drawLayer(ctx, this.v, this.layer, {
+        cs, ox, oy, ghost: this.ghost, theme: t,
+        filter: this.filter, highlightKey: this.highlightKey,
+        showCounts: this.showCounts, hoverCell: this.hoverCell,
+      });
       ctx.save();
-      ctx.setLineDash([6, 4]); ctx.strokeStyle = t.center; ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]); ctx.strokeStyle = t.center; ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.55;
       ctx.beginPath();
       const zf = oy + (this.slice.front + 0.5) * cs, xs = ox + (this.slice.side + 0.5) * cs;
       ctx.moveTo(ox - 10, zf); ctx.lineTo(ox + U * cs + 10, zf);
@@ -394,29 +671,31 @@ export class LayerView {
       ctx.stroke();
       ctx.restore();
     } else {
-      drawSection(ctx, this.v, this.mode, this.slice[this.mode], { cs, ox, oy, ghost: this.ghost, theme: t, highlightY: this.layer });
+      drawSection(ctx, this.v, this.mode, this.slice[this.mode], {
+        cs, ox, oy, ghost: this.ghost, theme: t, highlightY: this.layer, filter: this.filter,
+      });
     }
     // rulers
     ctx.fillStyle = t.grid10;
     ctx.font = '11px system-ui, sans-serif';
     const step = this.zoom >= 14 ? 5 : this.zoom >= 5 ? 10 : 50;
     ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    for (let u = 0; u <= U; u += step) ctx.fillText(String(u), ox + u * cs, oy - 8);
+    for (let u = 0; u <= U; u += step) ctx.fillText(String(u), ox + u * cs, oy - 6);
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    if (this.mode === 'top') for (let r = 0; r <= V; r += step) ctx.fillText(String(r), ox - 8, oy + r * cs);
-    else for (let y = 0; y <= V; y += step) ctx.fillText(String(y), ox - 8, oy + (V - y) * cs);
+    if (this.mode === 'top') for (let r = 0; r <= V; r += step) ctx.fillText(String(r), ox - 6, oy + r * cs);
+    else for (let y = 0; y <= V; y += step) ctx.fillText(String(y), ox - 6, oy + (V - y) * cs);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let label;
-    if (this.mode === 'top') label = `Top view · layer y=${this.layer}   N ↑  x →  z ↓`;
+    if (this.mode === 'top') label = `Top blueprint · Layer ${this.layer + 1} (y=${this.layer})   N ↑  x →  z ↓`;
     else {
       const st = sectionStats(this.v, this.mode, this.slice[this.mode]);
       const axis = this.mode === 'front' ? 'x' : 'z';
       label = (this.mode === 'front'
-        ? `Front section at z = ${this.slice.front}  (x →  y ↑)`
-        : `Side section at x = ${this.slice.side}  (z →  y ↑)`) +
-        `   ·   width ${st.width}` + (st.clear !== null ? `   ·   clear height at ${axis}=${st.mid}: ${st.clear}` : '');
+        ? `Front section z = ${this.slice.front}  (x →  y ↑)`
+        : `Side section x = ${this.slice.side}  (z →  y ↑)`) +
+        `   ·   width ${st.width}` + (st.clear !== null ? `   ·   clear at ${axis}=${st.mid}: ${st.clear}` : '');
     }
-    ctx.fillText(label, 10, 10);
+    ctx.fillText(label, 10, 8);
   }
 
   hover(e) {
@@ -425,19 +704,32 @@ export class LayerView {
     const u = Math.floor((e.clientX - r.left - this.pan.x) / this.zoom);
     const row = Math.floor((e.clientY - r.top - this.pan.y) / this.zoom);
     const { U, V } = viewDims(this.v, this.mode);
-    if (u < 0 || row < 0 || u >= U || row >= V) { this.tooltip.hidden = true; return; }
-    let i, where;
+    if (u < 0 || row < 0 || u >= U || row >= V) {
+      this.tooltip.hidden = true;
+      if (this.hoverCell) { this.hoverCell = null; if (this.onHoverCell) this.onHoverCell(null); this.draw(); }
+      return;
+    }
+    let i, where, cell = null;
     if (this.mode === 'top') {
       i = u + row * this.v.W + this.layer * this.v.W * this.v.D;
       where = `x ${u}, z ${row}`;
+      cell = { x: u, y: this.layer, z: row };
     } else {
       i = sectionIndex(this.v, this.mode, u, row, this.slice[this.mode]);
       const y = V - 1 - row;
       where = this.mode === 'front' ? `x ${u}, y ${y}` : `z ${u}, y ${y}`;
     }
+    if (this.onHoverCell && (!this.hoverCell || !cell || this.hoverCell.x !== cell.x || this.hoverCell.z !== cell.z)) {
+      this.hoverCell = cell;
+      this.onHoverCell(cell);
+    }
     const k = this.v.kind[i];
-    const name = !k ? 'air' : k === CUSTOM ? stateLabel(this.v.custom[this.v.meta[i]]) + ' · stamp' : blockLabel(this.v.mat[i], k, this.v.meta[i]);
-    this.tooltip.textContent = `${where} — ${name}`;
+    const role = cellRole(this.v, i, this.filter);
+    const pName = this.v.part && this.v.parts && this.v.part[i] ? this.v.parts[this.v.part[i] - 1] : '';
+    const name = (!k || role === 'hidden') ? 'air'
+      : k === CUSTOM ? stateLabel(this.v.custom[this.v.meta[i]])
+      : blockLabel(this.v.mat[i], k, this.v.meta[i]);
+    this.tooltip.textContent = `${where} — ${name}` + (pName && k && role !== 'hidden' ? `  [${pName}]` : '');
     this.tooltip.hidden = false;
     this.tooltip.style.left = (e.clientX - r.left + 14) + 'px';
     this.tooltip.style.top = (e.clientY - r.top + 14) + 'px';

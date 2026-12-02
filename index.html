@@ -42,7 +42,7 @@
         <button id="btn-export" class="primary" title="Download your build for Minecraft">Export ▾</button>
         <div class="menu-list" id="export-menu" hidden>
           <button data-export="schem"><b>Schematic (.schem)</b><small>Paste with WorldEdit or Litematica</small></button>
-          <button data-export="sheet"><b>Printable layer sheet</b><small>Every layer as a picture, to build by hand</small></button>
+          <button data-export="sheet"><b>Printable building manual</b><small>Ground-up 3D + 2D step booklet to print or save as PDF</small></button>
           <button data-export="materials"><b>Material list (.csv)</b><small>What to gather, in stacks</small></button>
           <button data-export="mcfunction"><b>Commands (.mcfunction)</b><small>Build it with a datapack or command blocks</small></button>
           <button data-export="layer-png"><b>Current 2D view (.png)</b><small>The layer or section on screen</small></button>
@@ -132,30 +132,91 @@
         <p>Add something from the panel on the left. The quickest start is a 🏛 <b>Hall</b>.</p>
         <button class="primary" id="empty-hall" type="button">🏛 Build a hall</button>
       </div>
-      <div class="layer-wrap" id="layer-wrap" hidden>
-        <canvas id="layer-canvas"></canvas>
-        <div class="section-bar">
-          <div class="seg" id="section-mode">
-            <button data-mode="top" class="active" title="Top-down plan of one layer">Top · layers</button>
-            <button data-mode="front" title="Vertical cut across the hall (x · y), looking along z">Front section</button>
-            <button data-mode="side" title="Vertical cut along the hall (z · y), looking along x">Side section</button>
+      <div class="layer-wrap manual-wrap" id="layer-wrap" hidden>
+        <div class="manual-topbar">
+          <div class="seg manual-modes" id="manual-modes" role="tablist" aria-label="Instruction style">
+            <button type="button" data-mview="split" class="active" title="Side-by-side 2D blueprint + elevated 3D ground-up build view">⊞ Split</button>
+            <button type="button" data-mview="2d" title="Full-screen 2D top-down plan &amp; front/side cross-sections">▦ 2D Plan</button>
+            <button type="button" data-mview="3d" title="Full-screen interactive 3D ground-up view from above">🧊 3D Build-Up</button>
+            <button type="button" data-mview="booklet" title="LEGO-style visual step booklet with mini 3D + 2D cards &amp; parts lists">📖 Booklet</button>
           </div>
-          <label class="slice" id="slice-wrap" hidden>
-            <span id="slice-label">z</span>
-            <button id="slice-down" type="button" title="Previous slice (←)">◀</button>
-            <input id="slice-slider" type="range" min="0" max="0" value="0" />
-            <button id="slice-up" type="button" title="Next slice (→)">▶</button>
-            <output id="slice-out"></output>
-          </label>
+          <div class="manual-angles" id="manual-angles" title="Elevated camera angle from above">
+            <button type="button" data-angle="nw" title="View from North-West above">↖ NW</button>
+            <button type="button" data-angle="ne" title="View from North-East above">↗ NE</button>
+            <button type="button" data-angle="se" class="active" title="View from South-East above">↘ SE</button>
+            <button type="button" data-angle="sw" title="View from South-West above">↙ SW</button>
+            <button type="button" data-angle="top" title="Straight down from above">⬇ Top</button>
+          </div>
+          <div class="manual-tools">
+            <label class="chk" title="Collapse identical consecutive layers into one Repeat ×N step"><input type="checkbox" id="manual-group-chk" checked /> Group ×N</label>
+            <label class="chk" title="Show straight wall block-run length numbers on the 2D blueprint"><input type="checkbox" id="manual-counts-chk" checked /> 123 Runs</label>
+            <button type="button" id="manual-fit-btn" title="Refit / recenter views">⌖ Fit</button>
+            <button type="button" id="manual-print-btn" title="Open printable LEGO-style building manual">🖨 Print</button>
+          </div>
         </div>
-        <div class="tooltip" id="tooltip" hidden></div>
-        <div class="legend">
-          <span><i class="sw full"></i>Full block</span>
-          <span><i class="sw bottom">b</i>Bottom slab</span>
-          <span><i class="sw top">t</i>Top slab</span>
-          <span><i class="sw stair">▲</i>Stairs (arrow = facing)</span>
-          <span><i class="sw stair upside">▲</i>Upside-down stairs</span>
-          <span><i class="sw ghost"></i>Layer below</span>
+
+        <div class="manual-parts-bar" id="manual-parts-bar" hidden>
+          <div class="seg manual-part-mode" id="manual-part-mode">
+            <button type="button" data-pmode="all" class="active" title="Build the entire structure together from ground up">Whole Build</button>
+            <button type="button" data-pmode="phase" title="Follow architectural phases in construction order (earlier phases stay visible)">Build Order</button>
+            <button type="button" data-pmode="isolate" title="Focus on one part at a time">Isolate Part</button>
+          </div>
+          <label class="chk manual-ghost-wrap" id="manual-ghost-wrap" hidden title="Show the rest of the building faintly around the isolated part">
+            <input type="checkbox" id="manual-ghost-ctx" checked /> Ghost context
+          </label>
+          <div class="manual-part-chips" id="manual-part-chips"></div>
+        </div>
+
+        <div class="manual-body" id="manual-body" data-layout="split">
+          <div class="manual-pane manual-2d-pane" id="manual-2d-pane">
+            <canvas id="layer-canvas"></canvas>
+            <div class="section-bar" id="section-bar" hidden>
+              <div class="seg" id="section-mode">
+                <button type="button" data-mode="top" class="active" title="Top-down plan of one layer">Top · layers</button>
+                <button type="button" data-mode="front" title="Vertical cut across the build (x · y), looking along z">Front section</button>
+                <button type="button" data-mode="side" title="Vertical cut along the build (z · y), looking along x">Side section</button>
+              </div>
+              <label class="slice" id="slice-wrap" hidden>
+                <span id="slice-label">z</span>
+                <button id="slice-down" type="button" title="Previous slice (←)">◀</button>
+                <input id="slice-slider" type="range" min="0" max="0" value="0" />
+                <button id="slice-up" type="button" title="Next slice (→)">▶</button>
+                <output id="slice-out"></output>
+              </label>
+            </div>
+            <div class="tooltip" id="tooltip" hidden></div>
+            <div class="legend">
+              <span><i class="sw full"></i>Full</span>
+              <span><i class="sw bottom">b</i>Bot slab</span>
+              <span><i class="sw top">t</i>Top slab</span>
+              <span><i class="sw stair">▲</i>Stair</span>
+              <span><i class="sw stair upside">▲</i>Inv stair</span>
+              <span><i class="sw ghost"></i>Below</span>
+            </div>
+          </div>
+
+          <div class="manual-pane manual-3d-pane" id="manual-3d-pane">
+            <canvas id="manual-3d-canvas"></canvas>
+            <div class="manual-3d-badge" id="manual-3d-badge">Layer 1</div>
+            <div class="manual-3d-hint">Ground-up 3D · Drag orbit · Scroll zoom · Bright = place now</div>
+            <div class="tooltip" id="manual-3d-tip" hidden></div>
+          </div>
+
+          <div class="manual-booklet" id="manual-booklet" hidden></div>
+        </div>
+
+        <div class="manual-footer" id="manual-footer">
+          <div class="manual-step-nav">
+            <button type="button" id="manual-prev" title="Previous step (↓ / PageDown)">◀ Prev</button>
+            <div class="manual-step-info">
+              <b id="manual-step-title">Step 1 / 1</b>
+              <small id="manual-step-sub">Layer 1</small>
+            </div>
+            <button type="button" id="manual-next" class="primary" title="Next step (↑ / PageUp)">Next ▶</button>
+            <button type="button" id="manual-play" title="Animate building ground-up step by step">▶ Play</button>
+            <button type="button" id="manual-step-built" title="Mark all layers in this step as built">Mark built</button>
+          </div>
+          <div class="manual-step-palette" id="manual-step-palette" title="Click any block to spotlight only that block type on this step"></div>
         </div>
       </div>
       <div class="toolbar" id="gizmo-bar">

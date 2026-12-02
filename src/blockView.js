@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
 import { stateColor, stateLabel, stateMask, parseState } from './blockstates.js';
+import { cellRole, cellBlockKey } from './manual.js';
 
 // "Color by shape" palette: each kind of piece gets its own clearly different color.
 export const SHAPE_COLORS = {
@@ -39,52 +40,95 @@ function blockTexture() {
 }
 
 export const blockMaterial = new THREE.MeshLambertMaterial({ map: blockTexture() });
+export const ghostMaterial = new THREE.MeshLambertMaterial({
+  color: 0x9aa4b8,
+  transparent: true,
+  opacity: 0.14,
+  depthWrite: false,
+});
 
 /**
  * Build instanced meshes for a voxel grid. Block (x, y, z) occupies [x, x+1] x [y, y+1] x [z, z+1]
  * in the returned group's space. Layers above `maxLayer` are skipped; layers below `dimBelow`
- * are darkened (for the layer cut view).
+ * (or outside `[activeYMin..activeYMax]`) are darkened so the active build step pops clearly.
+ * Optional `partFilter` supports whole/phase/isolate building instructions with ghost context.
  */
-export function buildBlockGroup(v, { maxLayer = v.H - 1, dimBelow = -1, material = blockMaterial, colorMode = 'material' } = {}) {
+export function buildBlockGroup(v, {
+  maxLayer = v.H - 1,
+  dimBelow = -1,
+  activeYMin = -1,
+  activeYMax = -1,
+  partFilter = null,
+  highlightKey = null,
+  material = blockMaterial,
+  colorMode = 'material',
+} = {}) {
   const group = new THREE.Group();
   const { W, D, kind, mat, meta } = v;
-  const WD = W * D, top = maxLayer;
+  const WD = W * D, top = Math.min(v.H - 1, Math.max(0, maxLayer));
+  const useStepRange = activeYMin >= 0;
+  const effDimBelow = useStepRange ? activeYMin : dimBelow;
+  const isIsolate = !!(partFilter && partFilter.mode === 'isolate');
+
   // cube-shaped, non-see-through stamp blocks hide what is behind them, like full blocks
   const seeThrough = /glass|leaves|ice|bars|_pane|scaffolding|grate|slime|honey/;
   const solidCustom = (v.custom || []).map((st) => stateMask(st) === 0xff && !seeThrough.test(parseState(st).name));
-  const isFull = (i) => kind[i] === FULL || (kind[i] === CUSTOM && solidCustom[meta[i]]);
+  const isOpaqueSolid = (i) => {
+    const k = kind[i];
+    if (!k) return false;
+    if (partFilter) {
+      const r = cellRole(v, i, partFilter);
+      if (r === 'hidden' || (isIsolate && r === 'context')) return false;
+    }
+    return k === FULL || (k === CUSTOM && solidCustom[meta[i]]);
+  };
+
   const buckets = new Map(); // geometry key -> { geo, list }
-  const add = (key, geoFn, i) => {
-    let b = buckets.get(key);
-    if (!b) { b = { geo: geoFn(), list: [] }; buckets.set(key, b); }
+  const ghostBuckets = new Map();
+  const addTo = (map, key, geoFn, i) => {
+    let b = map.get(key);
+    if (!b) { b = { geo: geoFn(), list: [] }; map.set(key, b); }
     b.list.push(i);
   };
+
   for (let y = 0; y <= top; y++) {
     for (let z = 0; z < D; z++) {
       for (let x = 0; x < W; x++) {
         const i = x + z * W + y * WD;
         const k = kind[i];
         if (!k) continue;
-        const hideable = k === FULL || (k === CUSTOM && solidCustom[meta[i]]);
-        if (hideable && x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > 0 && y < top &&
-            isFull(i - 1) && isFull(i + 1) && isFull(i - W) && isFull(i + W) && isFull(i - WD) && isFull(i + WD)) continue;
-        if (k === FULL) {
-          // skip fully hidden blocks
+        const role = partFilter ? cellRole(v, i, partFilter) : 'active';
+        if (role === 'hidden') continue;
+        const isGhost = isIsolate && role === 'context';
+
+        if (!isGhost) {
+          const hideable = k === FULL || (k === CUSTOM && solidCustom[meta[i]]);
+          if (hideable && x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > 0 && y < top &&
+              isOpaqueSolid(i - 1) && isOpaqueSolid(i + 1) && isOpaqueSolid(i - W) && isOpaqueSolid(i + W) &&
+              isOpaqueSolid(i - WD) && isOpaqueSolid(i + WD)) continue;
+        } else {
+          // For translucent ghost context, skip blocks completely surrounded by other non-air cells to keep it crisp
           if (x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > 0 && y < top &&
-              isFull(i - 1) && isFull(i + 1) && isFull(i - W) && isFull(i + W) && isFull(i - WD) && isFull(i + WD)) continue;
-          add('full', () => maskGeometry(0xff), i);
-        } else if (k === BOTTOM) add('bottom', () => maskGeometry(0x0f), i);
-        else if (k === TOP) add('top', () => maskGeometry(0xf0), i);
-        else if (k === STAIR) add('m' + meta[i], () => maskGeometry(meta[i]), i);
-        else if (k === CUSTOM) { const st = v.custom[meta[i]]; add('s' + st, () => stateGeometry(st), i); }
+              kind[i - 1] && kind[i + 1] && kind[i - W] && kind[i + W] && kind[i - WD] && kind[i + WD]) continue;
+        }
+
+        const targetMap = isGhost ? ghostBuckets : buckets;
+        if (k === FULL) addTo(targetMap, 'full', () => maskGeometry(0xff), i);
+        else if (k === BOTTOM) addTo(targetMap, 'bottom', () => maskGeometry(0x0f), i);
+        else if (k === TOP) addTo(targetMap, 'top', () => maskGeometry(0xf0), i);
+        else if (k === STAIR) addTo(targetMap, 'm' + meta[i], () => maskGeometry(meta[i]), i);
+        else if (k === CUSTOM) { const st = v.custom[meta[i]]; addTo(targetMap, 's' + st, () => stateGeometry(st), i); }
       }
     }
   }
+
   const m4 = new THREE.Matrix4();
   const col = new THREE.Color();
+  const white = new THREE.Color(0xffffff);
   const colors = BLOCKS.map((b) => new THREE.Color(b.color));
   const customColors = (v.custom || []).map((st) => new THREE.Color(stateColor(st)));
   const shapeColors = Object.fromEntries(Object.entries(SHAPE_COLORS).filter(([, c]) => c).map(([k, c]) => [k, new THREE.Color(c)]));
+
   for (const { geo, list } of buckets.values()) {
     const mesh = new THREE.InstancedMesh(geo, material, list.length);
     list.forEach((i, n) => {
@@ -93,7 +137,16 @@ export function buildBlockGroup(v, { maxLayer = v.H - 1, dimBelow = -1, material
       mesh.setMatrixAt(n, m4);
       if (colorMode === 'shape' && kind[i] !== CUSTOM) col.copy(shapeColors[shapeKey(kind[i], meta[i])]);
       else col.copy(kind[i] === CUSTOM ? customColors[meta[i]] : colors[mat[i]]);
-      if (y < dimBelow) col.multiplyScalar(0.45);
+
+      const role = partFilter ? cellRole(v, i, partFilter) : 'active';
+      const inActiveBand = role === 'active' && (!useStepRange || (y >= activeYMin && y <= (activeYMax >= 0 ? activeYMax : top)));
+
+      if (role === 'context' || y < effDimBelow) {
+        col.multiplyScalar(0.46);
+      } else if (highlightKey && inActiveBand) {
+        if (cellBlockKey(v, i) === highlightKey) col.lerp(white, 0.22);
+        else col.multiplyScalar(0.32);
+      }
       mesh.setColorAt(n, col);
     });
     mesh.instanceMatrix.needsUpdate = true;
@@ -101,6 +154,21 @@ export function buildBlockGroup(v, { maxLayer = v.H - 1, dimBelow = -1, material
     mesh.userData.cells = list; // instanceId -> grid index (for hover info)
     group.add(mesh);
   }
+
+  for (const { geo, list } of ghostBuckets.values()) {
+    const mesh = new THREE.InstancedMesh(geo, ghostMaterial, list.length);
+    list.forEach((i, n) => {
+      const y = Math.floor(i / WD), r = i - y * WD, z = Math.floor(r / W), x = r - z * W;
+      m4.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
+      mesh.setMatrixAt(n, m4);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.renderOrder = 2;
+    mesh.userData.ghost = true;
+    mesh.userData.cells = list;
+    group.add(mesh);
+  }
+
   return group;
 }
 
@@ -144,7 +212,8 @@ export class BlockView {
   pick(ndc) {
     if (!this.group) return null;
     this.ray.setFromCamera(ndc, this.camera);
-    const hit = this.ray.intersectObjects(this.group.children, false)[0];
+    const pickable = this.group.children.filter((c) => !c.userData.ghost);
+    const hit = this.ray.intersectObjects(pickable, false)[0];
     if (!hit || hit.instanceId === undefined) { this.hoverBox.visible = false; return null; }
     const i = hit.object.userData.cells[hit.instanceId];
     const { W, D } = this.v, WD = W * D;
@@ -202,3 +271,210 @@ export class BlockView {
   resize(w, h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
   update() { this.controls.update(); }
 }
+
+// Dedicated elevated 3D ground-up build-up viewer for the 3 · Layers Building Manual.
+export class Manual3DView {
+  constructor(canvas, { onHoverCell = null } = {}) {
+    this.canvas = canvas;
+    this.onHoverCell = onHoverCell;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(44, 1, 0.1, 5000);
+    this.camera.position.set(28, 30, 28);
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x48566a, 1.55));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(0.65, 1.1, 0.45);
+    this.scene.add(sun);
+    const fill = new THREE.DirectionalLight(0xcfe0ff, 0.45);
+    fill.position.set(-0.7, 0.6, -0.6);
+    this.scene.add(fill);
+
+    this.v = null;
+    this.group = null;
+    this.grid = null;
+    this.stepFrame = null;
+    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null };
+    this.preset = 'se';
+    this.running = false;
+    this.raf = 0;
+
+    this.ray = new THREE.Raycaster();
+    this.hoverBox = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.04, 1.04, 1.04)),
+      new THREE.LineBasicMaterial({ color: 0xffd43b }),
+    );
+    this.hoverBox.visible = false;
+    this.scene.add(this.hoverBox);
+
+    this.applyTheme(document.documentElement.dataset.resolvedTheme === 'light');
+    new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.buttons || !this.v || !this.group) return;
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      const hit = this.pick(ndc);
+      if (this.onHoverCell) this.onHoverCell(hit, e);
+    });
+    canvas.addEventListener('pointerleave', () => {
+      this.hoverBox.visible = false;
+      if (this.onHoverCell) this.onHoverCell(null, null);
+    });
+  }
+
+  applyTheme(light) {
+    this.scene.background = new THREE.Color(light ? 0xe7edf3 : 0x15181e);
+    if (this.v) this._rebuildGrid(light);
+  }
+
+  _rebuildGrid(light = document.documentElement.dataset.resolvedTheme === 'light') {
+    if (this.grid) { this.scene.remove(this.grid); this.grid.geometry.dispose(); this.grid = null; }
+    if (!this.v) return;
+    const size = Math.max(this.v.W, this.v.D) + 10;
+    this.grid = new THREE.GridHelper(size, size, light ? 0x8ea0b2 : 0x3b4d45, light ? 0xcfd7e0 : 0x242a33);
+    this.grid.position.set(((this.v.W + size) % 2) * 0.5, -0.002, ((this.v.D + size) % 2) * 0.5);
+    this.scene.add(this.grid);
+  }
+
+  setVoxels(v, refit = true) {
+    this.v = v;
+    if (!v) {
+      disposeBlockGroup(this.group);
+      this.group = null;
+      if (this.stepFrame) { this.scene.remove(this.stepFrame); this.stepFrame.geometry.dispose(); this.stepFrame = null; }
+      return;
+    }
+    this._rebuildGrid();
+    this.rebuild();
+    if (refit) this.setCameraPreset(this.preset);
+  }
+
+  setStep(opts) {
+    this.stepOpts = { ...this.stepOpts, ...opts };
+    this.rebuild();
+  }
+
+  setCameraPreset(preset = 'se', focusBox = this.stepOpts.focusBox) {
+    this.preset = preset;
+    if (!this.v) return;
+    const { W, H, D } = this.v;
+    const box = focusBox || { xMin: 0, xMax: W - 1, zMin: 0, zMax: D - 1, yMin: 0, yMax: H - 1 };
+    const bw = Math.max(4, box.xMax - box.xMin + 1);
+    const bd = Math.max(4, box.zMax - box.zMin + 1);
+    const bh = Math.max(4, (this.stepOpts.yEnd ?? H - 1) + 1);
+    const cx = (box.xMin + box.xMax + 1) / 2 - W / 2;
+    const cz = (box.zMin + box.zMax + 1) / 2 - D / 2;
+    const cy = Math.min(H * 0.6, Math.max(1, bh * 0.45));
+    const span = Math.max(bw, bd, bh * 0.9);
+    const dist = Math.max(12, span * 1.35);
+
+    this.controls.target.set(cx, cy, cz);
+    if (preset === 'top') {
+      // Nearly straight down from above (slight south tilt so north stays up!)
+      this.camera.position.set(cx, cy + dist * 1.45, cz + 0.08 * dist);
+    } else {
+      // 4 elevated above-corner angles (looking down at ~38° so ground-up layers are super legible)
+      const dirs = {
+        se: [1, 1],
+        sw: [-1, 1],
+        nw: [-1, -1],
+        ne: [1, -1],
+      };
+      const [sx, sz] = dirs[preset] || dirs.se;
+      this.camera.position.set(cx + sx * dist * 0.78, cy + dist * 0.92, cz + sz * dist * 0.78);
+    }
+    this.controls.update();
+  }
+
+  setHoverCell(cell) {
+    if (!cell || !this.v) { this.hoverBox.visible = false; return; }
+    const { W, D } = this.v;
+    this.hoverBox.position.set(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
+    this.hoverBox.visible = true;
+  }
+
+  pick(ndc) {
+    if (!this.group || !this.v) return null;
+    this.ray.setFromCamera(ndc, this.camera);
+    const pickable = this.group.children.filter((c) => !c.userData.ghost);
+    const hit = this.ray.intersectObjects(pickable, false)[0];
+    if (!hit || hit.instanceId === undefined) { this.hoverBox.visible = false; return null; }
+    const i = hit.object.userData.cells[hit.instanceId];
+    const { W, D } = this.v, WD = W * D;
+    const y = Math.floor(i / WD), r = i - y * WD, z = Math.floor(r / W), x = r - z * W;
+    this.hoverBox.position.set(x - W / 2 + 0.5, y + 0.5, z - D / 2 + 0.5);
+    this.hoverBox.visible = true;
+    const partName = this.v.part && this.v.parts && this.v.part[i] ? this.v.parts[this.v.part[i] - 1] : '';
+    return { label: cellLabel(this.v, i), partName, x, y, z };
+  }
+
+  rebuild() {
+    disposeBlockGroup(this.group);
+    this.group = null;
+    if (this.stepFrame) { this.scene.remove(this.stepFrame); this.stepFrame.geometry.dispose(); this.stepFrame = null; }
+    const v = this.v;
+    if (!v) return;
+    const { W, D, H } = v;
+    const yStart = Math.max(0, Math.min(H - 1, this.stepOpts.yStart ?? 0));
+    const yEnd = Math.max(yStart, Math.min(H - 1, this.stepOpts.yEnd ?? yStart));
+
+    this.group = buildBlockGroup(v, {
+      maxLayer: yEnd,
+      activeYMin: yStart,
+      activeYMax: yEnd,
+      partFilter: this.stepOpts.filter,
+      highlightKey: this.stepOpts.highlightKey,
+      colorMode: this.stepOpts.colorMode || 'material',
+    });
+    this.group.position.set(-W / 2, 0, -D / 2);
+    this.scene.add(this.group);
+
+    // Subtle glowing band outlining the exact vertical step [yStart..yEnd]
+    const fb = this.stepOpts.focusBox;
+    const fw = fb ? (fb.xMax - fb.xMin + 1) : W;
+    const fd = fb ? (fb.zMax - fb.zMin + 1) : D;
+    const fx = fb ? ((fb.xMin + fb.xMax + 1) / 2 - W / 2) : 0;
+    const fz = fb ? ((fb.zMin + fb.zMax + 1) / 2 - D / 2) : 0;
+    const fh = yEnd - yStart + 1;
+    const g = new THREE.EdgesGeometry(new THREE.BoxGeometry(fw + 0.08, fh + 0.04, fd + 0.08));
+    this.stepFrame = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x5cc96b, transparent: true, opacity: 0.72 }));
+    this.stepFrame.position.set(fx, yStart + fh / 2, fz);
+    this.scene.add(this.stepFrame);
+  }
+
+  resize() {
+    const p = this.canvas.parentElement;
+    if (!p) return;
+    const w = p.clientWidth, h = p.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    this.resize();
+    const tick = () => {
+      if (!this.running) return;
+      this.raf = requestAnimationFrame(tick);
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+    };
+    tick();
+  }
+
+  stop() {
+    this.running = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  }
+}
+

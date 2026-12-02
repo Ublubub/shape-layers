@@ -14,8 +14,10 @@ import { PillarBuilder } from './pillarBuilder.js';
 import { newWall, wallToStamp, PRESET_PROFILES } from './wallData.js';
 import { clonePresets } from './palettes.js';
 import { summarize, vaultProfile } from './voxelizer.js';
-import { LayerView, drawLayer, drawSection, viewDims, LIGHT_THEME } from './layerView.js';
+import { drawLayer, drawSection, viewDims, LIGHT_THEME } from './layerView.js';
 import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
+import { ManualView } from './manualView.js';
+import { orderBuildParts } from './manual.js';
 import { download, toMcfunction, toSchem, materialList, stacks } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
 import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES } from './gothicDetails.js';
@@ -169,7 +171,19 @@ tc.addEventListener('mouseDown', () => {
 });
 
 const blockView = new BlockView(canvas);
-const layerView = new LayerView($('layer-canvas'), $('tooltip'));
+const manualView = new ManualView({
+  onLayerChange: (y) => {
+    layer = y;
+    if (voxels) blockView.setLayer($('layer-all').checked ? voxels.H - 1 : layer);
+    updateLayerUI();
+  },
+  onBuiltChange: () => {
+    updateLayerUI();
+    save();
+  },
+  getBuilt: () => built,
+  getSummary: () => summary,
+});
 
 const meshes = new Map();
 
@@ -400,18 +414,25 @@ function convert() {
   if (!dims) { setVoxels(null); return; }
   if (dims[0] * dims[1] * dims[2] > MAX_CELLS) { $('help').textContent = 'Build volume too large to convert — lower the size.'; return; }
   const size = box.getSize(new THREE.Vector3()).toArray();
+  const activeShapes = shapes.filter((s) => active(s));
+  const parts = orderBuildParts(activeShapes.map((s) => s.group || 'Structure'));
+  if (!parts.length) parts.push('Structure');
+  const partMap = new Map(parts.map((name, i) => [name, i + 1]));
+  const partFor = (s) => partMap.get((s.group || '').trim() || 'Structure') || 1;
   const job = {
     dims,
     origin: box.min.toArray(),
     cell: size.map((v, i) => v / dims[i]),
-    shapes: shapes.filter((s) => active(s) && !isExact(s)).flatMap((s) => {
+    parts,
+    shapes: activeShapes.filter((s) => !isExact(s)).flatMap((s) => {
       const boxes = shapeBoxes(s);
       const params = voxelParams(s);
+      const part = partFor(s);
       return shapeMatrices(s).map((m, i) => {
         const bb = boxes[i].expandByScalar(1e-4);
         const innerMat = (params.innerMat && params.innerMat !== s.material) ? blockIndex(params.innerMat) : -1;
         return {
-          type: s.type, add: s.mode === 'add', mat: blockIndex(s.material), innerMat, params, join: !!params.join,
+          type: s.type, add: s.mode === 'add', mat: blockIndex(s.material), innerMat, part, params, join: !!params.join,
           inv: Array.from(m.clone().invert().elements),
           aabb: [...bb.min.toArray(), ...bb.max.toArray()],
         };
@@ -423,7 +444,7 @@ function convert() {
       threshold: settings.threshold, quality: settings.quality, materialCount: BLOCKS.length,
     },
   };
-  addStampCells(job);
+  addStampCells(job, partFor);
   if (busy && worker) { worker.terminate(); worker = null; }
   if (!worker) {
     worker = new Worker(new URL('./voxel-worker.js', import.meta.url), { type: 'module' });
@@ -440,7 +461,7 @@ function convert() {
 let jobGeom = null;
 
 // Stamps are pasted block-for-block into the grid after conversion.
-function addStampCells(job) {
+function addStampCells(job, partFor = () => 1) {
   const custom = [], index = new Map();
   const palette = (st) => {
     let i = index.get(st);
@@ -449,11 +470,13 @@ function addStampCells(job) {
   };
   const grid = { origin: job.origin, cell: job.cell, dims: job.dims };
   const cells = [];
+  const stampParts = [];
   const v = new THREE.Vector3();
   for (const s of shapes) {
     if (!isExact(s) || !active(s)) continue;
     const st = exactStamp(s);
     if (!st) continue;
+    const pIdx = partFor(s);
     const u = stampUnit();
     // three.js +90° about y turns east toward north (counter-clockwise from above)
     const turns = ((4 - Math.round(s.rotation[1] / 90)) % 4 + 4) % 4;
@@ -463,11 +486,15 @@ function addStampCells(job) {
         toWorld: (lx, ly, lz) => { v.set((lx - st.size[0] / 2) * u, ly * u, (lz - st.size[2] / 2) * u).applyMatrix4(M); return [v.x, v.y, v.z]; },
       };
       const out = stampCells(st, placement, grid, palette);
-      for (let i = 0; i < out.length; i++) cells.push(out[i]);
+      for (let i = 0; i < out.length; i += 2) {
+        cells.push(out[i], out[i + 1]);
+        stampParts.push(pIdx);
+      }
     }
   }
   job.custom = custom;
   job.stampCells = cells;
+  job.stampParts = stampParts;
 }
 
 function onWorkerMessage(e) {
@@ -485,6 +512,7 @@ function setVoxels(v) {
   voxels = v;
   if (!v) {
     summary = null;
+    manualView.setVoxels(null);
     renderMaterials(); updateLayerUI(); updateOverlay();
     return;
   }
@@ -495,9 +523,8 @@ function setVoxels(v) {
   $('layer-slider').max = v.H - 1;
   blockView.setVoxels(v, refit);
   blockView.setLayer($('layer-all').checked ? v.H - 1 : layer);
-  layerView.setVoxels(v);
-  layerView.setLayer(layer);
-  updateSliceUI();
+  manualView.setVoxels(v, refit);
+  manualView.setLayer(layer, { silent: true });
   updateOverlay();
   updateLayerUI();
   renderMaterials();
@@ -1256,7 +1283,7 @@ function setLayer(y, fromSlider = false) {
   layer = Math.max(0, Math.min(voxels.H - 1, y));
   if (fromSlider && view === 'blocks') $('layer-all').checked = false;
   blockView.setLayer($('layer-all').checked ? voxels.H - 1 : layer);
-  layerView.setLayer(layer);
+  manualView.setLayer(layer, { silent: true });
   updateLayerUI();
 }
 
@@ -1300,39 +1327,17 @@ function renderMaterials() {
   }
 }
 
-function setSectionMode(mode) {
-  layerView.setMode(mode);
-  document.querySelectorAll('#section-mode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
-  updateSliceUI();
-}
-
-function updateSliceUI() {
-  const mode = layerView.mode;
-  $('slice-wrap').hidden = mode === 'top';
-  if (mode === 'top' || !voxels) return;
-  const { N } = viewDims(voxels, mode);
-  const k = layerView.slice[mode];
-  $('slice-slider').max = N - 1;
-  $('slice-slider').value = k;
-  $('slice-label').textContent = mode === 'front' ? 'Slice z' : 'Slice x';
-  $('slice-out').textContent = `${k} / ${N - 1}`;
-}
-
-function setSlice(k) {
-  layerView.setSlice(k);
-  updateSliceUI();
-}
-
 function initLayers() {
-  document.querySelectorAll('#section-mode button').forEach((b) => b.onclick = () => setSectionMode(b.dataset.mode));
-  $('slice-slider').addEventListener('input', (e) => setSlice(+e.target.value));
-  $('slice-down').onclick = () => setSlice(layerView.slice[layerView.mode] - 1);
-  $('slice-up').onclick = () => setSlice(layerView.slice[layerView.mode] + 1);
   $('layer-slider').addEventListener('input', (e) => setLayer(+e.target.value, true));
   $('layer-up').onclick = () => setLayer(layer + 1, true);
   $('layer-down').onclick = () => setLayer(layer - 1, true);
-  $('layer-built').onchange = (e) => { if (e.target.checked) built.add(layer); else built.delete(layer); updateLayerUI(); save(); };
-  $('layer-ghost').onchange = (e) => { layerView.ghost = e.target.checked; layerView.draw(); };
+  $('layer-built').onchange = (e) => {
+    if (e.target.checked) built.add(layer); else built.delete(layer);
+    updateLayerUI();
+    manualView.syncBuiltUI();
+    save();
+  };
+  $('layer-ghost').onchange = (e) => { manualView.setGhost(e.target.checked); };
   $('layer-all').onchange = () => { if (voxels) blockView.setLayer($('layer-all').checked ? voxels.H - 1 : layer); };
   $('layer-all').checked = true;
 }
@@ -1347,6 +1352,7 @@ function setView(v) {
   if (v === 'layouts') {
     $('block-tip').hidden = true;
     blockView.clearPick();
+    manualView.setActive(false);
     orbit.enabled = false;
     blockView.controls.enabled = false;
     tc.enabled = false;
@@ -1366,7 +1372,7 @@ function setView(v) {
   tc.enabled = v === 'design';
   if (v === 'design' && selected()) tc.attach(meshes.get(selectedId)); else tc.detach();
   if (v !== 'design' && (!voxels || !settings.auto)) convert();
-  if (v === 'layers') { layerView.resize(); }
+  manualView.setActive(v === 'layers');
   updateGuidance();
   updateDims();
 }
@@ -1429,6 +1435,7 @@ function initViews() {
   $('show-blocks').onchange = (e) => setOverlay(e.target.checked);
   const setColorMode = (m) => {
     blockView.setColorMode(m);
+    manualView.setColorMode(m);
     document.querySelectorAll('#color-mode button').forEach((b) => b.classList.toggle('active', b.dataset.color === m));
     $('shape-legend').hidden = m !== 'shape';
     try { localStorage.setItem('shape-layers:colorMode', m); } catch { /* ignore */ }
@@ -1596,11 +1603,11 @@ async function doExport(kind) {
   if (kind === 'schem') download(base + '.schem', await toSchem(v));
   if (kind === 'materials') download(base + '-materials.csv', materialList(summary), 'text/csv');
   if (kind === 'layer-png') {
-    const m = layerView.mode;
+    const m = manualView.mode2D;
     if (m === 'top') renderLayerImage(layer).toBlob((b) => download(`${base}-layer-${layer + 1}.png`, b));
-    else renderSectionImage(m, layerView.slice[m]).toBlob((b) => download(`${base}-${m}-${m === 'front' ? 'z' : 'x'}${layerView.slice[m]}.png`, b));
+    else renderSectionImage(m, manualView.slice2D[m]).toBlob((b) => download(`${base}-${m}-${m === 'front' ? 'z' : 'x'}${manualView.slice2D[m]}.png`, b));
   }
-  if (kind === 'sheet') openLayerSheet();
+  if (kind === 'sheet') manualView.printManual();
 }
 
 function renderLayerImage(y, maxPx = 1600) {
@@ -1611,10 +1618,10 @@ function renderLayerImage(y, maxPx = 1600) {
   c.width = v.W * cs + pad * 2; c.height = v.D * cs + pad * 2 + 18;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  drawLayer(ctx, v, y, { cs, ox: pad, oy: pad + 18, ghost: true, theme: LIGHT_THEME });
+  drawLayer(ctx, v, y, { cs, ox: pad, oy: pad + 18, ghost: true, theme: LIGHT_THEME, filter: manualView.filter, showCounts: manualView.showCounts });
   ctx.fillStyle = '#222'; ctx.font = 'bold 14px system-ui, sans-serif'; ctx.textBaseline = 'top';
   const pl = summary.perLayer[y];
-  ctx.fillText(`Layer ${y + 1} / ${v.H}  (y +${y})   ${pl.full} blocks, ${pl.slab} slabs   N ↑`, pad, 8);
+  ctx.fillText(`Layer ${y + 1} / ${v.H}  (y +${y})   ${pl.full} blocks, ${pl.slab} slabs, ${pl.stair} stairs` + (pl.custom ? `, ${pl.custom} stamps` : '') + '   N ↑', pad, 8);
   return c;
 }
 
@@ -1627,29 +1634,10 @@ function renderSectionImage(mode, k, maxPx = 1600) {
   c.width = U * cs + pad * 2; c.height = V * cs + pad * 2 + 18;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  drawSection(ctx, v, mode, k, { cs, ox: pad, oy: pad + 18, ghost: true, theme: LIGHT_THEME });
+  drawSection(ctx, v, mode, k, { cs, ox: pad, oy: pad + 18, ghost: true, theme: LIGHT_THEME, filter: manualView.filter });
   ctx.fillStyle = '#222'; ctx.font = 'bold 14px system-ui, sans-serif'; ctx.textBaseline = 'top';
   ctx.fillText(mode === 'front' ? `Front section at z = ${k}  (x →, y ↑)` : `Side section at x = ${k}  (z →, y ↑)`, pad, 8);
   return c;
-}
-
-function openLayerSheet() {
-  const w = window.open('', '_blank');
-  if (!w) { alert('Allow pop-ups to open the layer sheet.'); return; }
-  const v = voxels;
-  const imgs = [];
-  for (let y = 0; y < v.H; y++) {
-    const pl = summary.perLayer[y];
-    if (!pl.full && !pl.slab) continue;
-    imgs.push(`<figure><img src="${renderLayerImage(y, 700).toDataURL()}" alt="Layer ${y + 1}"></figure>`);
-  }
-  const mats = summary.perMat.map((m, i) => (m.full || m.slab) ? `<li>${BLOCKS[i].name}: ${m.full} blocks, ${m.slab} slabs</li>` : '').join('');
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Layer sheet ${v.W}x${v.H}x${v.D}</title>
-<style>body{font:14px system-ui,sans-serif;margin:24px;color:#222;background:#fff}figure{display:inline-block;margin:0 12px 16px 0;break-inside:avoid;vertical-align:top}img{max-width:100%;border:1px solid #ddd}
-@media print{button{display:none}}</style></head><body>
-<h1>Layer sheet — ${v.W} × ${v.H} × ${v.D}</h1><p>Full blocks are solid. Slabs: half bar at the bottom of a cell = bottom slab (b), at the top = top slab (t). Grey = layer below. North is up.</p>
-<ul>${mats}</ul><button onclick="print()">Print</button><div>${imgs.join('')}</div></body></html>`);
-  w.document.close();
 }
 
 // ---------------------------------------------------------------- stamps
@@ -2407,7 +2395,7 @@ function applyTheme(t) {
   scene.background = new THREE.Color(bg);
   blockView.scene.background = new THREE.Color(t === 'light' ? 0xdfe8ef : 0x15181d);
   makeGrid();
-  layerView.draw();
+  manualView.applyTheme(t === 'light');
   if (layoutBrowser && view === 'layouts') layoutBrowser.refresh();
 }
 
@@ -2430,9 +2418,15 @@ function initKeys() {
     else if (view === 'design' && k === 'f') frameDesign();
     else if (view === 'design' && (k === 'delete' || k === 'backspace')) deleteSelected();
     else if (view === 'design' && k === 'escape') select(null);
-    else if (view === 'layers' && layerView.mode !== 'top' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); setSlice(layerView.slice[layerView.mode] + (e.key === 'ArrowRight' ? 1 : -1)); }
-    else if (view !== 'layouts' && (e.key === 'PageUp' || (view === 'layers' && e.key === 'ArrowUp'))) { e.preventDefault(); setLayer(layer + 1, true); }
-    else if (view !== 'layouts' && (e.key === 'PageDown' || (view === 'layers' && e.key === 'ArrowDown'))) { e.preventDefault(); setLayer(layer - 1, true); }
+    else if (view === 'layers' && e.key === ' ' && !document.querySelector('dialog[open]')) { e.preventDefault(); manualView.togglePlay(); }
+    else if (view === 'layers' && manualView.viewMode === '2d' && manualView.mode2D !== 'top' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      manualView.setSlice(manualView.slice2D[manualView.mode2D] + (e.key === 'ArrowRight' ? 1 : -1));
+    }
+    else if (view === 'layers' && (e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'PageUp')) { e.preventDefault(); manualView.stepBy(1); }
+    else if (view === 'layers' && (e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'PageDown')) { e.preventDefault(); manualView.stepBy(-1); }
+    else if (view !== 'layouts' && e.key === 'PageUp') { e.preventDefault(); setLayer(layer + 1, true); }
+    else if (view !== 'layouts' && e.key === 'PageDown') { e.preventDefault(); setLayer(layer - 1, true); }
   });
 }
 
