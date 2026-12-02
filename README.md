@@ -33,18 +33,19 @@ Run the tests with `npm test` (needs Node 18 or newer).
 
 ## How to use it
 
-First time? A **welcome screen** offers one-click starts (build a hall, load an example, start empty); **? Help** brings it back. The app starts in a simple mode; switch on **Advanced** (top right) to see every fine-tuning setting (fill threshold, quality, corner stairs, scale, mirror…). Follow the numbered steps in the header: **1 Design → 2 Blocks → 3 Layers**; the *Next step* card on the right always points to what comes next.
+First time? A **welcome screen** offers one-click starts (browse Gothic layouts, build a hall, load an example, start empty); **? Help** brings it back. The app starts in a simple mode; switch on **Advanced** (top right) to see every fine-tuning setting (fill threshold, quality, corner stairs, scale, mirror…). Switch to **🏰 Layouts** anytime to pick a ready-made building by architectural style, or follow the numbered steps in the header: **1 Design → 2 Blocks → 3 Layers**; the *Next step* card on the right always points to what comes next.
 
 | Step | What you do |
 |---|---|
+| **🏰 Layouts** | Browse ready-made, size-adjustable buildings grouped by architectural style (**Gothic** first — Cathedrals, Abbeys, Chapels, Manors, Townhouses, Curtain-Wall Castles and Fortified Citadels — with East Asian, Middle Eastern, Ancient Greece and Ancient Rome slots ready). Adjust width, length, wall height and roof rise, choose the preferred **Dark Gothic Stone** palette (deepslate bricks, tuff, polished blackstone, deepslate tiles, dark oak) or an alternate palette, and jump straight into **3 · Layers** to follow along. |
 | **1 · Design** | Add shapes. Click a shape to select it. Use the gizmo to **Move (W)**, **Stretch (R)** or **Rotate (E)**, or type exact numbers. Set a shape to **Carve** to cut holes (doors, hollow towers, arches). Shapes are applied top to bottom, so order matters for carving. |
 | **Parts** | Shapes can belong to a **part** (Pillars, Walls, Roof…), like Lego pieces. Each part header can **select** the whole part (move it with the gizmo), **turn** it 90°, **duplicate** it, **solo** it (show and convert only that part), or hide it. Set a shape's part in the *Part* field. |
 | **🧱 Wall builder** | Paint a wall's **cross-section** (back → front, bottom → top) so each layer can step forward or back: plinths, recessed panels, beams, cornices. The **stretch row** repeats so the profile fits any height. Paint with **palettes** to mix blocks with a **gradient** (e.g. more moss near the floor); edit palettes with top/bottom weights and a live preview. Save profiles as **wall styles**. |
 | **🗿 Pillar builder** | A pillar from settings: column block, base (stair ring or a wide two-step skirt), trapdoor wraps at the bottom and top, bands at chosen heights, capital. Creates a stamp you can place, repeat or fine-tune; ⚙ re-opens the settings. |
-| **Hall builder** | Enter pillar count, width, gap, height and hall length. It places the pillar rows and a **vaulted roof** that lands exactly on the outer faces of the end pillars (e.g. 4 pillars, 1 wide, 5 apart = 19 blocks). Afterwards, select the roof to change its **rise**, **thickness**, **roundness** (round ↔ crushed oval ↔ boxy) and **flatten** (a segmental arch), or stretch its length. |
-| **Roof shape** | Select a vault to see the **roof's own size in blocks** (span × rise × length, not counting the pillars) and where the arch starts. **Span**, **Rise** and **Length** sliders work in blocks; the base stays on the pillars and the length grows from the start of the roof. Presets for rise/span (½ semicircle, ⅓, ¼) and *keep ratio*. |
+| **Hall builder** | Enter pillar count, width, gap, height and hall length. It places the pillar rows and either a **rounded vaulted roof** or a **pointed Gothic arch roof** that lands cleanly on the outer faces of the walls or pillars for any width and rise, with a live cross-section preview. Afterwards, select the roof to switch between Rounded / Gothic and adjust its **rise**, **thickness**, **roundness** or **pointiness**, and **flatten**. |
+| **Roof shape** | Select a vault or Gothic arch to see the **roof's own size in blocks** (span × rise × length, not counting the pillars) and where the arch starts. **Span**, **Rise** and **Length** sliders work in blocks; the base stays on the pillars and the length grows from the start of the roof. Presets for rise/span (`½`, `⅓`, `¼` for rounded; `⅔`, `0.87`, `1.2` for Gothic) and *keep ratio*. |
 | **2 · Blocks** | **Color by Shape** gives full blocks, bottom slabs, top slabs, stairs and upside-down stairs each their own color. Hover any block to see exactly what it is and where. |
-| **Roof connections** | **✚ Crossing 90°** adds a vault crossing through the center (groin vault); **⊢ Branch 90°** adds one leaving from the center. Roofs with *Join with other roofs* on are merged as (all outer shells) − (all hollow insides), so changing either roof's rise, span, roundness or angle updates the intersection automatically. Works at any angle. |
+| **Roof connections** | **✚ Crossing 90°** adds a vault crossing through the center (groin vault); **⊢ Branch 90°** adds one leaving from the center. Roofs with *Join with other roofs* on are merged as (all outer shells) − (all hollow insides), so changing either roof's rise, span, roundness, pointiness or angle updates the intersection automatically. Works at any angle. |
 | **Stamps** | Exact block details (logs, trapdoors, lanterns, chains, any block state). Start from the **pillar template** (1-wide log column, stair ring at the base, trapdoor bands, upside-down stair capital), a blank grid, or **import** a `.schem` / structure `.nbt`. Paint layer by layer with a live 3D preview. Place stamps like shapes: move, turn in 90° steps (stair/log/trapdoor orientations turn with them) and Repeat. In the **Hall builder**, pick a stamp as the *Pillar style*. Stamps are pasted block-for-block after conversion, so they appear in every view, the material list and the exports. |
 | **Show blocks** | Toolbar toggle in Design view: draws the converted blocks over the (faded) shapes while you edit. |
 | **Sections** | In **3 · Layers**, switch between **Top** (the layer plan), **Front section** (a vertical cut across the hall: x · y) and **Side section** (along the hall: z · y). Use the slice slider or ←/→ to move the cut. Slabs and stairs are drawn with their real profile, everything behind the cut is shown faded, and the header shows the width and the clear height at the center. |
@@ -53,7 +54,7 @@ First time? A **welcome screen** offers one-click starts (build a hall, load an 
 | **2 · Blocks** | A 3D preview made of real blocks and slabs. Move the layer slider to cut the model at a layer. Layers below it are dimmed. |
 | **3 · Layers** | The plan to build from. Use ↑/↓ or PageUp/PageDown to change layers. Tick **Mark this layer as built** to track your progress. |
 
-Shortcuts: `1/2/3` switch views · `W/E/R` gizmo · `F` frame · `Del` delete · `Ctrl+D` duplicate · `Ctrl+Z / Ctrl+Y` undo/redo · `Esc` deselect.
+Shortcuts: `L` layouts · `1/2/3` switch views · `W/E/R` gizmo · `F` frame · `Del` delete · `Ctrl+D` duplicate · `Ctrl+Z / Ctrl+Y` undo/redo · `Esc` deselect.
 
 Your project autosaves in the browser. **Save** / **Open** use a `.json` file.
 
@@ -95,17 +96,19 @@ Then use **⇪ Import from Minecraft** (Builders tab) or **⇪ Import** (Stamps 
 5. The heavy work runs in a **Web Worker** (`src/voxel-worker.js`), so the page stays responsive on large builds.
 
 ```
-index.html        page layout
+index.html           page layout
 styles.css
-src/main.js       app state, UI, Three.js design scene, undo/redo, exports menu
-src/shapes.js     shape list + display geometry (must match the inside tests)
-src/voxelizer.js  pure voxelizer (no Three.js), also used by the tests
+src/main.js          app state, UI, Three.js design scene, undo/redo, exports menu
+src/layouts.js       parametric architectural layouts grouped by style & block palettes
+src/layoutBrowser.js Layouts tab UI + 2D elevation & floor plan previews
+src/shapes.js        shape list + display geometry (must match the inside tests)
+src/voxelizer.js     pure voxelizer (no Three.js), also used by the tests
 src/voxel-worker.js
-src/blockView.js  instanced 3D block preview
-src/layerView.js  2D layer plan renderer
-src/blocks.js     block palette (full block + matching slab)
-src/exporters.js  .schem (Sponge v2 NBT, gzipped), .mcfunction, CSV
-tests/            node --test
+src/blockView.js     instanced 3D block preview
+src/layerView.js     2D layer plan renderer
+src/blocks.js        block palette (full block + matching slab & stairs)
+src/exporters.js     .schem (Sponge v2 NBT, gzipped), .mcfunction, CSV
+tests/               node --test
 ```
 
 ## Ideas for later

@@ -95,6 +95,15 @@ export const PRESET_PROFILES = [
       [0, 3, 'polished_tuff'], [1, 3, 'tuff_brick_stairs[facing=north,half=top,shape=straight]'],
     ]),
   },
+  {
+    id: 'gothic-dark', name: 'Gothic dark stone (deepslate & blackstone)', depth: 2, rows: 6, stretchRow: 2,
+    cells: cells([
+      [0, 0, 'polished_blackstone_bricks'], [1, 0, 'polished_blackstone_brick_stairs[facing=north,half=bottom,shape=straight]'],
+      [0, 1, 'deepslate_bricks'], [0, 2, 'pal:gothic-dark-stone'], [0, 3, 'pal:gothic-dark-stone'],
+      [0, 4, 'deepslate_bricks'], [1, 4, 'polished_blackstone_brick_stairs[facing=north,half=top,shape=straight]'],
+      [0, 5, 'deepslate_tiles'], [1, 5, 'deepslate_tile_slab[type=bottom]'],
+    ]),
+  },
 ];
 
 // ---------------------------------------------------------------- pillar generator

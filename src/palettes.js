@@ -13,6 +13,8 @@ export const PRESET_PALETTES = [
   P('old-spruce', 'Weathered spruce', [['spruce_planks', 70, 45], ['stripped_spruce_wood', 20, 25], ['dark_oak_planks', 10, 30]]),
   P('sandstone-ruin', 'Sandstone ruins', [['sandstone', 40, 25], ['smooth_sandstone', 30, 20], ['cut_sandstone', 22, 20], ['chiseled_sandstone', 5, 5], ['mud_bricks', 3, 30]]),
   P('deepslate-mix', 'Deepslate mix', [['deepslate_bricks', 45, 35], ['cracked_deepslate_bricks', 15, 25], ['deepslate_tiles', 30, 20], ['polished_deepslate', 10, 20]]),
+  P('gothic-dark-stone', 'Gothic dark stone', [['tuff_bricks', 25, 0], ['deepslate_bricks', 50, 35], ['cracked_deepslate_bricks', 15, 20], ['cobbled_deepslate', 10, 25], ['polished_blackstone_bricks', 0, 20]]),
+  P('gothic-blackstone', 'Gothic blackstone', [['deepslate_bricks', 20, 0], ['polished_blackstone_bricks', 55, 45], ['cracked_polished_blackstone_bricks', 15, 20], ['blackstone', 10, 35]]),
 ];
 
 export const clonePresets = () => JSON.parse(JSON.stringify(PRESET_PALETTES));

@@ -19,6 +19,8 @@
   <header class="topbar">
     <div class="brand"><span class="logo">▦</span> Shape Layers</div>
     <nav class="tabs steps" role="tablist" aria-label="Steps">
+      <button class="tab tab-layouts" data-view="layouts" title="Follow ready-made buildings grouped by architectural style (L)"><b>🏰</b><span>Layouts<small>by style</small></span></button>
+      <span class="step-div" aria-hidden="true"></span>
       <button class="tab active" data-view="design" title="Shape your build (1)"><b>1</b><span>Design<small>shape it</small></span></button>
       <span class="step-arrow">›</span>
       <button class="tab" data-view="blocks" title="See it as real blocks (2)"><b>2</b><span>Blocks<small>check it</small></span></button>
@@ -51,7 +53,7 @@
     </div>
   </header>
 
-  <div class="app">
+  <div class="app" id="workspace">
     <aside class="panel left">
       <section class="add-section">
         <h2>Add to your build</h2>
@@ -61,7 +63,8 @@
           <button data-add="stamps" title="Small block-by-block details">Stamps</button>
         </div>
         <div class="add-pane" data-addpane="builders">
-          <button class="card" id="btn-hall"><b>🏛 Hall</b><small>Pillars, walls and an arched roof in one go. A great place to start.</small></button>
+          <button class="card primary-card" id="btn-layouts"><b>🏰 Architectural Layouts</b><small>Gothic churches, houses &amp; castles (adjustable size + dark stone palettes).</small></button>
+          <button class="card" id="btn-hall"><b>🏛 Hall</b><small>Pillars, walls and a rounded or Gothic arched roof in one go.</small></button>
           <button class="card" id="btn-wall"><b>🧱 Wall</b><small>Walls with depth (plinth, panels, beams) and mixed, worn blocks.</small></button>
           <button class="card" id="btn-pillar"><b>🗿 Pillar</b><small>Detailed pillars: stair bases, trapdoor wraps, bands, capitals.</small></button>
           <button class="card" id="btn-import-build"><b>⇪ Import from Minecraft</b><small>Bring in a build you made (.schem, .litematic, .nbt) and design around it.</small></button>
@@ -251,6 +254,52 @@
     </aside>
   </div>
 
+  <div class="layouts-view" id="layouts-view" hidden>
+    <aside class="lb-rail">
+      <h2>Architectural styles</h2>
+      <div class="lb-styles" id="lb-styles"></div>
+      <p class="lb-rail-note">Pick a style, choose a building, adjust its size and palette, then jump straight into <b>Layers</b> to build it block by block.</p>
+    </aside>
+    <main class="lb-main">
+      <div class="lb-head">
+        <div>
+          <h1 id="lb-style-title">🏰 Gothic Architecture</h1>
+          <p class="muted" id="lb-style-tagline"></p>
+        </div>
+        <div class="lb-cats" id="lb-cats"></div>
+      </div>
+      <div class="lb-grid" id="lb-grid"></div>
+    </main>
+    <aside class="lb-inspector" id="lb-inspector">
+      <div class="lb-insp-head">
+        <h2 id="lb-name"></h2>
+        <p class="muted" id="lb-desc"></p>
+      </div>
+      <div class="lb-previews">
+        <figure><canvas id="lb-preview-front" width="240" height="144"></canvas><figcaption>Front view</figcaption></figure>
+        <figure><canvas id="lb-preview-plan" width="160" height="144"></canvas><figcaption>Floor plan</figcaption></figure>
+      </div>
+      <div class="lb-total" id="lb-total-dims"></div>
+      <section class="lb-sec">
+        <h3>Adjust size <span class="hint">in blocks</span></h3>
+        <div class="lb-scale-presets" id="lb-scale-presets"></div>
+        <div id="lb-size-controls"></div>
+      </section>
+      <section class="lb-sec">
+        <h3>Block palette</h3>
+        <div class="lb-palettes" id="lb-palettes"></div>
+      </section>
+      <div class="lb-actions">
+        <label class="chk"><input type="checkbox" id="lb-replace" checked /> Replace current build</label>
+        <button type="button" id="lb-build-layers" class="primary wide">🧱 Follow layer by layer ›</button>
+        <div class="btn-row">
+          <button type="button" id="lb-build-blocks">👁 3D Blocks</button>
+          <button type="button" id="lb-build-design">✎ Edit in Design</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
   <dialog id="hall-dialog">
     <form method="dialog" id="hall-form">
       <h3>🏛 Hall builder</h3>
@@ -270,16 +319,20 @@
         </fieldset>
         <fieldset>
           <legend>Roof</legend>
+          <label>Arch style <select name="arch"><option value="rounded">Rounded vault</option><option value="gothic">Gothic arch (pointed)</option></select></label>
           <label>Rise (curve height) <input name="rise" type="number" min="1" max="200" value="7" /></label>
+          <div class="hall-presets" id="hall-rise-presets"></div>
           <label>Thickness <input name="thickness" type="number" min="0" max="20" step="0.5" value="1" /></label>
           <label>Overhang each side <input name="overhang" type="number" min="-20" max="20" step="0.5" value="0" /></label>
-          <label>Roundness <input name="roundness" type="range" min="1" max="6" step="0.1" value="2" /><output name="roundOut">2</output></label>
+          <label id="hall-round-row">Roundness <input name="roundness" type="range" min="1" max="6" step="0.1" value="2" /><output name="roundOut">2</output></label>
+          <label id="hall-point-row" hidden>Pointiness <input name="point" type="range" min="0.2" max="3" step="0.1" value="1" /><output name="pointOut">1</output></label>
           <label>Flatten <input name="flatten" type="range" min="0" max="0.9" step="0.05" value="0" /><output name="flatOut">0</output></label>
           <label>Material <select name="roofMat"></select></label>
           <label>Roof rests on <select name="roofOn"><option value="walls">the walls</option><option value="pillars">the pillars</option></select></label>
           <label class="chk"><input name="replace" type="checkbox" checked /> Replace current shapes</label>
         </fieldset>
       </div>
+      <canvas id="hall-preview" class="hall-preview" width="580" height="136"></canvas>
       <p class="muted" id="hall-summary"></p>
       <div class="btn-row">
         <button value="cancel" formnovalidate>Cancel</button>
@@ -437,7 +490,8 @@
       <li><b>3 · Layers</b><span>Follow the plan one layer at a time in-game, or export it for WorldEdit.</span></li>
     </ol>
     <div class="w-start">
-      <button class="card primary-card" id="w-hall" type="button"><b>🏛 Build a hall</b><small>Pillars, walls and an arched roof, ready in seconds</small></button>
+      <button class="card primary-card" id="w-layouts" type="button"><b>🏰 Browse Gothic layouts</b><small>Churches, houses &amp; castles by style — resize and follow layer by layer</small></button>
+      <button class="card" id="w-hall" type="button"><b>🏛 Build a hall</b><small>Pillars, walls and a rounded or Gothic arched roof in seconds</small></button>
       <button class="card" id="w-example" type="button"><b>🗼 Load an example</b><small>A small tower to look around and edit</small></button>
       <button class="card" id="w-empty" type="button"><b>□ Start empty</b><small>A blank canvas</small></button>
     </div>

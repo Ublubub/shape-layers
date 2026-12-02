@@ -13,10 +13,11 @@ import { WallEditor } from './wallEditor.js';
 import { PillarBuilder } from './pillarBuilder.js';
 import { newWall, wallToStamp, PRESET_PROFILES } from './wallData.js';
 import { clonePresets } from './palettes.js';
-import { summarize } from './voxelizer.js';
+import { summarize, vaultProfile } from './voxelizer.js';
 import { LayerView, drawLayer, drawSection, viewDims, LIGHT_THEME } from './layerView.js';
 import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { download, toMcfunction, toSchem, materialList, stacks } from './exporters.js';
+import { LayoutBrowser } from './layoutBrowser.js';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'shape-layers:v1';
@@ -48,6 +49,7 @@ let soloGroup = null;          // show/convert only this part (not saved)
 let selectedGroup = null;      // part selected for moving as a whole
 const collapsed = new Set();   // collapsed parts in the list (UI only)
 let palRev = 0;                // bumps when palettes change so walls regenerate
+let layoutBrowser = null;      // Architectural Layouts view controller
 
 // Stamps and walls are block-exact: they are pasted block-for-block instead of converted.
 const isExact = (s) => s.type === 'stamp' || s.type === 'wall';
@@ -72,11 +74,14 @@ const stampUnit = () => 1 / settings.bpu;
 
 function makeShape(type, over = {}) {
   const def = typeDef(type);
-  const n = shapes.filter((s) => s.type === type).length + 1;
+  const realType = def.baseType || type;
+  const params = { ...defaultParams(realType), ...(def.presetParams || {}), ...(over.params || {}) };
+  const isGothic = realType === 'vault' && params.arch === 'gothic';
+  const n = shapes.filter((s) => s.type === realType && (realType !== 'vault' || ((s.params && s.params.arch) === 'gothic') === isGothic)).length + 1;
   return {
-    id: nextId++, type, name: `${def.label} ${n}`, mode: 'add', material: 'stone', visible: true,
+    id: nextId++, type: realType, name: `${def.label} ${n}`, mode: 'add', material: 'stone', visible: true,
     position: [0, def.scale[1] / 2, 0], rotation: [0, 0, 0], scale: [...def.scale],
-    params: defaultParams(type), repeat: defaultRepeat(), ...over,
+    repeat: defaultRepeat(), ...over, params,
   };
 }
 
@@ -691,15 +696,19 @@ function select(id) {
   if (s) requestAnimationFrame(() => $('props').scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 }
 
-// Per-shape parameter controls (thickness, roundness, ...)
+const paramsKey = (s) => (s ? `${s.id}|${s.type}|${s.type === 'vault' ? (s.params && s.params.arch) || 'rounded' : ''}` : '');
+
+// Per-shape parameter controls (thickness, roundness, pointiness, ...)
 function renderParams() {
   const wrap = $('p-params');
   const s = selected();
   wrap.innerHTML = '';
-  wrap.dataset.for = s ? s.id + s.type : '';
+  wrap.dataset.for = paramsKey(s);
   if (!s || isExact(s)) return;
+  const curParams = { ...defaultParams(s.type), ...(s.params || {}) };
   if (s.type === 'vault') wrap.appendChild(vaultControls(s));
   for (const d of typeDef(s.type).params || []) {
+    if (d.hidden || (d.showIf && !d.showIf(curParams))) continue;
     const row = document.createElement('div');
     row.className = 'param';
     if (d.type === 'bool') {
@@ -737,18 +746,30 @@ const blockScale = () => scaleFor(new THREE.Vector3(1, 1, 1)); // blocks per des
 const roundHalf = (v) => Math.round(v * 2) / 2;
 
 function vaultControls(s) {
+  const isGothic = (s.params && s.params.arch) === 'gothic';
+  const ratioButtons = isGothic
+    ? '<button type="button" data-ratio="0.6667" title="Drop gothic arch (lower)">⅔</button>' +
+      '<button type="button" data-ratio="0.866" title="Equilateral gothic arch (classic)">0.87</button>' +
+      '<button type="button" data-ratio="1.2" title="Lancet gothic arch (tall)">1.2</button>'
+    : '<button type="button" data-ratio="0.5" title="Semicircle">½</button>' +
+      '<button type="button" data-ratio="0.3333" title="Squashed">⅓</button>' +
+      '<button type="button" data-ratio="0.25" title="Flat">¼</button>';
   const box = document.createElement('div');
   box.className = 'vault-box';
   box.innerHTML = `
+    <div class="seg" data-vault="arch">
+      <button type="button" data-arch="rounded" class="${isGothic ? '' : 'active'}" title="Rounded barrel vault">⌒ Rounded</button>
+      <button type="button" data-arch="gothic" class="${isGothic ? 'active' : ''}" title="Pointed Gothic arch">⋀ Gothic</button>
+    </div>
     <div class="roof-size" data-vault="summary"></div>
     <div class="param"><div class="top"><span>Span <small>(width, blocks)</small></span><input type="number" min="1" max="400" step="1" data-vault="span" /></div>
       <input type="range" min="3" max="120" step="1" data-vault="span" /></div>
     <div class="param"><div class="top"><span>Rise <small>(arch height only, blocks)</small></span><input type="number" min="0.5" max="200" step="0.5" data-vault="rise" /></div>
-      <input type="range" min="1" max="60" step="0.5" data-vault="rise" /></div>
+      <input type="range" min="1" max="120" step="0.5" data-vault="rise" /></div>
     <div class="param"><div class="top"><span>Length <small>(blocks)</small></span><input type="number" min="1" max="1000" step="1" data-vault="length" /></div>
       <input type="range" min="3" max="200" step="1" data-vault="length" /></div>
     <div class="ratio-row"><span>rise / span <b data-vault="ratio"></b></span>
-      <button type="button" data-ratio="0.5" title="Semicircle">½</button><button type="button" data-ratio="0.3333" title="Squashed">⅓</button><button type="button" data-ratio="0.25" title="Flat">¼</button>
+      ${ratioButtons}
       <label class="chk" title="Changing the span also scales the rise"><input type="checkbox" data-vault="lock" /> keep ratio</label></div>
     <div class="sub-h">Connect another roof</div>
     <div class="btn-row">
@@ -777,6 +798,12 @@ function vaultControls(s) {
     s.position[0] += Math.sin(a) * d;
     s.position[2] += Math.cos(a) * d;
   };
+  box.querySelectorAll('[data-arch]').forEach((b) => b.onclick = () => {
+    const arch = b.dataset.arch;
+    if (((s.params && s.params.arch) || 'rounded') === arch) return;
+    s.params = { ...defaultParams('vault'), ...(s.params || {}), arch };
+    syncMesh(s); renderParams(); fillProps(); updateDims(); commit();
+  });
   const wire = (name, fn) => box.querySelectorAll(`[data-vault="${name}"]`).forEach((el) => {
     el.addEventListener('input', () => { const v = parseFloat(el.value); if (Number.isFinite(v)) { fn(v); syncMesh(s); fillProps(); updateDims(); } });
     el.addEventListener('change', () => commit());
@@ -800,7 +827,10 @@ function fillVaultControls(s) {
   const span = roundHalf(Math.abs(s.scale[0]) * sc[0]);
   const rise = roundHalf(Math.abs(s.scale[1]) * sc[1]);
   const length = roundHalf(Math.abs(s.scale[2]) * sc[2]);
-  const set = (el, v) => { if (document.activeElement !== el) el.value = v; };
+  const set = (el, v) => {
+    if (el.type === 'range' && v > parseFloat(el.max)) el.max = Math.ceil(v);
+    if (document.activeElement !== el) el.value = v;
+  };
   document.querySelectorAll('[data-vault="span"]').forEach((el) => set(el, span));
   document.querySelectorAll('[data-vault="rise"]').forEach((el) => set(el, rise));
   document.querySelectorAll('[data-vault="length"]').forEach((el) => set(el, length));
@@ -813,8 +843,9 @@ function fillVaultControls(s) {
     const box = computeBounds();
     const baseY = box.isEmpty() ? 0 : roundHalf((s.position[1] - Math.abs(s.scale[1]) / 2 - box.min.y) * sc[1]);
     const thick = (s.params && s.params.thickness) || 0;
-    sum.innerHTML = `<b>Roof only:</b> ${span} wide × ${rise} high × ${length} long<br>` +
-      `<small>arch starts at y = ${baseY}, crown at y = ${baseY + rise}${thick ? ` · shell ${thick} thick` : ''}</small>`;
+    const isGothic = (s.params && s.params.arch) === 'gothic';
+    sum.innerHTML = `<b>${isGothic ? 'Gothic roof' : 'Roof only'}:</b> ${span} wide × ${rise} high × ${length} long<br>` +
+      `<small>arch starts at y = ${baseY}, ${isGothic ? 'peak' : 'crown'} at y = ${baseY + rise}${thick ? ` · shell ${thick} thick` : ''}</small>`;
   }
 }
 
@@ -846,7 +877,7 @@ function fillProps() {
   const s = selected();
   $('props').hidden = !s;
   if (!s) return;
-  if ($('p-params').dataset.for !== s.id + s.type) renderParams();
+  if ($('p-params').dataset.for !== paramsKey(s)) renderParams();
   const set = (el, v) => { if (document.activeElement !== el) el.value = v; };
   set($('p-name'), s.name);
   $('props').classList.toggle('is-stamp', isExact(s));
@@ -1106,8 +1137,22 @@ function initLayers() {
 
 // ---------------------------------------------------------------- views
 function setView(v) {
+  const wasLayouts = view === 'layouts';
   view = v;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
+  $('workspace').hidden = v === 'layouts';
+  $('layouts-view').hidden = v !== 'layouts';
+  if (v === 'layouts') {
+    $('block-tip').hidden = true;
+    blockView.clearPick();
+    orbit.enabled = false;
+    blockView.controls.enabled = false;
+    tc.enabled = false;
+    tc.detach();
+    requestAnimationFrame(() => layoutBrowser && layoutBrowser.refresh());
+    return;
+  }
+  if (wasLayouts) resize();
   $('layer-wrap').hidden = v !== 'layers';
   $('gizmo-bar').hidden = v !== 'design';
   $('blocks-bar').hidden = v !== 'blocks';
@@ -1122,6 +1167,51 @@ function setView(v) {
   if (v === 'layers') { layerView.resize(); }
   updateGuidance();
   updateDims();
+}
+
+function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true } = {}) {
+  let offsetX = 0;
+  if (replace) {
+    shapes = [];
+    nextId = 1;
+    built = new Set();
+    soloGroup = null;
+    selectedGroup = null;
+    selectedId = null;
+  } else {
+    const existing = computeBounds();
+    if (!existing.isEmpty()) offsetX = Math.round(existing.max.x + 6 - plan.bounds.min[0]);
+  }
+  for (const spec of plan.shapes) {
+    shapes.push({
+      id: nextId++,
+      type: spec.type,
+      name: spec.name,
+      mode: spec.mode || 'add',
+      material: spec.material || 'stone',
+      visible: spec.visible !== false,
+      position: [spec.position[0] + offsetX, spec.position[1], spec.position[2]],
+      rotation: [...(spec.rotation || [0, 0, 0])],
+      scale: [...spec.scale],
+      params: { ...defaultParams(spec.type), ...(spec.params || {}) },
+      repeat: { ...defaultRepeat(), ...(spec.repeat || {}) },
+      group: spec.group || plan.layout.name,
+    });
+  }
+  settings.bpu = 1;
+  settings.stretch = [1, 1, 1];
+  settings.stairs = true;
+  settings.slabs = true;
+  lastDims = null;
+  layer = 0;
+  setVoxels(null);
+  rebuildMeshes();
+  applySettingsUI();
+  renderShapeList();
+  fillProps();
+  commit();
+  setView(targetView);
+  if (targetView === 'design') frameDesign();
 }
 
 function initViews() {
@@ -1622,7 +1712,7 @@ function forEachInBox(st, [x0, y0, z0, x1, y1, z1], fn) {
 }
 
 // ---------------------------------------------------------------- hall builder
-// Pillars across the hall (repeated along its length) + a vault resting on the outer pillars.
+// Pillars across the hall (repeated along its length) + a vaulted or gothic roof sitting on top.
 function initHall() {
   const dlg = $('hall-dialog'), form = $('hall-form');
   for (const name of ['pillarMat', 'roofMat']) {
@@ -1632,16 +1722,181 @@ function initHall() {
   form.elements.pillarMat.value = 'spruce';
   form.elements.roofMat.value = 'stone_bricks';
   const num = (n) => parseFloat(form.elements[n].value) || 0;
+  let riseTouched = false;
+
+  const metrics = () => {
+    const across = Math.max(2, Math.round(num('across'))), w = Math.max(1, num('width')), gap = Math.max(0, num('gap'));
+    const height = Math.max(1, num('height')), length = Math.max(1, num('hallLength')), every = Math.max(1, num('every'));
+    const span = (across - 1) * (w + gap) + w;
+    const along = Math.max(1, Math.floor((length - w) / every) + 1);
+    const style = wallStyles().find((p) => p.id === form.elements.wallStyle.value) || null;
+    const wallDepth = style ? style.depth : 0;
+    const roofW = Math.max(1, span + 2 * num('overhang'));
+    const roofSpan = form.elements.roofOn.value === 'walls' && wallDepth ? roofW + 2 * wallDepth : roofW;
+    const rise = Math.max(0.5, num('rise'));
+    const arch = form.elements.arch.value || 'rounded';
+    return {
+      across, w, gap, height, length, every, span, along, style, wallDepth, roofW, roofSpan, rise, arch,
+      thickness: Math.max(0, num('thickness')), roundness: num('roundness'), point: num('point'), flatten: num('flatten'),
+    };
+  };
+
+  const drawPreview = (m) => {
+    const cv = $('hall-preview');
+    if (!cv) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = cv.clientWidth || 580, ch = cv.clientHeight || 136;
+    if (cv.width !== Math.round(cw * dpr) || cv.height !== Math.round(ch * dpr)) {
+      cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+    }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    const light = document.documentElement.dataset.resolvedTheme === 'light';
+    const totalW = Math.max(m.span + 2 * m.wallDepth, m.roofSpan);
+    const totalH = m.height + m.rise;
+    const padX = 24, padTop = 18, padBot = 16;
+    const sc = Math.min((cw - padX * 2) / Math.max(1, totalW), (ch - padTop - padBot) / Math.max(1, totalH));
+    const toX = (x) => cw / 2 + x * sc;
+    const toY = (y) => ch - padBot - y * sc;
+
+    // ground line
+    ctx.strokeStyle = light ? '#c7ccd6' : '#323846';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(10, toY(0) + 0.5); ctx.lineTo(cw - 10, toY(0) + 0.5); ctx.stroke();
+
+    // side walls
+    if (m.wallDepth) {
+      ctx.fillStyle = light ? 'rgba(110,120,136,0.45)' : 'rgba(140,152,172,0.35)';
+      ctx.strokeStyle = light ? '#646e80' : '#7b8599';
+      for (const side of [-1, 1]) {
+        const x0 = side < 0 ? -(m.span / 2 + m.wallDepth) : m.span / 2;
+        ctx.fillRect(toX(x0), toY(m.height), m.wallDepth * sc, m.height * sc);
+        ctx.strokeRect(toX(x0), toY(m.height), m.wallDepth * sc, m.height * sc);
+      }
+    }
+
+    // pillars
+    ctx.fillStyle = BLOCKS[blockIndex(form.elements.pillarMat.value)].color;
+    for (let i = 0; i < m.across; i++) {
+      const x0 = -m.span / 2 + i * (m.w + m.gap);
+      ctx.fillRect(toX(x0), toY(m.height), Math.max(1.5, m.w * sc), m.height * sc);
+    }
+
+    // roof cross-section from the exact vaultProfile used by the 3D mesh and voxelizer
+    const v = vaultProfile({ arch: m.arch, thickness: m.thickness, roundness: m.roundness, point: m.point, flatten: m.flatten, sx: m.roofSpan, sy: m.rise });
+    const ptX = (ux) => toX(ux * m.roofSpan);
+    const ptY = (uy) => toY(m.height + (uy + 0.5) * m.rise);
+    ctx.beginPath();
+    if (v.arch === 'gothic') {
+      const N = 32;
+      const th0 = Math.asin(Math.min(1, v.q / v.b)), th1 = Math.acos(Math.min(1, v.cx / v.a));
+      for (let i = 0; i <= N; i++) {
+        const th = th0 + (th1 - th0) * (i / N);
+        const ux = i === 0 ? 0.5 : i === N ? 0 : -v.cx + v.a * Math.cos(th);
+        const uy = i === 0 ? -0.5 : i === N ? 0.5 : v.yc + v.b * Math.sin(th);
+        if (i === 0) ctx.moveTo(ptX(ux), ptY(uy)); else ctx.lineTo(ptX(ux), ptY(uy));
+      }
+      for (let i = 1; i <= N; i++) {
+        const th = th1 - (th1 - th0) * (i / N);
+        const ux = i === N ? -0.5 : -(-v.cx + v.a * Math.cos(th));
+        const uy = i === N ? -0.5 : v.yc + v.b * Math.sin(th);
+        ctx.lineTo(ptX(ux), ptY(uy));
+      }
+      if (v.hollow) {
+        const thi0 = Math.asin(Math.min(1, v.q / v.bi)), thi1 = Math.acos(Math.min(1, v.cx / v.ai));
+        const ix0 = -v.cx + v.ai * Math.cos(thi0), iyApex = v.yc + v.bi * Math.sin(thi1);
+        for (let i = 0; i <= N; i++) {
+          const th = thi0 + (thi1 - thi0) * (i / N);
+          const ux = i === 0 ? -ix0 : i === N ? 0 : -(-v.cx + v.ai * Math.cos(th));
+          const uy = i === 0 ? -0.5 : i === N ? iyApex : v.yc + v.bi * Math.sin(th);
+          ctx.lineTo(ptX(ux), ptY(uy));
+        }
+        for (let i = 1; i <= N; i++) {
+          const th = thi1 - (thi1 - thi0) * (i / N);
+          const ux = i === N ? ix0 : -v.cx + v.ai * Math.cos(th);
+          const uy = i === N ? -0.5 : v.yc + v.bi * Math.sin(th);
+          ctx.lineTo(ptX(ux), ptY(uy));
+        }
+      }
+    } else {
+      const N = 64, e = 2 / v.n;
+      const se = (a, b, th) => [a * Math.sign(Math.cos(th)) * Math.abs(Math.cos(th)) ** e, v.yc + b * Math.sign(Math.sin(th)) * Math.abs(Math.sin(th)) ** e];
+      const th0 = Math.asin(Math.min(1, v.d ** (v.n / 2)));
+      for (let i = 0; i <= N; i++) {
+        const [ux, uy] = se(v.a, v.b, th0 + (Math.PI - 2 * th0) * (i / N));
+        if (i === 0) ctx.moveTo(ptX(ux), ptY(-0.5)); else ctx.lineTo(ptX(ux), ptY(i === N ? -0.5 : uy));
+      }
+      const reach = v.hollow ? (v.d * v.b) / v.bi : 2;
+      if (v.hollow && reach < 1) {
+        const thi = Math.asin(Math.min(1, reach ** (v.n / 2)));
+        for (let i = 0; i <= N; i++) {
+          const [ux, uy] = se(v.ai, v.bi, Math.PI - thi - (Math.PI - 2 * thi) * (i / N));
+          ctx.lineTo(ptX(ux), ptY(i === 0 || i === N ? -0.5 : uy));
+        }
+      }
+    }
+    ctx.closePath();
+    ctx.fillStyle = BLOCKS[blockIndex(form.elements.roofMat.value)].color;
+    ctx.fill();
+    ctx.strokeStyle = light ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // subtle labels
+    ctx.fillStyle = light ? '#555d6e' : '#9aa3b5';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(`Front profile (${m.arch === 'gothic' ? 'gothic' : 'rounded'})`, 10, 6);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${m.roofSpan}w × ${m.rise}h · peak y ${m.height + m.rise}`, cw - 10, 6);
+  };
+
+  const renderRisePresets = () => {
+    const wrap = $('hall-rise-presets');
+    const isGothic = form.elements.arch.value === 'gothic';
+    const items = isGothic
+      ? [['Drop', 0.6667], ['Classic', 0.866], ['Lancet', 1.2]]
+      : [['Flat', 0.25], ['Medium', 0.3333], ['Round', 0.5]];
+    wrap.innerHTML = '<span>Quick height:</span>' + items.map(([lbl, r]) => `<button type="button" data-hratio="${r}">${lbl}</button>`).join('');
+    wrap.querySelectorAll('[data-hratio]').forEach((b) => b.onclick = () => {
+      const m = metrics();
+      form.elements.rise.value = Math.max(1, Math.round(m.roofSpan * parseFloat(b.dataset.hratio)));
+      riseTouched = true;
+      summary();
+    });
+  };
+
+  const syncArchUI = () => {
+    const isGothic = form.elements.arch.value === 'gothic';
+    $('hall-round-row').hidden = isGothic;
+    $('hall-point-row').hidden = !isGothic;
+    renderRisePresets();
+  };
+
   const summary = () => {
     form.elements.roundOut.value = form.elements.roundness.value;
+    form.elements.pointOut.value = form.elements.point.value;
     form.elements.flatOut.value = form.elements.flatten.value;
-    const across = Math.max(2, Math.round(num('across'))), w = Math.max(1, num('width')), gap = num('gap');
-    const span = (across - 1) * (w + gap) + w;
-    const along = Math.max(1, Math.floor((num('hallLength') - w) / Math.max(1, num('every'))) + 1);
-    $('hall-summary').textContent = `Outer face to outer face: ${span} blocks · pillar centers ${(across - 1) * (w + gap)} apart · ` +
-      `${across} × ${along} pillars · roof ${span + 2 * num('overhang')} wide, peak at y ${num('height') + num('rise')}`;
+    const m = metrics();
+    $('hall-summary').textContent = `Outer pillars: ${m.span} wide · ${m.across} × ${m.along} pillars · ` +
+      `${m.arch === 'gothic' ? 'gothic' : 'rounded'} roof ${m.roofSpan} wide × ${m.rise} high (ratio ${(m.rise / m.roofSpan).toFixed(2)}), peak at y ${m.height + m.rise}`;
+    drawPreview(m);
   };
+
+  form.elements.rise.addEventListener('input', () => { riseTouched = true; });
+  form.elements.arch.addEventListener('change', () => {
+    const isGothic = form.elements.arch.value === 'gothic';
+    if (!riseTouched) {
+      const m = metrics();
+      form.elements.rise.value = Math.max(2, Math.round(m.roofSpan * (isGothic ? 0.866 : 0.35)));
+    }
+    syncArchUI();
+    summary();
+  });
   form.addEventListener('input', summary);
+  form.addEventListener('change', summary);
   form.elements.pillarStyle.addEventListener('change', () => {
     const st = stampById(form.elements.pillarStyle.value);
     if (st) { form.elements.height.value = st.size[1]; form.elements.width.value = 1; summary(); }
@@ -1653,54 +1908,45 @@ function initHall() {
     // first time: default to the hall wall; afterwards keep the user's choice
     ws.value = ws.dataset.init && [...ws.options].some((o) => o.value === cur) ? cur : 'hall';
     ws.dataset.init = '1';
-    summary(); dlg.showModal();
+    riseTouched = false;
+    syncArchUI();
+    dlg.showModal();
+    summary();
   };
   dlg.addEventListener('close', () => {
     if (dlg.returnValue !== 'ok') return;
-    const across = Math.max(2, Math.round(num('across'))), w = Math.max(1, num('width')), gap = Math.max(0, num('gap'));
-    const height = Math.max(1, num('height')), length = Math.max(1, num('hallLength')), every = Math.max(1, num('every'));
-    const span = (across - 1) * (w + gap) + w;
-    const along = Math.max(1, Math.floor((length - w) / every) + 1);
-    const roofW = Math.max(1, span + 2 * num('overhang'));
-    const rise = Math.max(0.5, num('rise'));
+    const m = metrics();
     if (form.elements.replace.checked) { shapes = []; nextId = 1; }
-    const pillarIds = [];
-    for (let i = 0; i < across; i++) {
-      const x = -span / 2 + i * (w + gap) + w / 2;
+    for (let i = 0; i < m.across; i++) {
+      const x = -m.span / 2 + i * (m.w + m.gap) + m.w / 2;
       const stampId = form.elements.pillarStyle.value;
       if (stampById(stampId)) {
         // stamp centered on the pillar's column
-        const p = placeStamp(stampId, { silent: true, group: 'Pillars', name: `Pillar row ${i + 1}`, position: [x, 0, w / 2], repeat: { count: along, axis: 'z', spacing: every } });
-        pillarIds.push(p.id);
+        placeStamp(stampId, { silent: true, group: 'Pillars', name: `Pillar row ${i + 1}`, position: [x, 0, m.w / 2], repeat: { count: m.along, axis: 'z', spacing: m.every } });
         continue;
       }
-      const p = makeShape('box', {
+      shapes.push(makeShape('box', {
         name: `Pillar row ${i + 1}`, material: form.elements.pillarMat.value,
-        position: [x, height / 2, w / 2], scale: [w, height, w], group: 'Pillars',
-        repeat: { count: along, axis: 'z', spacing: every },
-      });
-      shapes.push(p); pillarIds.push(p.id);
+        position: [x, m.height / 2, m.w / 2], scale: [m.w, m.height, m.w], group: 'Pillars',
+        repeat: { count: m.along, axis: 'z', spacing: m.every },
+      }));
     }
     // side walls behind the outer pillars (front face flush with the outer column faces)
-    const style = wallStyles().find((p) => p.id === form.elements.wallStyle.value);
-    let wallDepth = 0;
-    if (style) {
-      wallDepth = style.depth;
+    if (m.style) {
       for (const side of [-1, 1]) {
-        const w0 = newWall(style, Math.round(length), Math.round(height));
+        const w0 = newWall(m.style, Math.round(m.length), Math.round(m.height));
         w0.name = side < 0 ? 'Left wall' : 'Right wall';
         shapes.push({
           id: nextId++, type: 'wall', name: w0.name, wall: w0, mode: 'add', material: 'stone', visible: true,
-          position: [side * (span / 2 + wallDepth / 2), 0, length / 2], rotation: [0, side < 0 ? 90 : 270, 0], scale: [1, 1, 1],
+          position: [side * (m.span / 2 + m.wallDepth / 2), 0, m.length / 2], rotation: [0, side < 0 ? 90 : 270, 0], scale: [1, 1, 1],
           params: {}, repeat: defaultRepeat(), group: 'Walls',
         });
       }
     }
-    const roofSpan = form.elements.roofOn.value === 'walls' && wallDepth ? roofW + 2 * wallDepth : roofW;
     const roof = makeShape('vault', {
-      name: 'Vault roof', material: form.elements.roofMat.value, group: 'Roof',
-      position: [0, height + rise / 2, length / 2], scale: [roofSpan, rise, length],
-      params: { ...defaultParams('vault'), thickness: num('thickness'), roundness: num('roundness'), flatten: num('flatten') },
+      name: m.arch === 'gothic' ? 'Gothic roof' : 'Vault roof', material: form.elements.roofMat.value, group: 'Roof',
+      position: [0, m.height + m.rise / 2, m.length / 2], scale: [m.roofSpan, m.rise, m.length],
+      params: { ...defaultParams('vault'), arch: m.arch, thickness: m.thickness, roundness: m.roundness, point: m.point, flatten: m.flatten },
     });
     shapes.push(roof);
     // 1 unit = 1 block so the pillar spacing is exact
@@ -1773,12 +2019,14 @@ function initUX() {
   $('p-close').onclick = () => select(null);
   $('go-blocks').onclick = () => setView($('go-blocks').dataset.go || 'blocks');
   $('empty-hall').onclick = () => $('btn-hall').click();
+  $('btn-layouts').onclick = () => setView('layouts');
 
   // Welcome / help
   const w = $('welcome');
   const done = () => { try { localStorage.setItem('shape-layers:welcomed', '1'); } catch { /* ignore */ } w.close(); };
   $('btn-help').onclick = openWelcome;
   $('w-close').onclick = done;
+  $('w-layouts').onclick = () => { done(); setView('layouts'); };
   $('w-hall').onclick = () => { done(); $('btn-hall').click(); };
   $('w-example').onclick = () => {
     if (shapes.length && !confirm('Replace your current build with the example tower?')) return;
@@ -1806,6 +2054,7 @@ function applyTheme(t) {
   blockView.scene.background = new THREE.Color(t === 'light' ? 0xdfe8ef : 0x15181d);
   makeGrid();
   layerView.draw();
+  if (layoutBrowser && view === 'layouts') layoutBrowser.refresh();
 }
 
 function initKeys() {
@@ -1817,7 +2066,8 @@ function initKeys() {
     if (mod && e.key.toLowerCase() === 'd' && !typing) { e.preventDefault(); duplicate(false); return; }
     if (typing || mod) return;
     const k = e.key.toLowerCase();
-    if (k === '1') setView('design');
+    if (k === 'l') setView('layouts');
+    else if (k === '1') setView('design');
     else if (k === '2') setView('blocks');
     else if (k === '3') setView('layers');
     else if (view === 'design' && k === 'w') setGizmo('translate');
@@ -1827,8 +2077,8 @@ function initKeys() {
     else if (view === 'design' && (k === 'delete' || k === 'backspace')) deleteSelected();
     else if (view === 'design' && k === 'escape') select(null);
     else if (view === 'layers' && layerView.mode !== 'top' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); setSlice(layerView.slice[layerView.mode] + (e.key === 'ArrowRight' ? 1 : -1)); }
-    else if (e.key === 'PageUp' || (view === 'layers' && e.key === 'ArrowUp')) { e.preventDefault(); setLayer(layer + 1, true); }
-    else if (e.key === 'PageDown' || (view === 'layers' && e.key === 'ArrowDown')) { e.preventDefault(); setLayer(layer - 1, true); }
+    else if (view !== 'layouts' && (e.key === 'PageUp' || (view === 'layers' && e.key === 'ArrowUp'))) { e.preventDefault(); setLayer(layer + 1, true); }
+    else if (view !== 'layouts' && (e.key === 'PageDown' || (view === 'layers' && e.key === 'ArrowDown'))) { e.preventDefault(); setLayer(layer - 1, true); }
   });
 }
 
@@ -1847,7 +2097,9 @@ function initKeys() {
   await loadLibrary();
 
   renderShapeButtons();
-  initProps(); initSettings(); initLayers(); initViews(); initFile(); initKeys(); initHall(); initStamps(); initUX();
+  initProps(); initSettings(); initLayers(); initViews(); initFile(); initKeys(); initHall(); initStamps();
+  layoutBrowser = new LayoutBrowser({ onLoad: loadArchitecturalLayout });
+  initUX();
   rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); fillProps();
   resize();
   commit();

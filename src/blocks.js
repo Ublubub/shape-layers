@@ -16,12 +16,14 @@ export const BLOCKS = [
   B('deepslate_bricks', 'Deepslate Bricks', 'deepslate_bricks', 'deepslate_brick_slab', 'deepslate_brick_stairs', '#47474a'),
   B('deepslate_tiles', 'Deepslate Tiles', 'deepslate_tiles', 'deepslate_tile_slab', 'deepslate_tile_stairs', '#363638'),
   B('blackstone', 'Blackstone', 'blackstone', 'blackstone_slab', 'blackstone_stairs', '#2b2429'),
+  B('polished_blackstone_bricks', 'Polished Blackstone Bricks', 'polished_blackstone_bricks', 'polished_blackstone_brick_slab', 'polished_blackstone_brick_stairs', '#302a32'),
   B('bricks', 'Bricks', 'bricks', 'brick_slab', 'brick_stairs', '#976253'),
   B('mud_bricks', 'Mud Bricks', 'mud_bricks', 'mud_brick_slab', 'mud_brick_stairs', '#8a6a50'),
   B('sandstone', 'Sandstone', 'sandstone', 'sandstone_slab', 'sandstone_stairs', '#d8cb9b'),
   B('red_sandstone', 'Red Sandstone', 'red_sandstone', 'red_sandstone_slab', 'red_sandstone_stairs', '#b5621f'),
   B('quartz', 'Quartz', 'quartz_block', 'quartz_slab', 'quartz_stairs', '#ebe5de'),
   B('prismarine', 'Prismarine', 'prismarine', 'prismarine_slab', 'prismarine_stairs', '#63a597'),
+  B('dark_prismarine', 'Dark Prismarine', 'dark_prismarine', 'dark_prismarine_slab', 'dark_prismarine_stairs', '#335b4e'),
   B('oak', 'Oak Planks', 'oak_planks', 'oak_slab', 'oak_stairs', '#a2834f'),
   B('spruce', 'Spruce Planks', 'spruce_planks', 'spruce_slab', 'spruce_stairs', '#735532'),
   B('birch', 'Birch Planks', 'birch_planks', 'birch_slab', 'birch_stairs', '#c4b27c'),
@@ -35,6 +37,7 @@ export const BLOCKS = [
   B('purpur', 'Purpur', 'purpur_block', 'purpur_slab', 'purpur_stairs', '#a97ea9'),
   B('end_stone_bricks', 'End Stone Bricks', 'end_stone_bricks', 'end_stone_brick_slab', 'end_stone_brick_stairs', '#dbe0a2'),
   B('nether_bricks', 'Nether Bricks', 'nether_bricks', 'nether_brick_slab', 'nether_brick_stairs', '#2e161a'),
+  B('red_nether_bricks', 'Red Nether Bricks', 'red_nether_bricks', 'red_nether_brick_slab', 'red_nether_brick_stairs', '#4c0f15'),
 ];
 
 export function blockIndex(id) {

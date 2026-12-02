@@ -68,12 +68,12 @@ export function makeParts(type, p = {}) {
       const v = vaultProfile(p);
       const outer = (x, y, z) => {
         if (z < -0.5 || z > 0.5 || y < -0.5 || y > 0.5) return false;
-        return (Math.abs(x) / v.a) ** v.n + (Math.abs(y - v.yc) / v.b) ** v.n <= 1;
+        return ((Math.abs(x) + v.cx) / v.a) ** v.n + (Math.abs(y - v.yc) / v.b) ** v.n <= 1;
       };
       if (!v.hollow) return { outer };
       // the cavity runs the full length (open ends) and stops at the base
       return { outer, cavity: (x, y, z) => z >= -0.5 && z <= 0.5 && y >= -0.5 &&
-        (Math.abs(x) / v.ai) ** v.n + (Math.abs(y - v.yc) / v.bi) ** v.n < 1 };
+        ((Math.abs(x) + v.cx) / v.ai) ** v.n + (Math.abs(y - v.yc) / v.bi) ** v.n < 1 };
     }
     default: return null;
   }
@@ -86,19 +86,31 @@ export function makeTest(type, p = {}) {
   return cavity ? (x, y, z) => outer(x, y, z) && !cavity(x, y, z) : outer;
 }
 
-// Barrel vault profile in unit space (span x in [-0.5, 0.5], base y = -0.5, crown y = 0.5).
-// A super-ellipse |x/a|^n + |(y-yc)/b|^n = 1. `roundness` is n (2 = elliptical,
-// higher = boxier, lower = pointier). `flatten` (0..0.9) sinks the curve's center
-// below the base, giving a segmental arch that meets its supports at an angle.
+// Vault profile in unit space (span x in [-0.5, 0.5], base y = -0.5, crown y = 0.5).
+// Rounded: super-ellipse |x/a|^n + |(y-yc)/b|^n = 1.
+// Gothic: two-centered pointed arch ((|x|+cx)/a)^2 + ((y-yc)/b)^2 = 1 passing exactly
+// through (±0.5, -0.5) and the pointed apex (0, 0.5) for any span, rise, pointiness and flatten.
 export function vaultProfile(p = {}) {
-  const n = Math.min(8, Math.max(1, p.roundness || 2));
   const d = Math.min(0.9, Math.max(0, p.flatten || 0));
+  const t = Math.max(0, p.thickness || 0);
+  if (p.arch === 'gothic') {
+    const pt = Math.min(4, Math.max(0, p.point ?? 1));
+    const q = d / (1 - d);
+    const D = (1 + pt + q) * (1 + pt + q + 2 * pt * q);
+    const a = 0.5 * Math.sqrt(D / (1 + 2 * q));
+    const b = Math.sqrt(D / (1 + 2 * pt));
+    const cx = 0.5 * pt;
+    const yc = -0.5 - q;
+    const ai = a - t / (p.sx || 1), bi = b - t / (p.sy || 1);
+    const hollow = t > 0 && ai > 0 && bi > 0 && (cx / ai) ** 2 + (q / bi) ** 2 < 1 - 1e-6;
+    return { arch: 'gothic', n: 2, pt, q, d, cx, a, b, yc, ai, bi, hollow };
+  }
+  const n = Math.min(8, Math.max(1, p.roundness || 2));
   const b = 1 / (1 - d); // crown at y = 0.5, base sits d*b above the curve's center
   const yc = 0.5 - b;
   const a = 0.5 / Math.pow(1 - Math.pow(d, n), 1 / n);
-  const t = Math.max(0, p.thickness || 0);
   const ai = a - t / (p.sx || 1), bi = b - t / (p.sy || 1);
-  return { n, d, a, b, yc, ai, bi, hollow: t > 0 && ai > 0 && bi > 0 };
+  return { arch: 'rounded', n, d, cx: 0, a, b, yc, ai, bi, hollow: t > 0 && ai > 0 && bi > 0 };
 }
 
 export const QUALITY = { fast: 1, normal: 2, high: 3 }; // samples per octant per axis

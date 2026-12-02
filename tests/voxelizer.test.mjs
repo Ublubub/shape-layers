@@ -115,3 +115,66 @@ test('vault profile: base at -0.5, crown at 0.5, flatten keeps the span', () => 
   assert.equal(t(0, -0.2, 0), false);
   assert.equal(t(0.48, -0.49, 0), true); // sits on the outer pillar
 });
+
+test('gothic vault profile: passes through base corners and pointed apex for any pointiness, flatten, width and height', () => {
+  for (const point of [0.2, 1, 2.5]) for (const flatten of [0, 0.35, 0.8]) {
+    const v = vaultProfile({ arch: 'gothic', point, flatten, thickness: 1, sx: 19, sy: 16 });
+    assert.equal(v.arch, 'gothic');
+    // passes through base corners (±0.5, -0.5)
+    const baseLhs = ((0.5 + v.cx) / v.a) ** 2 + ((-0.5 - v.yc) / v.b) ** 2;
+    assert.ok(Math.abs(baseLhs - 1) < 1e-9, `base error for point=${point} flatten=${flatten}`);
+    // passes through pointed apex (0, 0.5)
+    const apexLhs = (v.cx / v.a) ** 2 + ((0.5 - v.yc) / v.b) ** 2;
+    assert.ok(Math.abs(apexLhs - 1) < 1e-9, `apex error for point=${point} flatten=${flatten}`);
+    assert.equal(v.hollow, true);
+  }
+  // equilateral proportion (rise = sqrt(3)/2 * span) with point=1, flatten=0 is exact circular arcs (a*sx == b*sy == sx)
+  const sx = 20, sy = sx * Math.sqrt(3) / 2;
+  const eq = vaultProfile({ arch: 'gothic', point: 1, flatten: 0, sx, sy });
+  assert.ok(Math.abs(eq.a * sx - sx) < 1e-9);
+  assert.ok(Math.abs(eq.b * sy - sx) < 1e-9);
+
+  // hollow gothic shell: peak and walls are solid, middle is open, narrower at shoulders than a rounded vault
+  const gothic = makeTest('vault', { arch: 'gothic', point: 1, flatten: 0, thickness: 1, sx: 19, sy: 16, sz: 10 });
+  const rounded = makeTest('vault', { arch: 'rounded', roundness: 2, flatten: 0, thickness: 1, sx: 19, sy: 16, sz: 10 });
+  assert.equal(gothic(0, 0.48, 0), true);
+  assert.equal(gothic(0, 0, 0), false);
+  assert.equal(gothic(0.48, -0.49, 0), true);
+  // near the top shoulder (x=0.15, y=0.43), rounded vault is still solid while gothic tapers inward
+  assert.equal(rounded(0.15, 0.43, 0), true);
+  assert.equal(gothic(0.15, 0.43, 0), false);
+
+  // thickness exceeding half-span cleanly falls back to solid (no NaN or inverted cavity)
+  const thick = vaultProfile({ arch: 'gothic', point: 1, flatten: 0, thickness: 12, sx: 10, sy: 10 });
+  assert.equal(thick.hollow, false);
+});
+
+test('gothic vault voxelizes with stairs and slabs and supports joined 90° crossings', () => {
+  const mkVault = (rotY) => {
+    const pos = [0, 8, 0], scale = [19, 16, 19];
+    const m = inv(pos, scale);
+    if (rotY === 90) {
+      // rotate 90° around Y: local x = world z / sx, local z = -world x / sz
+      m.fill(0);
+      m[8] = 1 / scale[0]; m[5] = 1 / scale[1]; m[2] = -1 / scale[2]; m[15] = 1;
+      m[13] = -pos[1] / scale[1];
+    }
+    return {
+      type: 'vault', add: true, mat: 0, join: true, inv: m,
+      params: { arch: 'gothic', point: 1, flatten: 0, thickness: 1.5, sx: 19, sy: 16, sz: 19 },
+      aabb: [-9.5, 0, -9.5, 9.5, 16, 9.5],
+    };
+  };
+  const v = voxelize(
+    job([mkVault(0), mkVault(90)], [19, 16, 19], [19, 16, 19], { stairs: true, stairCorners: true, stairMats: BLOCKS.map((b) => !!b.stairs) }, [-9.5, 0, -9.5]),
+  );
+  const s = summarize(v, BLOCKS.length);
+  assert.ok(s.stair > 0 && s.slab > 0 && s.full > 0, 'expected full blocks, slabs and stairs');
+  // center at mid-height is open (joined cavities carve the crossing), peak at top center is solid
+  const at = (x, y, z) => v.kind[x + z * v.W + y * v.W * v.D];
+  assert.equal(at(9, 4, 9), 0);
+  assert.equal(at(9, 4, 2), 0);
+  assert.equal(at(2, 4, 9), 0);
+  assert.notEqual(at(9, 15, 9), 0);
+});
+
