@@ -68,7 +68,7 @@
           <button data-add="stamps" title="Small block-by-block details">Stamps</button>
         </div>
         <div class="add-pane" data-addpane="builders">
-          <button class="card primary-card" id="btn-layouts"><b>🏰 Architectural Layouts</b><small>Gothic churches, houses &amp; castles (adjustable size + dark stone palettes).</small></button>
+          <button class="card primary-card" id="btn-layouts"><b>🏰 Architectural Layouts</b><small>Gothic fusions, churches, houses &amp; castles (randomizer, size sliders &amp; dark stone palettes).</small></button>
           <button class="card" id="btn-hall"><b>🏛 Hall</b><small>Pillars, walls and a rounded or Gothic arched roof in one go.</small></button>
           <button class="card" id="btn-wall"><b>🧱 Wall</b><small>Walls with depth (plinth, panels, beams) and mixed, worn blocks.</small></button>
           <button class="card" id="btn-pillar"><b>🗿 Pillar</b><small>Detailed pillars: stair bases, trapdoor wraps, bands, capitals.</small></button>
@@ -342,7 +342,10 @@
           <h1 id="lb-style-title">🏰 Gothic Architecture</h1>
           <p class="muted" id="lb-style-tagline"></p>
         </div>
-        <div class="lb-cats" id="lb-cats"></div>
+        <div class="lb-head-controls">
+          <div class="lb-cats" id="lb-cats"></div>
+          <button type="button" id="lb-surprise-btn" class="lb-surprise-btn" title="Pick a random building &amp; roll fresh variations">🎲 Surprise Me</button>
+        </div>
       </div>
       <div class="lb-grid" id="lb-grid"></div>
     </main>
@@ -358,11 +361,11 @@
       <div class="lb-total" id="lb-total-dims"></div>
       <section class="lb-sec lb-random" id="lb-random-sec" hidden>
         <div class="lb-rand-head">
-          <h3>Manor layout <span class="hint" id="lb-rand-plan-name"></span></h3>
-          <label class="lb-seed-wrap" title="Deterministic manor seed"><span>Seed</span><input id="lb-seed" type="number" min="1" max="999999" step="1" value="1042" /></label>
+          <h3><span id="lb-rand-title">Layout</span> <span class="hint" id="lb-rand-plan-name"></span></h3>
+          <label class="lb-seed-wrap" title="Deterministic layout seed"><span>Seed</span><input id="lb-seed" type="number" min="1" max="999999" step="1" value="1042" /></label>
         </div>
         <div class="lb-plan-btns" id="lb-plan-btns"></div>
-        <button type="button" id="lb-rand-btn" class="primary wide">🎲 Generate random Gothic manor</button>
+        <button type="button" id="lb-rand-btn" class="primary wide">🎲 Generate random layout</button>
         <div class="lb-features" id="lb-features"></div>
       </section>
       <section class="lb-sec">

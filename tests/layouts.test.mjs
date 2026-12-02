@@ -1,7 +1,7 @@
 // Run with: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, buildLayout } from '../src/layouts.js';
+import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, getLayout, buildLayout } from '../src/layouts.js';
 import { BLOCKS, blockIndex, AIR } from '../src/blocks.js';
 import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
@@ -399,4 +399,97 @@ test('procedural Gothic Manor Generator builds all 5 floorplans deterministicall
   assert.ok(mKeys.some((k) => k.includes('red_stained_glass')), 'Blackstone & Crimson manor should use crimson stained glass');
   assert.ok(mKeys.some((k) => k.includes('soul_lantern')), 'Blackstone & Crimson manor should use soul lanterns');
 });
+
+test('gothic-manor defaults to random plan so shuffling seeds changes floorplans out of the box', () => {
+  const manorDef = getLayout('gothic-manor');
+  assert.equal(manorDef.defaultPlan, 'random', 'gothic-manor should default to random plan, not stay locked to l-shape');
+  assert.ok(Array.isArray(manorDef.plans) && manorDef.plans.length === MANOR_PLANS.length);
+
+  // Calling buildLayout with only { seed } (default plan omitted) should vary across multiple floorplans!
+  const seenPlans = new Set();
+  for (const seed of [1042, 2211, 3389, 4512, 5678, 6789, 7890, 8901, 9012, 11223]) {
+    const built = buildLayout('gothic-manor', {}, 'dark-gothic', { seed });
+    seenPlans.add(built.meta.plan);
+  }
+  assert.ok(seenPlans.size >= 3, `expected >= 3 distinct manor floorplans across default-plan seeds, got: ${[...seenPlans].join(', ')}`);
+});
+
+test('Gothic Fusion category provides 5 handcrafted hybrids and procedural Gothic Fusion Generator', () => {
+  const gothic = STYLES.find((s) => s.id === 'gothic');
+  assert.ok(gothic.categories.some((c) => c.id === 'fusion'), 'Gothic style should expose Fusions & Hybrids category');
+
+  const fusions = LAYOUTS.filter((l) => l.style === 'gothic' && l.category === 'fusion');
+  assert.equal(fusions.length, 6, 'expected 5 handcrafted fusions + 1 procedural Gothic Fusion Generator');
+  const ids = new Set(fusions.map((l) => l.id));
+  for (const expected of [
+    'gothic-fusion-generator',
+    'gothic-cathedral-castle',
+    'gothic-manor-taproom',
+    'gothic-observatory-abbey',
+    'gothic-guildhall-clocktower',
+    'gothic-gatehouse-bridge',
+  ]) {
+    assert.ok(ids.has(expected), `missing fusion layout ${expected}`);
+  }
+
+  // Verify every fusion layout has clean architectural part groups for Litematica Sub-Regions
+  for (const f of fusions) {
+    const built = buildLayout(f.id);
+    const groups = new Set(built.shapes.map((s) => s.group).filter(Boolean));
+    assert.ok(groups.size >= 4, `${f.id} should define >= 4 architectural part groups (got ${groups.size})`);
+  }
+
+  // Procedural Gothic Fusion Generator covers all 5 archetypes deterministically & diversely
+  const genDef = getLayout('gothic-fusion-generator');
+  assert.equal(genDef.randomizable, true);
+  assert.equal(genDef.defaultPlan, 'random');
+  assert.equal(genDef.plans, FUSION_PLANS);
+
+  const footprints = new Set();
+  for (const p of FUSION_PLANS.filter((x) => x.id !== 'random')) {
+    const a = buildLayout('gothic-fusion-generator', {}, 'dark-gothic', { seed: 5151, plan: p.id });
+    const b = buildLayout('gothic-fusion-generator', {}, 'dark-gothic', { seed: 5151, plan: p.id });
+    assert.equal(a.meta.plan, p.id);
+    assert.deepEqual(a.bounds, b.bounds, `fusion ${p.id} must be deterministic`);
+    assert.ok(a.meta.features.length >= 3, `fusion ${p.id} should report feature chips`);
+    footprints.add(a.bounds.size.join('x'));
+  }
+  assert.ok(footprints.size >= 3, 'different fusion archetypes should yield distinct bounding silhouettes');
+
+  const rolledPlans = new Set();
+  for (const seed of [1001, 2002, 3003, 4004, 5005, 6006, 7007, 8008, 9009, 10010, 12345, 54321]) {
+    rolledPlans.add(buildLayout('gothic-fusion-generator', {}, 'dark-gothic', { seed }).meta.plan);
+  }
+  assert.ok(rolledPlans.size >= 4, `random Gothic Fusion Generator should cover >= 4 archetypes across seeds, got: ${[...rolledPlans].join(', ')}`);
+});
+
+test('Gothic Fusion layouts voxelize cleanly with domes, vaulted passages, stained glass & iron portcullises', () => {
+  // 1. Astral Scriptorium & Observatory (tests dome + flying buttress scriptorium + rose windows)
+  const obs = buildLayout('gothic-observatory-abbey', { width: 13, length: 19, wallHeight: 9, roofRise: 7 }, 'arcane-weathered');
+  assert.ok(obs.shapes.some((s) => s.type === 'dome'), 'Observatory should include a dome primitive');
+  const vObs = voxelizeLayout(obs);
+  const sObs = summarize(vObs, BLOCKS.length);
+  assert.ok(sObs.full > 300, 'Observatory should produce solid masonry');
+  assert.ok(sObs.slab > 10, 'Observatory dome & arches should produce smooth slabs');
+  assert.ok(sObs.custom > 80, 'Observatory should paste stained-glass lancets, rose windows & flying buttresses');
+  const obsCustom = [...sObs.perCustom.keys()];
+  assert.ok(obsCustom.some((k) => k.includes('stained_glass')), 'Observatory should include celestial stained glass');
+
+  // 2. Gothic Manor Taproom & Inn (tests vaulted carriage archway + jettied upper story + oast turret)
+  const tap = buildLayout('gothic-manor-taproom', { width: 13, length: 19, wallHeight: 8, roofRise: 7 }, 'dark-gothic');
+  const vTap = voxelizeLayout(tap);
+  const sTap = summarize(vTap, BLOCKS.length);
+  assert.ok(sTap.full > 350 && sTap.stair > 30 && sTap.custom > 80, 'Manor Taproom should voxelize richly');
+
+  // 3. Fortified Canal Gatehouse (tests wide carved canal passage + dual iron-bar portcullises)
+  const gate = buildLayout('gothic-gatehouse-bridge', { width: 19, length: 13, wallHeight: 9, roofRise: 7 }, 'dark-gothic');
+  const vGate = voxelizeLayout(gate);
+  const sGate = summarize(vGate, BLOCKS.length);
+  const gateCustom = [...sGate.perCustom.keys()];
+  assert.ok(gateCustom.some((k) => k.includes('iron_bars')), 'Canal Gatehouse should include iron-bar portcullis teeth');
+  // Center ground-level canal archway must be open navigable AIR
+  const cx = Math.floor(vGate.W / 2), cz = Math.floor(vGate.D / 2);
+  assert.equal(vGate.kind[(2 * vGate.D + cz) * vGate.W + cx], AIR, 'Canal Gatehouse vaulted passage should be open air');
+});
+
 

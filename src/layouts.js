@@ -64,6 +64,7 @@ export const STYLES = [
     palettes: GOTHIC_PALETTES,
     categories: [
       { id: 'all', label: 'All' },
+      { id: 'fusion', label: 'Fusions & Hybrids' },
       { id: 'church', label: 'Churches' },
       { id: 'house', label: 'Houses' },
       { id: 'castle', label: 'Castles' },
@@ -82,6 +83,15 @@ export const MANOR_PLANS = [
   { id: 'h-grand',     label: 'H-Grand',    title: 'H-Plan Grand Manor' },
   { id: 't-wing',      label: 'T-Wing',     title: 'T-Wing Cross-Hall Manor' },
   { id: 'asymmetric',  label: 'Asym',       title: 'Asymmetric Victorian-Gothic Estate' },
+];
+
+export const FUSION_PLANS = [
+  { id: 'random',        label: '🎲 Any',       title: 'Random Gothic Fusion' },
+  { id: 'citadel-abbey', label: '⚔⛪ Abbey',    title: 'Fortified Abbey-Citadel' },
+  { id: 'manor-taproom', label: '🍺🏛 Taproom',  title: 'Gothic Manor Taproom & Inn' },
+  { id: 'observatory',   label: '🔭📖 Astral',   title: 'Astral Scriptorium & Observatory' },
+  { id: 'guild-clock',   label: '🕰🏛 Guild',    title: 'Gothic Guildhall & Clocktower' },
+  { id: 'canal-gate',    label: '🌉🏰 Gate',     title: 'Fortified Canal Gatehouse' },
 ];
 
 // Deterministic seeded PRNG (Mulberry32) for reproducible random manor layouts.
@@ -199,6 +209,12 @@ const wedge = (name, mat, pos, scale, rotY, group, extra = {}) => ({
   type: 'wedge', name, mode: 'add', material: mat, visible: true,
   position: pos.map(rnd), rotation: [0, rotY, 0], scale: scale.map(rnd),
   params: {}, repeat: { count: 1, axis: 'z', spacing: 6 }, group, ...extra,
+});
+
+const dome = (name, mat, pos, scale, thickness, group, extra = {}) => ({
+  type: 'dome', name, mode: 'add', material: mat, visible: true,
+  position: pos.map(rnd), rotation: [0, 0, 0], scale: scale.map(rnd),
+  params: { thickness: thickness ?? 1.5, join: true }, repeat: { count: 1, axis: 'z', spacing: 6 }, group, ...extra,
 });
 
 // ---------------------------------------------------------------- Gothic Church 1: Grand Cathedral
@@ -1110,7 +1126,658 @@ function buildGothicCitadel(sz, m, palId = 'dark-gothic') {
   return out;
 }
 
+// ---------------------------------------------------------------- Gothic Fusion 1: Fortified Abbey-Citadel (Castle × Cathedral)
+function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
+  const rng = mulberry32(opts?.seed ?? 3011);
+  const W = odd(sz.width, 19);
+  const L = odd(sz.length, 23);
+  const H = Math.max(9, Math.round(sz.wallHeight));
+  const R = Math.max(7, Math.round(sz.roofRise));
+  const t = 2;
+
+  const naveW = odd(Math.max(9, Math.round(W * 0.44)), 9);
+  const naveL = odd(Math.max(15, Math.round(L * 0.84)), 15);
+  const naveH = Math.round(H * 1.38);
+  const bastH = Math.max(6, Math.round(H * 0.72));
+  const transL = odd(Math.max(naveW + 6, Math.round(W * 0.82)), naveW + 6);
+  const transW = odd(Math.max(7, Math.round(naveW * 0.74)), 7);
+  const transZ = Math.round(-L * 0.1);
+  const towerW = odd(Math.max(5, Math.round(naveW * 0.5)), 5);
+  const towerH = Math.round(naveH + R * 0.72);
+  const spireH = Math.round(R * 1.15);
+  const cornerD = odd(Math.max(5, Math.round(W * 0.2)), 5);
+  const cornerH = Math.round(bastH + 4);
+  const hasApse = opts?.seed ? rng() < 0.65 : true;
+  const fourBastions = opts?.seed ? rng() < 0.72 : true;
+  const roofPt = opts?.seed ? 1.15 + rng() * 0.25 : 1.25;
+  const out = [];
+  const features = ['Machicolated bastion', 'Twin bell towers', 'Portcullis gate', 'Flying buttresses'];
+
+  // 1. Battered Citadel Plinth & Fortified Curtain Bastion Perimeter
+  out.push(box('Citadel terrace plinth', m.trim, [0, 1, 0], [W + 2, 2, L + 2], 'Bastion'));
+  out.push(box('Curtain bastion walls', m.wall, [0, 2 + bastH / 2, 0], [W, bastH, L], 'Bastion'));
+  out.push(carve('box', 'Bastion courtyard interior', [0, 2 + bastH / 2 + 0.5, 0], [W - 2 * t, bastH + 1.5, L - 2 * t], 'Bastion'));
+  out.push(wallVolume('Bastion machicolations & arrow slits', [0, 2, 0], {
+    span: W, length: L, wallHeight: bastH, stories: 1, baySpacing: 5, recessDepth: 1,
+    windowStyle: 'arrow_slit', machicolations: true, gargoyles: true,
+    sides: { front: true, back: true, left: true, right: true },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Bastion'));
+
+  // Corner fortified watch turrets (4 corners or 2 front bastions)
+  const zCorners = fourBastions ? [-1, 1] : [1];
+  for (const sx of [-1, 1]) for (const szSide of zCorners) {
+    const cx = sx * (W / 2 - 0.5), cz = szSide * (L / 2 - 0.5);
+    out.push(tube('Bastion corner turret', m.wall, [cx, 2 + cornerH / 2, cz], [cornerD, cornerH, cornerD], 1.2, 'Turrets'));
+    out.push(cyl('Bastion turret collar', m.trim, [cx, 2 + cornerH, cz], [cornerD + 1.2, 1.2, cornerD + 1.2], 'Turrets'));
+    out.push(cone('Bastion turret spire', m.roof, [cx, 2 + cornerH + 0.6 + R * 0.42, cz], [cornerD + 1.4, R * 0.84, cornerD + 1.4], 'Turrets'));
+  }
+  features.push(fourBastions ? '4 bastion turrets' : '2 front bastions');
+
+  // 2. Cruciform Cathedral Nave & Transept Rising Above the Bastion
+  out.push(box('Abbey nave walls', m.wall, [0, 2 + naveH / 2, 0], [naveW, naveH, naveL], 'Nave'));
+  out.push(box('Abbey transept walls', m.infill, [0, 2 + (naveH - 1) / 2, transZ], [transL, naveH - 1, transW], 'Transept'));
+  out.push(carve('box', 'Abbey nave interior', [0, 2 + naveH / 2, 0], [naveW - 2 * t, naveH + 0.5, naveL - 2 * t], 'Nave'));
+  out.push(carve('box', 'Abbey transept interior', [0, 2 + (naveH - 1) / 2, transZ], [transL - 2 * t, naveH - 0.5, transW - 2 * t], 'Transept'));
+
+  // Optional rounded east sanctuary apse
+  if (hasApse) {
+    const apseR = Math.max(4, Math.round(naveW * 0.44));
+    out.push(tube('Sanctuary apse', m.wall, [0, 2 + (naveH * 0.8) / 2, -naveL / 2], [naveW - 1, naveH * 0.8, apseR * 2], t, 'Nave'));
+    out.push(carve('cylinder', 'Apse interior', [0, 2 + (naveH * 0.76) / 2, -naveL / 2], [Math.max(3, naveW - 1 - 2 * t), naveH * 0.76, Math.max(3, apseR * 2 - 2 * t)], 'Nave'));
+    out.push(cone('Apse conical roof', m.roof, [0, 2 + naveH * 0.8 + R * 0.35, -naveL / 2], [naveW + 0.5, R * 0.7, apseR * 2 + 0.5], 'Roof'));
+    features.push('Sanctuary apse');
+  }
+
+  // Cathedral lancets & wall volume on upper nave and transept gables
+  out.push(wallVolume('Nave lancet clerestory', [0, 2, 0], {
+    span: naveW, length: naveL, wallHeight: naveH, stories: 2, baySpacing: 5, recessDepth: 2,
+    windowStyle: 'lancet', gargoyles: true,
+    sides: { front: true, back: !hasApse, left: true, right: true },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Nave'));
+  out.push(wallVolume('Transept gable detail', [0, 2, transZ], {
+    span: transL, length: transW, wallHeight: naveH - 1, stories: 2, baySpacing: 5, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: false, back: false, left: true, right: true }, paletteId: palId,
+  }, 'Transept'));
+
+  // 3. Twin Cathedral Bell Towers Flanking the Fortified Front Gatehouse (+Z)
+  const twX = naveW / 2 + towerW / 2 - 1;
+  const twZ = L / 2 - towerW / 2 + 0.5;
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'West' : 'East';
+    out.push(box(`${lbl} abbey tower`, m.wall, [s * twX, 2 + towerH / 2, twZ], [towerW, towerH, towerW], 'Towers'));
+    out.push(carve('box', `${lbl} tower shaft`, [s * twX, 2 + towerH / 2, twZ], [Math.max(2, towerW - 2), towerH - 1, Math.max(2, towerW - 2)], 'Towers'));
+    out.push(towerDetails(`${lbl} tower belfry & pinnacles`, [s * twX, 2, twZ], {
+      span: towerW, wallHeight: towerH, paletteId: palId,
+    }, 'Towers'));
+    out.push(pyr(`${lbl} tower spire`, m.roof, [s * twX, 2 + towerH + spireH / 2, twZ], [towerW + 1, spireH, towerW + 1], 'Towers'));
+  }
+
+  // 4. Fortified Portcullis Gate (through outer wall + nave front) + High Cathedral Rose Window
+  const gateW = Math.max(3, odd(naveW * 0.42, 3));
+  const gateH = Math.max(4, Math.min(6, Math.round(bastH * 0.72)));
+  out.push(gothicPortal('Abbey-citadel portcullis gate', [0, 2, L / 2], '+z', {
+    portalStyle: 'portcullis', portalWidth: gateW, portalHeight: gateH, paletteId: palId,
+  }, 'Openings'));
+  out.push(carve('vault', 'Inner nave archway', [0, 2 + gateH / 2, naveL / 2], [gateW, gateH, 5], 'Openings'));
+  const roseD = odd(Math.min(9, Math.max(5, naveW - 4)), 5);
+  out.push(roseWindow('Citadel abbey rose window', [0, 2 + Math.round(naveH * 0.72), naveL / 2], '+z', roseD, palId, 'Openings'));
+  features.push('Cathedral rose window');
+
+  // 5. Dual-Layer Pointed Vault Roofs, Flying Buttresses & Crossing Flèche
+  out.push(gothicRoof('Abbey nave roof', m.roof, [0, 2 + naveH + R / 2, 0], [naveW + 2, R, naveL + 2], 'Roof',
+    { params: { point: roofPt, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicRoof('Abbey transept roof', m.roof, [0, 2 + (naveH - 1) + (R - 1) / 2, transZ], [transW + 2, R - 1, transL + 2], 'Roof',
+    { rotation: [0, 90, 0], params: { point: roofPt, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Nave trusses & flying buttresses', [0, 2, 0], {
+    span: naveW + 2, rise: R, length: naveL + 2, wallHeight: naveH, wallSpan: naveW,
+    thickness: 2, point: roofPt, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'flying', buttressGap: Math.max(2, Math.round((W - naveW) * 0.25)), lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Transept trusses & gables', [0, 2, transZ], {
+    span: transW + 2, rise: R - 1, length: transL + 2, wallHeight: naveH - 1, wallSpan: transW,
+    thickness: 2, point: roofPt, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'none', lanterns: false,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+  out.push(pyr('Crossing flèche spire', m.trim, [0, 2 + naveH + R * 0.75 + R * 0.55, transZ], [3, R * 1.1, 3], 'Roof'));
+
+  return opts?.returnMeta ? { shapes: out, features } : out;
+}
+
+// ---------------------------------------------------------------- Gothic Fusion 2: Gothic Manor Taproom & Coaching Inn (Manor × Taproom)
+function buildManorTaproomFusion(sz, m, palId = 'dark-gothic', opts = {}) {
+  const rng = mulberry32(opts?.seed ?? 3023);
+  const mirror = opts?.seed ? (rng() < 0.5 ? 1 : -1) : 1;
+  const W = odd(sz.width, 13);
+  const L = odd(sz.length, 19);
+  const H = Math.max(8, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  // Main Taproom Manor hall (2-story: dark stone taproom ground + jettied timbered upper inn gallery)
+  const gH = Math.max(4, Math.round(H * 0.48));
+  const uH = Math.max(4, H - gH);
+  const upperW = W + 2;
+  const upperL = L + 2;
+
+  // Carriage archway wing projecting to one side (+X * mirror)
+  const archWingW = odd(Math.max(7, Math.round(W * 0.68)), 7);
+  const archWingL = odd(Math.max(9, Math.round(L * 0.58)), 9);
+  const archX = mirror * (W / 2 + archWingW / 2 - 1);
+  const archZ = Math.round(L * 0.08);
+  const carriageW = odd(Math.max(3, Math.round(archWingW * 0.48)), 3);
+  const carriageH = Math.max(4, gH);
+
+  // Brewhouse & cellar wing extending out the opposite rear side (-X * mirror)
+  const brewW = odd(Math.max(7, Math.round(W * 0.64)), 7);
+  const brewL = odd(Math.max(9, Math.round(L * 0.48)), 9);
+  const brewH = Math.max(6, H - 2);
+  const brewR = Math.max(5, Math.round(R * 0.8));
+  const brewX = -mirror * (W / 2 + brewL / 2 - 1);
+  const brewZ = Math.round(-L * 0.22);
+
+  // Round conical-spire Oast / Hop-Kiln Turret
+  const oastD = odd(Math.max(5, Math.round(W * 0.42)), 5);
+  const oastH = Math.round(H + R * 0.42);
+  const oastSpireH = Math.round(R * 1.12);
+  const oastX = -mirror * (W / 2 + 0.5);
+  const oastZ = brewZ + brewW / 2 + 0.5;
+  const hasRose = opts?.seed ? rng() < 0.82 : true;
+  const out = [];
+  const features = ['Jettied inn upper story', 'Vaulted carriage archway', 'Brewhouse wing', 'Oast hop-kiln turret'];
+
+  // 1. Stone Foundation Plinths
+  out.push(box('Taproom foundation', m.trim, [0, 0.5, 0], [W + 2, 1, L + 2], 'Foundation'));
+  out.push(box('Carriage wing foundation', m.trim, [archX, 0.5, archZ], [archWingW + 2, 1, archWingL + 2], 'Foundation'));
+  out.push(box('Brewhouse foundation', m.trim, [brewX, 0.5, brewZ], [brewL + 2, 1, brewW + 2], 'Foundation'));
+
+  // 2. Main Taproom Ground Floor + Jettied Overhanging Upper Inn Gallery
+  out.push(box('Taproom stone ground floor', m.wall, [0, 1 + gH / 2, 0], [W, gH, L], 'Taproom Hall'));
+  out.push(carve('box', 'Taproom tavern interior', [0, 1 + gH / 2, 0], [W - 2 * t, gH + 0.5, L - 2 * t], 'Taproom Hall'));
+  out.push(box('Jettied timber beam collar', m.wood, [0, 1 + gH + 0.4, 0], [upperW + 0.6, 0.8, upperL + 0.6], 'Taproom Hall'));
+  out.push(box('Upper inn guest story', m.infill, [0, 1 + gH + uH / 2, 0], [upperW, uH, upperL], 'Taproom Hall'));
+  out.push(carve('box', 'Upper inn interior', [0, 1 + gH + uH / 2, 0], [upperW - 2 * t, uH + 0.5, upperL - 2 * t], 'Taproom Hall'));
+  out.push(wallVolume('Taproom lower lancets', [0, 1, 0], {
+    span: W, length: L, wallHeight: gH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: true, right: true },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Taproom Hall'));
+  out.push(wallVolume('Upper inn gallery windows', [0, 1 + gH, 0], {
+    span: upperW, length: upperL, wallHeight: uH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: true, right: true },
+    paletteId: palId,
+  }, 'Taproom Hall'));
+
+  // 3. Vaulted Carriage Archway Wing (drive-through coaching breezeway + upper bridge chambers)
+  out.push(box('Carriage wing stone piers', m.wall, [archX, 1 + gH / 2, archZ], [archWingW, gH, archWingL], 'Carriage Wing'));
+  out.push(box('Carriage wing upper gallery', m.infill, [archX, 1 + gH + uH / 2, archZ], [archWingW + 1, uH, archWingL + 1], 'Carriage Wing'));
+  out.push(carve('box', 'Carriage upper interior', [archX, 1 + gH + uH / 2, archZ], [Math.max(3, archWingW - 2), uH + 0.5, Math.max(3, archWingL - 2)], 'Carriage Wing'));
+  // Carve dramatic open vaulted carriage tunnel straight through (+Z to -Z) at ground level!
+  out.push(carve('vault', 'Carriage breezeway arch', [archX, 1 + carriageH / 2, archZ], [carriageW, carriageH, archWingL + 4], 'Carriage Wing',
+    { params: { arch: 'gothic', thickness: 0, point: 1.05, flatten: 0, join: false } }));
+  out.push(carve('box', 'Upper inn-to-carriage passage', [mirror * (W / 2), 1 + gH + uH / 2, archZ], [4, uH - 1, Math.max(3, archWingL - 4)], 'Carriage Wing'));
+  out.push(wallVolume('Carriage gallery trim', [archX, 1 + gH, archZ], {
+    span: archWingW + 1, length: archWingL + 1, wallHeight: uH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: mirror < 0, right: mirror > 0 }, paletteId: palId,
+  }, 'Carriage Wing'));
+
+  // 4. L-Wing Brewhouse & Cellar
+  out.push(box('Brewhouse walls', m.wall, [brewX, 1 + brewH / 2, brewZ], [brewL, brewH, brewW], 'Brewhouse'));
+  out.push(carve('box', 'Brewhouse cellar interior', [brewX, 1 + brewH / 2, brewZ], [Math.max(3, brewL - 2 * t), brewH + 0.5, Math.max(3, brewW - 2 * t)], 'Brewhouse'));
+  out.push(carve('box', 'Taproom-to-brewhouse doorway', [-mirror * (W / 2), 1 + gH / 2, brewZ], [4, gH - 1, Math.max(3, brewW - 3)], 'Brewhouse'));
+  out.push(wallVolume('Brewhouse lancets', [brewX, 1, brewZ], {
+    span: brewL, length: brewW, wallHeight: brewH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: mirror > 0, right: mirror < 0 }, paletteId: palId,
+  }, 'Brewhouse'));
+
+  // 5. Round Conical-Spire Oast / Hop-Kiln Turret + Massive Taproom Hearth Chimney
+  out.push(tube('Oast kiln tower', m.wall, [oastX, 1 + oastH / 2, oastZ], [oastD, oastH, oastD], 1.2, 'Oast Turret'));
+  out.push(cyl('Oast collar cornice', m.trim, [oastX, 1 + oastH, oastZ], [oastD + 1.2, 1.2, oastD + 1.2], 'Oast Turret'));
+  out.push(cone('Oast conical roof', m.roof, [oastX, 1 + oastH + 0.6 + oastSpireH / 2, oastZ], [oastD + 1.6, oastSpireH, oastD + 1.6], 'Oast Turret'));
+  // Tall stepped tavern fireplace chimney
+  const chimX = -mirror * (W / 2 - 0.6), chimZ = -L / 2 + 2;
+  const chimH = H + R + 5;
+  out.push(box('Taproom hearth stack', m.trim, [chimX, 1 + chimH / 2, chimZ], [3, chimH, 3], 'Details'));
+  out.push(box('Chimney crown cap', m.wall, [chimX, 1 + chimH + 0.6, chimZ], [4, 1.2, 4], 'Details'));
+  features.push('Hearth chimney');
+
+  // 6. Manor Portico Entrance Porch + Tavern Crest Rose Window
+  out.push(gothicPortal('Taproom manor portico', [0, 1, L / 2], '+z', {
+    portalStyle: 'manor_porch', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, gH)), paletteId: palId,
+  }, 'Openings'));
+  if (hasRose) {
+    const roseD = odd(Math.min(7, Math.max(5, W - 4)), 5);
+    out.push(roseWindow('Tavern crest rose window', [0, 1 + H + Math.round(R * 0.28), upperL / 2], '+z', roseD, palId, 'Openings'));
+    features.push('Tavern crest rose');
+  }
+
+  // 7. Steep Dual-Layer Gothic Roofs, Dormers & Interior Timber Trusses
+  out.push(gothicRoof('Main taproom roof', m.roof, [0, 1 + H + R / 2, 0], [upperW + 2, R, upperL + 2], 'Roof',
+    { params: { point: 1.2, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicRoof('Carriage wing roof', m.roof, [archX, 1 + H + (R - 1) / 2, archZ], [archWingW + 3, Math.max(5, R - 1), archWingL + 3], 'Roof',
+    { params: { point: 1.15, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicRoof('Brewhouse roof', m.roof, [brewX, 1 + brewH + brewR / 2, brewZ], [brewW + 2, brewR, brewL + 2], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.1, thickness: 2, join: true, innerMat: m.wood } }));
+
+  out.push(gothicFrame('Taproom timber trusses & gables', [0, 1, 0], {
+    span: upperW + 2, rise: R, length: upperL + 2, wallHeight: H, wallSpan: upperW,
+    thickness: 2, point: 1.2, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Carriage wing gables & trusses', [archX, 1, archZ], {
+    span: archWingW + 3, rise: Math.max(5, R - 1), length: archWingL + 3, wallHeight: H, wallSpan: archWingW + 1,
+    thickness: 2, point: 1.15, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Brewhouse trusses', [brewX, 1, brewZ], {
+    span: brewW + 2, rise: brewR, length: brewL + 2, wallHeight: brewH, wallSpan: brewW,
+    thickness: 2, point: 1.1, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: mirror > 0 ? 'back' : 'front',
+    buttresses: 'stepped', lanterns: false,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+
+  // Roof Dormer on main inn roof
+  out.push(gothicRoof('Inn attic dormer', m.roof, [-mirror * (upperW * 0.28), 1 + H + R * 0.25, L * 0.16], [3, Math.max(3, Math.round(R * 0.5)), upperW * 0.6], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.25, thickness: 1, join: true } }));
+
+  return opts?.returnMeta ? { shapes: out, features } : out;
+}
+
+// ---------------------------------------------------------------- Gothic Fusion 3: Astral Scriptorium & Observatory (Observatory × Gothic Abbey)
+function buildObservatoryAbbeyFusion(sz, m, palId = 'dark-gothic', opts = {}) {
+  const rng = mulberry32(opts?.seed ?? 3037);
+  const mirror = opts?.seed ? (rng() < 0.5 ? 1 : -1) : 1;
+  const W = odd(sz.width, 13);
+  const L = odd(sz.length, 19);
+  const H = Math.max(9, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  // Grand Cylindrical Observatory Drum Tower + Hemispherical Dome
+  const drumD = odd(Math.max(9, Math.round(W * 0.88)), 9);
+  const drumH = Math.round(H * 1.48);
+  const domeH = Math.max(5, Math.round(R * 0.92));
+  const drumX = mirror * Math.round(L * 0.24);
+  const drumZ = -Math.round(W * 0.12);
+
+  // 2-Story Gothic Scriptorium Library Wing extending horizontally from the Observatory Drum
+  const libSpan = odd(Math.max(9, Math.round(W * 0.78)), 9);
+  const libLen = odd(Math.max(13, Math.round(L * 0.86)), 13);
+  const libX = -mirror * Math.round(libLen * 0.22);
+  const libZ = drumZ + Math.round(W * 0.1);
+  const hasSecondarySpire = opts?.seed ? rng() < 0.75 : true;
+  const out = [];
+  const features = ['Observatory dome', 'Corbelled star-deck', 'Flying-buttress scriptorium', 'Celestial rose window'];
+
+  // 1. Stone Plinths
+  out.push(cyl('Observatory base plinth', m.trim, [drumX, 0.5, drumZ], [drumD + 3, 1, drumD + 3], 'Foundation'));
+  out.push(box('Scriptorium plinth', m.trim, [libX, 0.5, libZ], [libLen + 2, 1, libSpan + 2], 'Foundation'));
+
+  // 2. Cylindrical Observatory Drum + Corbelled Observation Deck + Hollow Observatory Dome
+  out.push(tube('Observatory drum walls', m.wall, [drumX, 1 + drumH / 2, drumZ], [drumD, drumH, drumD], 1.5, 'Observatory'));
+  // Mid-height stone stringcourse ring & corbelled star-gazing gallery deck
+  out.push(cyl('Observatory belt ring', m.trim, [drumX, 1 + drumH * 0.52, drumZ], [drumD + 1.2, 1, drumD + 1.2], 'Observatory'));
+  out.push(cyl('Observation deck slab', m.trim, [drumX, 1 + drumH + 0.5, drumZ], [drumD + 2.6, 1.2, drumD + 2.6], 'Observatory'));
+  out.push(tube('Observation parapet wall', m.trim, [drumX, 1 + drumH + 1.8, drumZ], [drumD + 2.6, 1.6, drumD + 2.6], 1, 'Observatory'));
+  // Hemispherical hollow dome crowning the observatory!
+  out.push(dome('Astral observatory dome', m.roof, [drumX, 1 + drumH + 1 + domeH / 2, drumZ], [drumD + 0.8, domeH, drumD + 0.8], 1.5, 'Dome'));
+  // Zenith finial / astrolabe spire atop the dome
+  out.push(cyl('Dome lantern drum', m.trim, [drumX, 1 + drumH + 1 + domeH + 0.6, drumZ], [3, 1.8, 3], 'Dome'));
+  out.push(cone('Astrolabe zenith finial', m.trim, [drumX, 1 + drumH + 1 + domeH + 3.2, drumZ], [2.4, 3.8, 2.4], 'Dome'));
+  // Tall arched lancet openings carved into upper observatory drum
+  out.push(carve('vault', 'Observatory viewing arch', [drumX, 1 + drumH * 0.68, drumZ + drumD / 2], [3, Math.max(4, Math.round(drumH * 0.28)), 4], 'Observatory'));
+
+  // 3. 2-Story Vaulted Gothic Scriptorium Library Wing
+  out.push(box('Scriptorium walls', m.wall, [libX, 1 + H / 2, libZ], [libLen, H, libSpan], 'Scriptorium'));
+  out.push(carve('box', 'Scriptorium reading hall', [libX, 1 + H / 2, libZ], [libLen - 2 * t, H + 0.5, libSpan - 2 * t], 'Scriptorium'));
+  // Open vaulted doorway joining Scriptorium directly into the Observatory drum!
+  const joinX = drumX - mirror * (drumD / 2);
+  out.push(carve('box', 'Observatory-library passage', [joinX, 1 + H * 0.45, libZ], [5, Math.max(4, Math.round(H * 0.72)), Math.max(3, libSpan - 4)], 'Scriptorium'));
+  out.push(wallVolume('Scriptorium stained-glass lancets', [libX, 1, libZ], {
+    span: libLen, length: libSpan, wallHeight: H, stories: H >= 10 ? 2 : 1, baySpacing: 4, recessDepth: 2,
+    windowStyle: 'lancet', gargoyles: true,
+    sides: { front: true, back: true, left: mirror > 0, right: mirror < 0 },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Scriptorium'));
+
+  // 4. Steep Pointed Scriptorium Roof, Flying Buttresses & Interior Timber Trusses
+  out.push(gothicRoof('Scriptorium vaulted roof', m.roof, [libX, 1 + H + R / 2, libZ], [libSpan + 2, R, libLen + 2], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Scriptorium trusses & flying buttresses', [libX, 1, libZ], {
+    span: libSpan + 2, rise: R, length: libLen + 2, wallHeight: H, wallSpan: libSpan,
+    thickness: 2, point: 1.25, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'flying', buttressGap: 2, lanterns: true,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+
+  // 5. Cloister Entrance Portal + Celestial Rose Window + Slender Spiral Stair Turret
+  out.push(gothicPortal('Scriptorium cloister portal', [libX, 1, libZ + libSpan / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(6, Math.round(H * 0.56))), paletteId: palId,
+  }, 'Openings'));
+  const roseD = odd(Math.min(7, Math.max(5, libSpan - 4)), 5);
+  const roseFaceX = libX - mirror * (libLen / 2);
+  out.push(roseWindow('Celestial scriptorium rose', [roseFaceX, 1 + Math.round(H * 0.62), libZ], mirror > 0 ? '-x' : '+x', roseD, palId, 'Openings'));
+  // Front-facing rose window on the observatory drum's entrance vestibule
+  out.push(roseWindow('Astral oculus window', [drumX, 1 + Math.round(drumH * 0.34), drumZ + drumD / 2], '+z', 5, palId, 'Openings'));
+
+  if (hasSecondarySpire) {
+    const stD = odd(Math.max(5, Math.round(drumD * 0.42)), 5);
+    const stH = Math.round(drumH * 0.88);
+    const stX = drumX - mirror * (drumD / 2 - 0.2);
+    const stZ = drumZ + drumD / 2 - 0.5;
+    out.push(tube('Spiral stair turret', m.infill, [stX, 1 + stH / 2, stZ], [stD, stH, stD], 1.1, 'Turrets'));
+    out.push(cyl('Stair turret ring', m.trim, [stX, 1 + stH, stZ], [stD + 1, 1, stD + 1], 'Turrets'));
+    out.push(cone('Stair turret spire', m.roof, [stX, 1 + stH + 0.5 + R * 0.48, stZ], [stD + 1.2, R * 0.96, stD + 1.2], 'Turrets'));
+    features.push('Spiral stair turret');
+  }
+
+  return opts?.returnMeta ? { shapes: out, features } : out;
+}
+
+// ---------------------------------------------------------------- Gothic Fusion 4: Gothic Guildhall & Grand Clocktower (Guildhall × Clocktower)
+function buildGuildhallClocktowerFusion(sz, m, palId = 'dark-gothic', opts = {}) {
+  const rng = mulberry32(opts?.seed ?? 3049);
+  const W = odd(sz.width, 19); // wide civic hall facade
+  const L = odd(sz.length, 13); // hall depth
+  const H = Math.max(9, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  const loggiaH = Math.max(4, Math.round(H * 0.44));
+  const pavW = odd(Math.max(7, Math.round(W * 0.28)), 7);
+  const pavL = odd(Math.max(L + 2, Math.round(L * 1.18)), L + 2);
+  const pavX = W / 2 - pavW / 2 + 1;
+  const towerW = odd(Math.max(5, Math.round(L * 0.56)), 5);
+  const towerH = Math.round(H + R * 1.18 + 3);
+  const spireH = Math.round(R * 1.35);
+  const hasTieredLantern = opts?.seed ? rng() < 0.72 : true;
+  const out = [];
+  const features = ['Vaulted market loggia', 'Central grand clocktower', 'Clock-face rose windows', 'Twin gabled pavilions'];
+
+  // 1. Civic Plinth
+  out.push(box('Guildhall terrace plinth', m.trim, [0, 0.5, 0], [W + 4, 1, pavL + 2], 'Foundation'));
+
+  // 2. Central Symmetrical Guildhall with Open Ground-Floor Vaulted Market Loggia
+  out.push(box('Guildhall main hall', m.wall, [0, 1 + H / 2, 0], [W, H, L], 'Guildhall'));
+  out.push(carve('box', 'Guildhall grand interior', [0, 1 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Guildhall'));
+  // Carve rhythmic vaulted market arcade bays along front & back of ground floor
+  const baySpan = Math.max(4, Math.round((W - 2 * pavW) / 3));
+  const arcadeW = Math.max(2.5, Math.min(3.5, baySpan - 1.5));
+  for (const s of [-1, 1]) {
+    const ax = s * Math.max(towerW / 2 + 2.5, Math.round((W - pavW) * 0.22));
+    out.push(carve('vault', s < 0 ? 'West market loggia arch' : 'East market loggia arch',
+      [ax, 1 + loggiaH / 2, L / 2], [arcadeW, loggiaH, 5], 'Market Loggia'));
+    out.push(carve('vault', s < 0 ? 'West rear loggia arch' : 'East rear loggia arch',
+      [ax, 1 + loggiaH / 2, -L / 2], [arcadeW, loggiaH, 5], 'Market Loggia'));
+  }
+  out.push(wallVolume('Guildhall upper lancet facade', [0, 1 + loggiaH, 0], {
+    span: W, length: L, wallHeight: H - loggiaH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', gargoyles: true,
+    sides: { front: true, back: true, left: false, right: false },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Guildhall'));
+
+  // 3. Twin Projecting Gabled Corner Pavilions
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'West' : 'East';
+    out.push(box(`${lbl} guild pavilion`, m.infill, [s * pavX, 1 + (H + 1) / 2, 0], [pavW, H + 1, pavL], 'Pavilions'));
+    out.push(carve('box', `${lbl} pavilion interior`, [s * pavX, 1 + (H + 1) / 2, 0], [Math.max(3, pavW - 2 * t), H + 1.5, Math.max(3, pavL - 2 * t)], 'Pavilions'));
+    out.push(carve('box', `${lbl} pavilion archway`, [s * (pavX - pavW / 2), 1 + H / 2, 0], [4, H - 1, Math.max(3, L - 4)], 'Pavilions'));
+    out.push(wallVolume(`${lbl} pavilion lancets`, [s * pavX, 1, 0], {
+      span: pavW, length: pavL, wallHeight: H + 1, stories: 2, baySpacing: 4, recessDepth: 1,
+      windowStyle: 'lancet', sides: { front: true, back: true, left: s < 0, right: s > 0 }, paletteId: palId,
+    }, 'Pavilions'));
+    out.push(gothicRoof(`${lbl} pavilion roof`, m.roof, [s * pavX, 1 + H + 1 + R / 2, 0], [pavW + 2, R, pavL + 2], 'Roof',
+      { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+    out.push(gothicFrame(`${lbl} pavilion gables & trusses`, [s * pavX, 1, 0], {
+      span: pavW + 2, rise: R, length: pavL + 2, wallHeight: H + 1, wallSpan: pavW,
+      thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
+      interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
+      buttresses: 'stepped', lanterns: false,
+    }, 'Gothic Framing'));
+  }
+
+  // 4. Main Guildhall Vaulted Roof & Interior Timber Trusses
+  out.push(gothicRoof('Guildhall main roof', m.roof, [0, 1 + H + R / 2, 0], [L + 2, R, W + 2], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.2, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Guildhall hall trusses', [0, 1, 0], {
+    span: L + 2, rise: R, length: W + 2, wallHeight: H, wallSpan: L,
+    thickness: 2, point: 1.2, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'none',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+
+  // 5. Soaring Central Civic Clocktower with Circular Clock-Face Rose Windows & Spire
+  const clockZ = Math.round(L * 0.14);
+  out.push(box('Grand clocktower shaft', m.wall, [0, 1 + towerH / 2, clockZ], [towerW, towerH, towerW], 'Clocktower'));
+  out.push(carve('box', 'Clocktower stair well', [0, 1 + towerH / 2, clockZ], [Math.max(2, towerW - 2.4), towerH - 1, Math.max(2, towerW - 2.4)], 'Clocktower'));
+  out.push(towerDetails('Clocktower belfry & pinnacles', [0, 1, clockZ], {
+    span: towerW, wallHeight: towerH, paletteId: palId,
+  }, 'Clocktower'));
+  // Circular stained-glass clock-face rose windows on front (+Z) and back (-Z) of the clocktower!
+  const clockDiam = odd(Math.min(7, Math.max(5, towerW - 1)), 5);
+  const clockY = 1 + Math.round(H + R * 0.62);
+  out.push(roseWindow('Front clock-face rose', [0, clockY, clockZ + towerW / 2], '+z', clockDiam, palId, 'Openings'));
+  out.push(roseWindow('Rear clock-face rose', [0, clockY, clockZ - towerW / 2], '-z', clockDiam, palId, 'Openings'));
+  if (hasTieredLantern) {
+    const lantW = Math.max(3, towerW - 2);
+    out.push(box('Clocktower lantern tier', m.trim, [0, 1 + towerH + 2, clockZ], [lantW, 4, lantW], 'Clocktower'));
+    out.push(pyr('Clocktower spire', m.roof, [0, 1 + towerH + 4 + spireH / 2, clockZ], [lantW + 1, spireH, lantW + 1], 'Clocktower'));
+    features.push('Tiered lantern spire');
+  } else {
+    out.push(pyr('Clocktower spire', m.roof, [0, 1 + towerH + spireH / 2, clockZ], [towerW + 1, spireH, towerW + 1], 'Clocktower'));
+  }
+
+  // 6. Grand Civic Entrance Portal centered beneath the Clocktower
+  out.push(gothicPortal('Guildhall main portal', [0, 1, L / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(6, loggiaH + 1)), paletteId: palId,
+  }, 'Openings'));
+
+  return opts?.returnMeta ? { shapes: out, features } : out;
+}
+
+// ---------------------------------------------------------------- Gothic Fusion 5: Fortified Canal Gatehouse & Barbican (Bridge Gatehouse × Fortress)
+function buildGatehouseBridgeFusion(sz, m, palId = 'dark-gothic', opts = {}) {
+  const rng = mulberry32(opts?.seed ?? 3061);
+  const W = odd(sz.width, 19); // total width across canal/road + twin towers
+  const L = odd(sz.length, 13); // passage tunnel depth
+  const H = Math.max(9, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+
+  const archW = odd(Math.max(5, Math.round(W * 0.32)), 5);
+  const archH = Math.max(5, Math.round(H * 0.56));
+  const towerW = odd(Math.max(5, Math.round(W * 0.28)), 5);
+  const towerX = archW / 2 + towerW / 2 + 0.5;
+  const towerH = Math.round(H + R * 0.82);
+  const spireH = Math.round(R * 1.15);
+  const roundTowers = opts?.seed ? rng() < 0.45 : false;
+  const bridgeSpan = Math.round(towerX * 2 - towerW + 4);
+  const guardH = Math.max(5, H - archH + 2);
+  const stubW = Math.max(4, Math.round(W * 0.2));
+  const stubH = Math.max(6, Math.round(H * 0.72));
+  const out = [];
+  const features = ['Vaulted canal/road arch', 'Dual iron portcullis', 'Machicolated barbican', 'Curtain wall stubs'];
+
+  // 1. Battered Bridge Piers & Water-Cut Foundations
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'West' : 'East';
+    out.push(box(`${lbl} bridge pier plinth`, m.trim, [s * towerX, 1, 0], [towerW + 2, 2, L + 3], 'Bridge Piers'));
+  }
+
+  // 2. Central Gatehouse Arch Bridge + Overhanging Machicolated Guard Gallery
+  out.push(box('Gatehouse bridge masonry', m.wall, [0, 1 + H / 2, 0], [bridgeSpan, H, L], 'Gatehouse'));
+  // Carve wide Gothic vaulted canal / road archway cleanly straight through (+Z to -Z)!
+  out.push(carve('vault', 'Vaulted canal passage', [0, 1 + archH / 2, 0], [archW, archH, L + 6], 'Gatehouse',
+    { params: { arch: 'gothic', thickness: 0, point: 1.05, flatten: 0, join: false } }));
+  // Hollow upper guard chamber above the archway
+  out.push(carve('box', 'Upper guard room', [0, 1 + archH + guardH / 2, 0], [Math.max(3, bridgeSpan - 4), Math.max(3, guardH - 1), Math.max(3, L - 3)], 'Gatehouse'));
+  out.push(wallVolume('Barbican machicolations & gallery', [0, 1 + archH - 1, 0], {
+    span: bridgeSpan, length: L, wallHeight: guardH + 1, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'arrow_slit', machicolations: true, gargoyles: true,
+    sides: { front: true, back: true, left: false, right: false },
+    skipCenterFront: true, skipCenterBack: true, paletteId: palId,
+  }, 'Gatehouse'));
+
+  // Dual front & back iron-bar portcullis gates guarding the passage + Barbican Rose Window
+  out.push(gothicPortal('Front canal portcullis', [0, 1, L / 2], '+z', {
+    portalStyle: 'portcullis', portalWidth: Math.min(7, archW), portalHeight: Math.min(6, archH), paletteId: palId,
+  }, 'Openings'));
+  out.push(gothicPortal('Rear canal portcullis', [0, 1, -L / 2], '-z', {
+    portalStyle: 'portcullis', portalWidth: Math.min(7, archW), portalHeight: Math.min(6, archH), paletteId: palId,
+  }, 'Openings'));
+  const roseD = odd(Math.min(7, Math.max(5, bridgeSpan - 4)), 5);
+  out.push(roseWindow('Barbican heraldic rose', [0, 1 + archH + Math.round(guardH * 0.65), L / 2], '+z', roseD, palId, 'Openings'));
+
+  // 3. Steep Pointed Barbican Guard Hall Roof & Framing
+  out.push(gothicRoof('Barbican gallery roof', m.roof, [0, 1 + H + R / 2, 0], [L + 2, R, bridgeSpan + 2], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Barbican roof trusses & gables', [0, 1 + archH, 0], {
+    span: L + 2, rise: R, length: bridgeSpan + 2, wallHeight: Math.max(3, H - archH), wallSpan: L,
+    thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'none',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+
+  // 4. Twin Massive Bastion Gate Towers (Square pinnacled OR Cylindrical conical-spire)
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'West' : 'East';
+    if (roundTowers) {
+      out.push(tube(`${lbl} bastion tower`, m.wall, [s * towerX, 2 + towerH / 2, 0], [towerW + 1, towerH, towerW + 1], 1.5, 'Bastion Towers'));
+      out.push(cyl(`${lbl} bastion collar`, m.trim, [s * towerX, 2 + towerH, 0], [towerW + 2.4, 1.4, towerW + 2.4], 'Bastion Towers'));
+      out.push(cone(`${lbl} bastion spire`, m.roof, [s * towerX, 2 + towerH + 0.7 + spireH / 2, 0], [towerW + 2.6, spireH, towerW + 2.6], 'Bastion Towers'));
+    } else {
+      out.push(box(`${lbl} bastion tower`, m.wall, [s * towerX, 2 + towerH / 2, 0], [towerW, towerH, towerW], 'Bastion Towers'));
+      out.push(carve('box', `${lbl} tower interior`, [s * towerX, 2 + towerH / 2, 0], [Math.max(2, towerW - 2.4), towerH - 1, Math.max(2, towerW - 2.4)], 'Bastion Towers'));
+      out.push(towerDetails(`${lbl} bastion belfry & pinnacles`, [s * towerX, 2, 0], {
+        span: towerW, wallHeight: towerH, paletteId: palId,
+      }, 'Bastion Towers'));
+      out.push(pyr(`${lbl} bastion spire`, m.roof, [s * towerX, 2 + towerH + spireH / 2, 0], [towerW + 1, spireH, towerW + 1], 'Bastion Towers'));
+    }
+    // Flanking curtain wall stubs connecting outward to city walls / riverbanks
+    const stubX = s * (towerX + towerW / 2 + stubW / 2 - 0.5);
+    out.push(box(`${lbl} curtain wall stub`, m.infill, [stubX, 1 + stubH / 2, 0], [stubW, stubH, Math.max(4, Math.round(L * 0.48))], 'Curtain Stubs'));
+    out.push(wallVolume(`${lbl} curtain machicolations`, [stubX, 1, 0], {
+      span: stubW, length: Math.max(4, Math.round(L * 0.48)), wallHeight: stubH, stories: 1, baySpacing: 4, recessDepth: 1,
+      windowStyle: 'arrow_slit', machicolations: true,
+      sides: { front: true, back: true, left: false, right: false }, paletteId: palId,
+    }, 'Curtain Stubs'));
+  }
+  features.push(roundTowers ? 'Round bastion towers' : 'Pinnacled square towers');
+
+  return opts?.returnMeta ? { shapes: out, features } : out;
+}
+
+// ---------------------------------------------------------------- Procedural Gothic Fusion Generator (randomizes across all 5 fusion hybrids!)
+function buildProceduralGothicFusion(sz, m, palId = 'dark-gothic', opts = {}) {
+  const seed = Math.max(1, Math.floor(Number(opts?.seed) || 3071));
+  const rng = mulberry32(seed);
+  const planChoices = ['citadel-abbey', 'manor-taproom', 'observatory', 'guild-clock', 'canal-gate'];
+  const requested = opts?.plan && opts.plan !== 'random' ? opts.plan : null;
+  const plan = requested && planChoices.includes(requested)
+    ? requested
+    : planChoices[Math.floor(rng() * planChoices.length)];
+
+  const builderMap = {
+    'citadel-abbey': buildCathedralCastleFusion,
+    'manor-taproom': buildManorTaproomFusion,
+    'observatory': buildObservatoryAbbeyFusion,
+    'guild-clock': buildGuildhallClocktowerFusion,
+    'canal-gate': buildGatehouseBridgeFusion,
+  };
+  const res = builderMap[plan](sz, m, palId, { seed, returnMeta: true });
+  const planMeta = FUSION_PLANS.find((p) => p.id === plan) || FUSION_PLANS[1];
+  return {
+    shapes: res.shapes,
+    meta: { plan, planLabel: planMeta.title, seed, features: res.features || [] },
+  };
+}
+
 export const LAYOUTS = [
+  {
+    id: 'gothic-fusion-generator',
+    style: 'gothic',
+    category: 'fusion',
+    name: 'Gothic Fusion Generator',
+    subtitle: 'Randomizable Castle×Cathedral, Manor×Taproom, Observatory, Guildhall & Gatehouse',
+    desc: 'Procedural architectural fusion generator that blends classic Gothic archetypes into unique hybrid landmarks — shuffle between Fortified Abbey-Citadels, Manor Taprooms, Astral Observatories, Guildhall Clocktowers & Canal Gatehouses.',
+    defaults: { width: 21, length: 21, wallHeight: 11, roofRise: 9 },
+    limits: { width: [15, 41], length: [15, 45], wallHeight: [9, 24], roofRise: [6, 22] },
+    labels: { width: 'Build width', length: 'Build depth', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
+    randomizable: true,
+    defaultSeed: 3071,
+    defaultPlan: 'random',
+    plans: FUSION_PLANS,
+    randomTitle: 'Fusion archetype',
+    build: (sz, m, palId, opts) => buildProceduralGothicFusion(sz, m, palId, {
+      seed: opts?.seed ?? 3071,
+      plan: opts?.plan ?? 'random',
+    }),
+  },
+  {
+    id: 'gothic-cathedral-castle',
+    style: 'gothic',
+    category: 'fusion',
+    name: 'Fortified Abbey-Citadel',
+    subtitle: 'Castle × Cathedral · machicolated bastion, twin bell towers & flying buttresses',
+    desc: 'Warrior-monk fortress abbey fusing a machicolated dark-stone curtain bastion and iron-bar portcullis gate with a soaring cruciform Gothic cathedral nave, flying buttresses, rose window & twin pinnacled bell towers.',
+    defaults: { width: 25, length: 29, wallHeight: 11, roofRise: 10 },
+    limits: { width: [19, 49], length: [23, 59], wallHeight: [9, 26], roofRise: [7, 24] },
+    labels: { width: 'Bastion width', length: 'Bastion length', wallHeight: 'Wall scale height', roofRise: 'Nave roof rise' },
+    build: buildCathedralCastleFusion,
+  },
+  {
+    id: 'gothic-manor-taproom',
+    style: 'gothic',
+    category: 'fusion',
+    name: 'Gothic Manor Taproom & Inn',
+    subtitle: 'Manor × Coaching Inn · vaulted carriage arch, jettied story & oast turret',
+    desc: 'Atmospheric Gothic nobleman’s tavern & coaching inn combining a stone taproom ground floor, overhanging jettied upper guest gallery, drive-through vaulted carriage archway, L-wing brewhouse, conical oast turret & massive hearth chimney.',
+    defaults: { width: 15, length: 21, wallHeight: 10, roofRise: 9 },
+    limits: { width: [13, 31], length: [19, 43], wallHeight: [8, 20], roofRise: [6, 20] },
+    labels: { width: 'Taproom width', length: 'Taproom length', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
+    build: buildManorTaproomFusion,
+  },
+  {
+    id: 'gothic-observatory-abbey',
+    style: 'gothic',
+    category: 'fusion',
+    name: 'Astral Scriptorium & Observatory',
+    subtitle: 'Observatory × Abbey · hemispherical star-dome, viewing deck & library nave',
+    desc: 'Scholar’s dark-stone Gothic observatory fusing a tall cylindrical drum tower, corbelled star-gazing parapet and hollow hemispherical dome with a 2-story flying-buttress scriptorium library, spiral stair turret & celestial rose windows.',
+    defaults: { width: 15, length: 23, wallHeight: 11, roofRise: 9 },
+    limits: { width: [13, 29], length: [19, 47], wallHeight: [9, 24], roofRise: [6, 20] },
+    labels: { width: 'Wing / drum scale', length: 'Scriptorium length', wallHeight: 'Library height', roofRise: 'Dome & roof rise' },
+    build: buildObservatoryAbbeyFusion,
+  },
+  {
+    id: 'gothic-guildhall-clocktower',
+    style: 'gothic',
+    category: 'fusion',
+    name: 'Gothic Guildhall & Clocktower',
+    subtitle: 'Civic Guildhall × Belfry · open market loggia, twin pavilions & clock roses',
+    desc: 'Grand medieval Flemish-Gothic merchant guildhall featuring vaulted ground-floor market loggia arches, twin projecting gabled corner pavilions and a soaring central clocktower with circular stained-glass clock-face rose windows.',
+    defaults: { width: 25, length: 15, wallHeight: 11, roofRise: 9 },
+    limits: { width: [19, 51], length: [13, 31], wallHeight: [9, 24], roofRise: [6, 20] },
+    labels: { width: 'Guildhall span', length: 'Hall depth', wallHeight: 'Hall wall height', roofRise: 'Roof & spire scale' },
+    build: buildGuildhallClocktowerFusion,
+  },
+  {
+    id: 'gothic-gatehouse-bridge',
+    style: 'gothic',
+    category: 'fusion',
+    name: 'Fortified Canal Gatehouse',
+    subtitle: 'Bridge Gatehouse × Fortress · vaulted waterway arch, dual portcullis & towers',
+    desc: 'Monumental fortified bridge gatehouse spanning a wide carved Gothic road or canal archway, guarded by front & rear iron-bar portcullis gates, twin pinnacled bastion towers, machicolated barbican gallery & curtain wall stubs.',
+    defaults: { width: 25, length: 15, wallHeight: 11, roofRise: 9 },
+    limits: { width: [19, 49], length: [13, 31], wallHeight: [9, 24], roofRise: [6, 20] },
+    labels: { width: 'Gatehouse span', length: 'Passage depth', wallHeight: 'Bridge wall height', roofRise: 'Tower & roof rise' },
+    build: buildGatehouseBridgeFusion,
+  },
   {
     id: 'gothic-cathedral',
     style: 'gothic',
@@ -1159,10 +1826,12 @@ export const LAYOUTS = [
     labels: { width: 'Main wing width', length: 'Main wing length', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
     randomizable: true,
     defaultSeed: 1042,
-    defaultPlan: 'l-shape',
+    defaultPlan: 'random',
+    plans: MANOR_PLANS,
+    randomTitle: 'Manor layout',
     build: (sz, m, palId, opts) => buildProceduralGothicManor(sz, m, palId, {
       seed: opts?.seed ?? 1042,
-      plan: opts?.plan ?? 'l-shape',
+      plan: opts?.plan ?? 'random',
     }),
   },
   {

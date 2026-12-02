@@ -356,6 +356,9 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
       ctx.lineTo(toX(hi), toY(y0 + sy / 2));
       ctx.lineTo(toX(lo), toY(y0 - sy / 2));
       ctx.closePath();
+    } else if (s.type === 'dome') {
+      ctx.ellipse(toX(x0), toY(y0 - sy / 2), Math.max(1.5, (sx / 2) * sc), Math.max(1.5, sy * sc), 0, Math.PI, 0, false);
+      ctx.closePath();
     } else if (s.type === 'cylinder' && rotX) {
       const r = (sx / 2) * sc;
       ctx.arc(toX(x0), toY(y0), Math.max(1.5, r), 0, Math.PI * 2);
@@ -448,7 +451,7 @@ function drawPlanInto(ctx, built, x0, y0, w, h, light) {
     const sx = rotY ? Math.abs(s.scale[2]) : Math.abs(s.scale[0]);
     const sz = rotY ? Math.abs(s.scale[0]) : Math.abs(s.scale[2]);
     ctx.beginPath();
-    if (s.type === 'cylinder' || s.type === 'tube' || s.type === 'cone') {
+    if (s.type === 'cylinder' || s.type === 'tube' || s.type === 'cone' || s.type === 'dome') {
       ctx.ellipse(tx(s.position[0]), tz(s.position[2]), Math.max(1, (sx / 2) * sc), Math.max(1, (sz / 2) * sc), 0, 0, Math.PI * 2);
     } else {
       ctx.rect(tx(s.position[0] - sx / 2), tz(s.position[2] - sz / 2), sx * sc, sz * sc);
@@ -461,12 +464,20 @@ function drawPlanInto(ctx, built, x0, y0, w, h, light) {
   }
 }
 
+function layoutVisualSignature(built) {
+  const plan = built.meta?.plan || '';
+  const feats = (built.meta?.features || []).join('|');
+  const dims = built.bounds.size.join('x');
+  const coords = built.shapes.slice(0, 6).map((s) => `${s.position[0]},${s.position[2]}`).join(';');
+  return `${plan}|${dims}|${feats}|${coords}`;
+}
+
 export class LayoutBrowser {
   constructor({ onLoad }) {
     this.onLoad = onLoad;
     this.styleId = 'gothic';
     this.category = 'all';
-    this.layoutId = 'gothic-cathedral';
+    this.layoutId = 'gothic-fusion-generator';
     this.paletteId = getStyle('gothic').defaultPalette;
     this.sizes = new Map(); // layoutId -> { width, length, wallHeight, roofRise }
     this.genOpts = new Map(); // layoutId -> { seed, plan }
@@ -486,6 +497,33 @@ export class LayoutBrowser {
       this.genOpts.set(id, { seed: l.defaultSeed || 1042, plan: l.defaultPlan || 'random' });
     }
     return this.genOpts.get(id);
+  }
+
+  // Roll a new seed that guarantees a visibly distinct variation (and a new plan when in 'random' mode).
+  rollDistinctSeed(id = this.layoutId) {
+    const l = getLayout(id);
+    if (!l.randomizable) return;
+    const sz = this.currentSize(id);
+    const opts = this.currentOpts(id);
+    const prev = buildLayout(id, sz, this.paletteId, opts);
+    const prevPlan = prev.meta?.plan || '';
+    const prevSig = layoutVisualSignature(prev);
+
+    let bestSeed = Math.floor(1000 + Math.random() * 899999);
+    for (let i = 0; i < 18; i++) {
+      const cand = Math.floor(1000 + Math.random() * 899999);
+      if (cand === opts.seed) continue;
+      const testBuilt = buildLayout(id, sz, this.paletteId, { ...opts, seed: cand });
+      const testPlan = testBuilt.meta?.plan || '';
+      const testSig = layoutVisualSignature(testBuilt);
+      if (opts.plan === 'random') {
+        if (testPlan && testPlan !== prevPlan) { bestSeed = cand; break; }
+      } else if (testSig !== prevSig) {
+        bestSeed = cand; break;
+      }
+      bestSeed = cand;
+    }
+    opts.seed = bestSeed;
   }
 
   init() {
@@ -508,10 +546,27 @@ export class LayoutBrowser {
     const randBtn = $('lb-rand-btn');
     if (randBtn) {
       randBtn.onclick = () => {
-        const opts = this.currentOpts();
-        opts.seed = Math.floor(1000 + Math.random() * 899999);
+        this.rollDistinctSeed(this.layoutId);
         this.renderInspector();
         this.renderGrid();
+      };
+    }
+    const surpriseBtn = $('lb-surprise-btn');
+    if (surpriseBtn) {
+      surpriseBtn.onclick = () => {
+        const pool = this.visibleLayouts();
+        if (!pool.length) return;
+        const others = pool.length > 1 ? pool.filter((l) => l.id !== this.layoutId) : pool;
+        const pick = others[Math.floor(Math.random() * others.length)];
+        this.layoutId = pick.id;
+        if (pick.randomizable) {
+          this.currentOpts(pick.id).plan = 'random';
+          this.rollDistinctSeed(pick.id);
+        }
+        this.renderGrid();
+        this.renderInspector();
+        const selCard = $('lb-grid')?.querySelector('.lb-card.sel');
+        if (selCard) selCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       };
     }
     const seedIn = $('lb-seed');
@@ -561,6 +616,8 @@ export class LayoutBrowser {
     const st = getStyle(this.styleId);
     $('lb-style-title').textContent = `${st.icon} ${st.name} Architecture`;
     $('lb-style-tagline').textContent = st.tagline;
+    const surpriseBtn = $('lb-surprise-btn');
+    if (surpriseBtn) surpriseBtn.hidden = !!st.comingSoon;
     const wrap = $('lb-cats');
     wrap.innerHTML = '';
     if (st.comingSoon) return;
@@ -597,7 +654,7 @@ export class LayoutBrowser {
         <div class="lb-soon-ico">${st.icon}</div>
         <h3>${st.name} layouts are coming next</h3>
         <p class="muted">${st.tagline}.</p>
-        <p class="muted">We're building out one architectural style at a time with full size controls and curated block palettes. Switch back to <b>🏰 Gothic</b> to explore churches, houses and castles right now.</p>
+        <p class="muted">We're building out one architectural style at a time with full size controls and curated block palettes. Switch back to <b>🏰 Gothic</b> to explore churches, houses, castles and fusion hybrids right now.</p>
         <button type="button" class="primary" id="lb-back-gothic">Explore Gothic layouts</button>
       </div>`;
       $('lb-back-gothic').onclick = () => {
@@ -607,7 +664,7 @@ export class LayoutBrowser {
       return;
     }
     insp.hidden = false;
-    const catLabels = { church: 'Church', house: 'House', castle: 'Castle' };
+    const catLabels = { fusion: 'Fusion', church: 'Church', house: 'House', castle: 'Castle' };
     for (const l of this.visibleLayouts()) {
       const built = buildLayout(l.id, this.currentSize(l.id), this.paletteId, this.currentOpts(l.id));
       const card = document.createElement('button');
@@ -617,7 +674,7 @@ export class LayoutBrowser {
       card.innerHTML = `
         <canvas class="lb-card-cv" width="280" height="128"></canvas>
         <div class="lb-card-body">
-          <div class="lb-card-head"><b>${l.name}</b><span class="lb-cat">${l.randomizable ? '🎲 ' : ''}${catLabels[l.category] || l.category}</span></div>
+          <div class="lb-card-head"><b>${l.name}</b><span class="lb-cat${l.category === 'fusion' ? ' fusion' : ''}">${l.randomizable ? '🎲 ' : ''}${catLabels[l.category] || l.category}</span></div>
           <small class="muted">${sub}</small>
           <div class="lb-dims">${built.bounds.size[0]} × ${built.bounds.size[1]} × ${built.bounds.size[2]} blocks</div>
         </div>`;
@@ -642,16 +699,19 @@ export class LayoutBrowser {
     $('lb-name').textContent = l.name;
     $('lb-desc').textContent = l.desc;
 
-    // Randomizable Manor Plan & Seed Generator section
+    // Randomizable Plan & Seed Generator section (works for Manor Generator & Fusion Generator!)
     const randSec = $('lb-random-sec');
     if (randSec) {
       randSec.hidden = !l.randomizable;
       if (l.randomizable) {
+        const plans = l.plans || MANOR_PLANS;
+        const randTitle = $('lb-rand-title');
+        if (randTitle) randTitle.textContent = l.randomTitle || 'Layout';
         $('lb-seed').value = opts.seed;
         $('lb-rand-plan-name').textContent = built.meta ? built.meta.planLabel : '';
         const planWrap = $('lb-plan-btns');
         planWrap.innerHTML = '';
-        for (const p of MANOR_PLANS) {
+        for (const p of plans) {
           const b = document.createElement('button');
           b.type = 'button';
           b.textContent = p.label;
@@ -659,10 +719,22 @@ export class LayoutBrowser {
           b.className = opts.plan === p.id ? 'active' : '';
           b.onclick = () => {
             opts.plan = p.id;
+            if (p.id === 'random') this.rollDistinctSeed(l.id);
             this.renderInspector();
             this.renderGrid();
           };
           planWrap.appendChild(b);
+        }
+        const randBtn = $('lb-rand-btn');
+        if (randBtn) {
+          const activePlan = plans.find((p) => p.id === opts.plan);
+          if (opts.plan === 'random') {
+            randBtn.textContent = l.category === 'fusion'
+              ? '🎲 Generate random Gothic fusion'
+              : '🎲 Generate random Gothic manor';
+          } else {
+            randBtn.textContent = `🎲 Shuffle ${activePlan ? activePlan.title : 'layout'} variations`;
+          }
         }
         const featWrap = $('lb-features');
         featWrap.innerHTML = (built.meta?.features || []).map((f) => `<span>${f}</span>`).join('');
