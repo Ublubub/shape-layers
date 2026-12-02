@@ -307,9 +307,9 @@ function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
   }
 
   // 5. Pointed Gothic Groin Vault Roofs (exterior tiles + contrasting interior stone vault lining)
-  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 1], 'Roof',
+  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof',
     { params: { point: 1.15, thickness: 2, join: true, innerMat: m.infill } }));
-  out.push(gothicRoof('Transept gothic roof', m.roof, [0, 1 + H + R / 2, transZ], [transW + 2, R, transL + 1], 'Roof',
+  out.push(gothicRoof('Transept gothic roof', m.roof, [0, 1 + H + R / 2, transZ], [transW + 2, R, transL + 2], 'Roof',
     { rotation: [0, 90, 0], params: { point: 1.15, thickness: 2, join: true, innerMat: m.infill } }));
   // Lean-to aisle roofs
   for (const side of [-1, 1]) {
@@ -321,13 +321,13 @@ function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
 
   // 6. Block-exact Gothic Framing: interior fence trusses, stone ribs & lanterns + exterior flying buttresses & gable crockets
   out.push(gothicFrame('Nave ribs, trusses & flying buttresses', [0, 1, 0], {
-    span: W + 2, rise: R, length: L + 1, wallHeight: H, wallSpan: W,
+    span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
     thickness: 2, point: 1.15, baySpacing, paletteId: palId,
-    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'back',
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
     buttresses: 'flying', buttressGap: Math.max(2, aisleW), lanterns: true,
   }, 'Gothic Framing'));
   out.push(gothicFrame('Transept ribs & gable trim', [0, 1, transZ], {
-    span: transW + 2, rise: R, length: transL + 1, wallHeight: H, wallSpan: transW,
+    span: transW + 2, rise: R, length: transL + 2, wallHeight: H, wallSpan: transW,
     thickness: 2, point: 1.15, baySpacing, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
     buttresses: 'none', lanterns: true,
@@ -420,17 +420,23 @@ function buildGothicAbbey(sz, m, palId = 'dark-gothic') {
   out.push(roseWindow('East altar rose window', [0, 1 + Math.round(chancelH * 0.56), chancelZ - chancelL / 2], '-z', eastRoseD, palId, 'Openings'));
 
   // Gothic pointed roofs (exterior tiles + distinct interior timber ceiling)
-  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 1], 'Roof',
+  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof',
     { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
-  out.push(gothicRoof('Chancel gothic roof', m.roof, [0, 1 + chancelH + chancelR / 2, chancelZ], [chancelW + 2, chancelR, chancelL + 1.5], 'Roof',
+  out.push(gothicRoof('Chancel gothic roof', m.roof, [0, 1 + chancelH + chancelR / 2, chancelZ], [chancelW + 2, chancelR, chancelL + 2], 'Roof',
     { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
 
   // Interior timber/fence trusses, stone ribs & lanterns + exterior flying buttresses & ridge cresting
   out.push(gothicFrame('Abbey trusses & flying buttresses', [0, 1, 0], {
-    span: W + 2, rise: R, length: L + 1, wallHeight: H, wallSpan: W,
+    span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
     thickness: 2, point: 1.25, baySpacing, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
     buttresses: 'flying', buttressGap: 2, lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Chancel gable & trusses', [0, 1, chancelZ], {
+    span: chancelW + 2, rise: chancelR, length: chancelL + 2, wallHeight: chancelH, wallSpan: chancelW,
+    thickness: 2, point: 1.25, baySpacing: Math.max(4, baySpacing - 1), paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'back',
+    buttresses: 'none', lanterns: false,
   }, 'Gothic Framing'));
 
   // Soaring bell tower spire
@@ -456,8 +462,8 @@ function buildGothicChapel(sz, m, palId = 'dark-gothic') {
 
   // Foundation & hall
   out.push(box('Chapel plinth', m.trim, [0, 0.5, 0], [W + 2, 1, L + 2], 'Foundation'));
-  out.push(box('Chapel walls', m.infill, [0, 1 + H / 2, 0], [W, H, L], 'Walls'));
-  out.push(box('Entrance porch walls', m.wall, [0, 1 + porchH / 2, porchZ], [porchW, porchH, porchD + 1], 'Porch'));
+  out.push(box('Chapel walls', m.wall, [0, 1 + H / 2, 0], [W, H, L], 'Walls'));
+  out.push(box('Entrance porch walls', m.infill, [0, 1 + porchH / 2, porchZ], [porchW, porchH, porchD + 1], 'Porch'));
 
   // Hollow interiors
   out.push(carve('box', 'Chapel interior', [0, 1 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Walls'));
@@ -482,7 +488,7 @@ function buildGothicChapel(sz, m, palId = 'dark-gothic') {
   // Steep lancet gothic roof (exterior tiles + interior dark wood lining) + porch gothic roof
   out.push(gothicRoof('Chapel steep gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof',
     { params: { point: 1.4, flatten: 0.1, thickness: 2, join: true, innerMat: m.wood } }));
-  out.push(gothicRoof('Porch gothic roof', m.roof, [0, 1 + porchH + porchR / 2, porchZ], [porchW + 1.5, porchR, porchD + 2], 'Roof',
+  out.push(gothicRoof('Porch gothic roof', m.roof, [0, 1 + porchH + porchR / 2, porchZ], [porchW + 2, porchR, porchD + 2], 'Roof',
     { params: { point: 1.3, thickness: 1, join: true } }));
 
   // Interior timber & fence king-post trusses, stone arch ribs, lanterns + exterior stepped buttresses & gable crockets
@@ -491,6 +497,12 @@ function buildGothicChapel(sz, m, palId = 'dark-gothic') {
     thickness: 2, point: 1.4, flatten: 0.1, baySpacing, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
     buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Porch gable & trim', [0, 1, porchZ], {
+    span: porchW + 2, rise: Math.round(porchR), length: porchD + 2, wallHeight: porchH, wallSpan: porchW,
+    thickness: 1, point: 1.3, baySpacing: 4, paletteId: palId,
+    interiorBeams: false, interiorRibs: false, exteriorTrim: true, gableEnds: 'front',
+    buttresses: 'none', lanterns: false,
   }, 'Gothic Framing'));
 
   // Central roof flèche (slender bell turret)
@@ -593,7 +605,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
 
   const addDormer = (name, x, wallTopY, z, dormW, dormR, depth, rotY) => {
     out.push(gothicRoof(name, m.roof, [x, wallTopY + dormR / 2 + 0.5, z], [dormW, dormR, depth], 'Details', {
-      rotation: [0, rotY, 0], params: { point: 1.32, thickness: 1, join: true },
+      rotation: [0, rotY, 0], params: { point: 1.32, thickness: 0, join: true },
     }));
   };
 
@@ -731,7 +743,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     const wingOffX = bridgeLen / 2 - wingSpan / 2;
 
     addWing({
-      name: 'Central great hall', cx: 0, cz: 0, span: bridgeSpan, length: bridgeLen, axis: 'x', mat: m.wall,
+      name: 'Central great hall', cx: 0, cz: 0, span: bridgeSpan, length: odd(Math.max(5, bridgeLen - wingSpan), 5), axis: 'x', mat: m.wall,
       gableEnds: 'none', buttresses: 'none',
       sides: { front: true, back: true, left: false, right: false },
       skipCenter: { skipCenterFront: true },
@@ -942,16 +954,16 @@ function buildGothicTownhouse(sz, m, palId = 'dark-gothic') {
   }, 'Openings'));
 
   // Steep pitched Gothic roof (dark tiles outside + dark wood lining inside) + side dormer gable
-  out.push(gothicRoof('Steep townhouse roof', m.roof, [0, 1 + H + R / 2, 0], [uW + 1.5, R, uL + 1.5], 'Roof',
+  out.push(gothicRoof('Steep townhouse roof', m.roof, [0, 1 + H + R / 2, 0], [uW + 2, R, uL + 2], 'Roof',
     { params: { point: 1.4, flatten: 0.2, thickness: 2, join: true, innerMat: m.wood } }));
   const dormW = Math.max(3.5, odd(L * 0.36, 3));
   const dormR = Math.max(3, Math.round(R * 0.55));
   out.push(gothicRoof('Roof dormer gable', m.roof, [uW * 0.28, 1 + H + dormR / 2 + 0.5, 0], [dormW, dormR, uW * 0.65], 'Roof',
-    { rotation: [0, 90, 0], params: { point: 1.3, thickness: 1, join: true } }));
+    { rotation: [0, 90, 0], params: { point: 1.3, thickness: 0, join: true } }));
 
   // Interior attic timber & fence beams + exterior stone gable bargeboards & cresting
   out.push(gothicFrame('Townhouse roof trusses & gable trim', [0, 1, 0], {
-    span: Math.round(uW + 1.5), rise: R, length: Math.round(uL + 1.5), wallHeight: H, wallSpan: Math.round(uW),
+    span: Math.round(uW + 2), rise: R, length: Math.round(uL + 2), wallHeight: H, wallSpan: Math.round(uW),
     thickness: 2, point: 1.4, flatten: 0.2, baySpacing: 5, paletteId: palId,
     interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
     buttresses: 'none', lanterns: true,
@@ -1383,7 +1395,7 @@ function buildManorTaproomFusion(sz, m, palId = 'dark-gothic', opts = {}) {
 
   // Roof Dormer on main inn roof
   out.push(gothicRoof('Inn attic dormer', m.roof, [-mirror * (upperW * 0.28), 1 + H + R * 0.25, L * 0.16], [3, Math.max(3, Math.round(R * 0.5)), upperW * 0.6], 'Roof',
-    { rotation: [0, 90, 0], params: { point: 1.25, thickness: 1, join: true } }));
+    { rotation: [0, 90, 0], params: { point: 1.25, thickness: 0, join: true } }));
 
   return opts?.returnMeta ? { shapes: out, features } : out;
 }
@@ -1542,11 +1554,12 @@ function buildGuildhallClocktowerFusion(sz, m, palId = 'dark-gothic', opts = {})
     }, 'Gothic Framing'));
   }
 
-  // 4. Main Guildhall Vaulted Roof & Interior Timber Trusses
-  out.push(gothicRoof('Guildhall main roof', m.roof, [0, 1 + H + R / 2, 0], [L + 2, R, W + 2], 'Roof',
+  // 4. Main Guildhall Vaulted Roof & Interior Timber Trusses (terminated cleanly inside the twin side pavilions)
+  const mainRoofLen = Math.max(5, Math.round(2 * pavX));
+  out.push(gothicRoof('Guildhall main roof', m.roof, [0, 1 + H + R / 2, 0], [L + 2, R, mainRoofLen], 'Roof',
     { rotation: [0, 90, 0], params: { point: 1.2, thickness: 2, join: true, innerMat: m.wood } }));
   out.push(gothicFrame('Guildhall hall trusses', [0, 1, 0], {
-    span: L + 2, rise: R, length: W + 2, wallHeight: H, wallSpan: L,
+    span: L + 2, rise: R, length: mainRoofLen, wallHeight: H, wallSpan: L,
     thickness: 2, point: 1.2, baySpacing: 5, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'none',
     buttresses: 'none', lanterns: true,
@@ -1639,7 +1652,7 @@ function buildGatehouseBridgeFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   out.push(gothicFrame('Barbican roof trusses & gables', [0, 1 + archH, 0], {
     span: L + 2, rise: R, length: bridgeSpan + 2, wallHeight: Math.max(3, H - archH), wallSpan: L,
     thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
-    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'none',
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
     buttresses: 'none', lanterns: true,
   }, 'Gothic Framing', { rotation: [0, 90, 0] }));
 

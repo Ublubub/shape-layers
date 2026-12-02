@@ -22,7 +22,7 @@ import { LitematicaView } from './litematicaView.js';
 import { orderBuildParts } from './manual.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
-import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES } from './gothicDetails.js';
+import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES, gothicStampPriority } from './gothicDetails.js';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'shape-layers:v1';
@@ -491,8 +491,10 @@ function addStampCells(job, partFor = () => 1) {
   const cells = [];
   const stampParts = [];
   const v = new THREE.Vector3();
-  for (const s of shapes) {
-    if (!isExact(s) || !active(s)) continue;
+  const ordered = shapes
+    .filter((s) => isExact(s) && active(s))
+    .sort((a, b) => gothicStampPriority(a) - gothicStampPriority(b));
+  for (const s of ordered) {
     const st = exactStamp(s);
     if (!st) continue;
     const pIdx = partFor(s);

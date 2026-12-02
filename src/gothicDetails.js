@@ -134,6 +134,7 @@ export function defaultGothicFrame(over = {}) {
     interiorRibs: true,
     exteriorTrim: true,
     gableEnds: 'both',    // 'both' | 'front' | 'back' | 'none'
+    gableWalls: true,     // solid masonry tympanum walls closing active gable ends flush with walls below
     buttresses: 'flying', // 'flying' | 'stepped' | 'none'
     buttressGap: 2,       // open-air gap between outer pier and wall (wider for cathedral aisles)
     lanterns: true,
@@ -207,6 +208,18 @@ function autoConnectStamp(b) {
   }
 }
 
+// Paste priority for exact stamps so portals and rose windows cleanly carve through walls & solid gable walls.
+export function gothicStampPriority(shape) {
+  if (!shape || shape.type !== 'gothic_frame') return 30;
+  const k = shape.gothic?.kind || 'roof';
+  if (k === 'wall_volume') return 0;
+  if (k === 'tower_details') return 5;
+  if (k === 'roof') return 10;
+  if (k === 'portal') return 20;
+  if (k === 'rose_window') return 25;
+  return 30;
+}
+
 export function gothicFrameSize(rawCfg = {}) {
   const cfg = defaultGothicFrame(rawCfg);
   const kind = cfg.kind || 'roof';
@@ -240,7 +253,7 @@ export function gothicFrameSize(rawCfg = {}) {
     return [W, H, W];
   }
 
-  // Default: kind === 'roof'
+  // Default: kind === 'roof' (flush along Z with the vaulted roof so gable trim & gable walls connect cleanly)
   const span = Math.max(5, Math.round(cfg.span));
   const rise = Math.max(4, Math.round(cfg.rise));
   const length = Math.max(4, Math.round(cfg.length));
@@ -248,8 +261,7 @@ export function gothicFrameSize(rawCfg = {}) {
   const buttressMode = wallH >= 3 ? (cfg.buttresses || 'none') : 'none';
   const gap = Math.max(2, Math.min(10, Math.round(cfg.buttressGap || 2)));
   const padX = buttressMode === 'flying' ? gap + 3 : buttressMode === 'stepped' ? 3 : (cfg.exteriorTrim ? 1 : 0);
-  const padZ = cfg.exteriorTrim ? 1 : 0;
-  return [span + padX * 2, wallH + rise + (cfg.exteriorTrim ? 4 : 1), length + padZ * 2];
+  return [span + padX * 2, wallH + rise + (cfg.exteriorTrim ? 4 : 1), length];
 }
 
 // ============================================================================
@@ -891,9 +903,11 @@ function buildRoofFraming(cfg, pal) {
   const flatten = Math.min(0.9, Math.max(0, cfg.flatten ?? 0));
   const buttressMode = wallH >= 3 ? (cfg.buttresses || 'none') : 'none';
   const gap = Math.max(2, Math.min(10, Math.round(cfg.buttressGap || 2)));
+  const gableEnds = cfg.gableEnds || 'both';
+  const hasBackGable = gableEnds === 'both' || gableEnds === 'back';
+  const hasFrontGable = gableEnds === 'both' || gableEnds === 'front';
+  const buildGableWalls = cfg.gableWalls !== false && (hasBackGable || hasFrontGable);
 
-  const padX = buttressMode === 'flying' ? gap + 3 : buttressMode === 'stepped' ? 3 : (cfg.exteriorTrim ? 1 : 0);
-  const padZ = cfg.exteriorTrim ? 1 : 0;
   const [W, H, D] = gothicFrameSize(cfg);
 
   const prof = vaultProfile({ arch: 'gothic', sx: span, sy: rise, thickness, point, flatten });
@@ -928,60 +942,148 @@ function buildRoofFraming(cfg, pal) {
   const toX = (dx) => Math.round(dx + W / 2 - 0.5);
   const centerXs = W % 2 === 1 ? [(W - 1) / 2] : [W / 2 - 1, W / 2];
 
+  // Solid gable wall Z slices (aligned flush with the rectangular end walls directly inside the 1-block roof eave overhang)
+  const gableWallDepth = D >= 8 ? 2 : 1;
+  const backWallZs = [];
+  const frontWallZs = [];
+  if (buildGableWalls) {
+    if (hasBackGable) {
+      const z0 = D >= 5 ? 1 : 0;
+      for (let i = 0; i < gableWallDepth && z0 + i < D; i++) backWallZs.push(z0 + i);
+    }
+    if (hasFrontGable) {
+      const z0 = D >= 5 ? D - 2 : D - 1;
+      for (let i = 0; i < gableWallDepth && z0 - i >= 0; i++) frontWallZs.push(z0 - i);
+    }
+  }
+
+  // Compute interior truss bay positions clear of the enclosed gable walls
   const baySpacing = Math.max(4, Math.min(12, Math.round(cfg.baySpacing || 6)));
   const bayZs = [];
-  const zMin = padZ + Math.min(2, Math.floor((length - 1) / 2));
-  const zMax = padZ + length - 1 - Math.min(2, Math.floor((length - 1) / 2));
-  if (zMax <= zMin || length <= 7) {
-    bayZs.push(Math.floor(D / 2));
+  const zInsetBack = backWallZs.length ? Math.max(...backWallZs) + 1 : Math.min(2, Math.floor((D - 1) / 2));
+  const zInsetFront = frontWallZs.length ? Math.min(...frontWallZs) - 1 : D - 1 - Math.min(2, Math.floor((D - 1) / 2));
+  const zMin = Math.min(Math.floor(D / 2), zInsetBack);
+  const zMax = Math.max(Math.floor(D / 2), zInsetFront);
+  if (zMax <= zMin || D <= 7) {
+    const midZ = Math.floor(D / 2);
+    if (!backWallZs.includes(midZ) && !frontWallZs.includes(midZ)) bayZs.push(midZ);
   } else {
     const usable = zMax - zMin;
     const intervals = Math.max(1, Math.round(usable / baySpacing));
     for (let i = 0; i <= intervals; i++) {
       const z = Math.round(zMin + (usable * i) / intervals);
-      if (!bayZs.includes(z)) bayZs.push(z);
+      if (!bayZs.includes(z) && !backWallZs.includes(z) && !frontWallZs.includes(z)) bayZs.push(z);
     }
   }
 
   const wallInHalf = Math.max(1.5, wallSpan / 2 - 1.5);
   const wallOutHalf = wallSpan / 2;
 
-  // 1. INTERIOR DETAILS (beams, fences, ribs, lanterns)
+  // 0. SOLID ENCLOSED GABLE TYMPANUM WALLS (seal open pointed-arch roof ends airtight into the roof shell)
+  if (buildGableWalls) {
+    const allWallZs = [...new Set([...backWallZs, ...frontWallZs])];
+    const outerSkinZs = new Set([
+      ...(backWallZs.length ? [backWallZs[0]] : []),
+      ...(frontWallZs.length ? [frontWallZs[0]] : []),
+    ]);
+    for (const zw of allWallZs) {
+      const isOuterSkin = outerSkinZs.has(zw);
+      const outerPad = thickness >= 2 ? 0.85 : 0.55;
+      for (let r = 0; r < rise; r++) {
+        const y = wallH + r;
+        const oh = outerHalf(r + 0.5);
+        const ih = innerHalf(r + 0.5);
+        if (oh < 0.75) break;
+        // Extend into the inner roof shell for an airtight seal with zero diagonal cracks,
+        // while staying strictly inside oh - outerPad so masonry never pokes through exterior roof tiles.
+        let gHalf = Math.min(oh - outerPad, Math.max(ih + 0.65, oh - outerPad - 0.25));
+        if (r === 0) gHalf = Math.max(gHalf, Math.min(wallOutHalf - 0.25, oh - 0.55));
+        if (gHalf < 0.2) {
+          for (const cx of centerXs) set(cx, y, zw, mc(pal.buttressBlock));
+          continue;
+        }
+        const xL = toX(-gHalf);
+        const xR = toX(gHalf);
+        const mat = r === 0 && isOuterSkin ? mc(pal.trimBlock) : mc(pal.buttressBlock);
+        for (let x = xL; x <= xR; x++) set(x, y, zw, mat);
+      }
+    }
+  }
+
+  // 1. INTERIOR DETAILS (continuous stone arch ribs + arch-connected beams, posts, purlins & lanterns)
   if ((cfg.interiorRibs || cfg.interiorBeams) && innerRise >= 3) {
     const yCollar = wallH + Math.max(1, Math.min(innerRise - 2, Math.round(innerRise * 0.28)));
-    const collarHalf = innerHalf(yCollar - wallH + 0.5);
+    const rCollar = yCollar - wallH;
+    const collarHalf = innerHalf(rCollar + 0.5);
     const yUpper = innerRise >= 9 ? wallH + Math.round(innerRise * 0.58) : -1;
-    const upperHalf = yUpper > 0 ? innerHalf(yUpper - wallH + 0.5) : 0;
+    const rUpper = yUpper - wallH;
+    const upperHalf = yUpper > 0 ? innerHalf(rUpper + 0.5) : 0;
     const yApex = wallH + innerRise - 1;
+    const ribOffAt = (r) => {
+      const ih = innerHalf(r + 0.5);
+      const oh = outerHalf(r + 0.5);
+      return Math.min(ih - 0.05, oh - Math.max(1.05, thickness * 0.75));
+    };
 
     for (const zb of bayZs) {
       if (cfg.interiorRibs) {
         let prevXL = null;
+        let prevXR = null;
         for (let r = 0; r < innerRise; r++) {
           const y = wallH + r;
           const ih = innerHalf(r + 0.5);
-          const oh = outerHalf(r + 0.5);
           if (ih < 0.4) break;
-          const ribOff = Math.min(ih - 0.15, oh - Math.max(1.2, thickness * 0.85));
-          if (ribOff < 0.2) continue;
+          const ribOff = ribOffAt(r);
+          if (ribOff < 0.2) {
+            for (const cx of centerXs) set(cx, y, zb, mc(pal.trimBlock));
+            if (prevXL !== null) {
+              for (let bx = prevXL + 1; bx < centerXs[0]; bx++) set(bx, y, zb, mc(pal.trimBlock), false);
+              for (let bx = centerXs[centerXs.length - 1] + 1; bx < prevXR; bx++) set(bx, y, zb, mc(pal.trimBlock), false);
+            }
+            prevXL = centerXs[0];
+            prevXR = centerXs[centerXs.length - 1];
+            break;
+          }
           const xL = toX(-ribOff);
           const xR = toX(ribOff);
           if (xL >= xR) {
             for (const cx of centerXs) set(cx, y, zb, mc(pal.trimBlock));
+            if (prevXL !== null) {
+              for (let bx = prevXL + 1; bx < centerXs[0]; bx++) set(bx, y, zb, mc(pal.trimBlock), false);
+              for (let bx = centerXs[centerXs.length - 1] + 1; bx < prevXR; bx++) set(bx, y, zb, mc(pal.trimBlock), false);
+            }
+            prevXL = centerXs[0];
+            prevXR = centerXs[centerXs.length - 1];
             break;
           }
           set(xL, y, zb, mc(pal.trimBlock));
           set(xR, y, zb, mc(pal.trimBlock));
-          if (prevXL !== null && xL > prevXL && xR - xL >= 2) {
-            set(xL, y - 1, zb, stair(pal.trimStairs, 'west', 'top'), false);
-            set(xR, y - 1, zb, stair(pal.trimStairs, 'east', 'top'), false);
+          // Bridge any horizontal step >= 2 blocks so the arch rib has zero diagonal disconnects
+          if (prevXL !== null && xL > prevXL) {
+            for (let bx = prevXL + 1; bx < xL; bx++) set(bx, y, zb, mc(pal.trimBlock), false);
+            for (let bx = xR + 1; bx < prevXR; bx++) set(bx, y, zb, mc(pal.trimBlock), false);
+            if (xR - xL >= 2) {
+              set(xL, y - 1, zb, stair(pal.trimStairs, 'west', 'top'), false);
+              set(xR, y - 1, zb, stair(pal.trimStairs, 'east', 'top'), false);
+            }
           }
           prevXL = xL;
+          prevXR = xR;
         }
+        // Close the rib apex cleanly across centerXs with zero flanking air gaps
         for (const cx of centerXs) set(cx, yApex, zb, slab(pal.trimSlab, 'top'), false);
+        if (prevXL !== null && prevXR !== null && prevXR - prevXL >= 2) {
+          for (let bx = prevXL + 1; bx < centerXs[0]; bx++) set(bx, yApex, zb, stair(pal.trimStairs, 'west', 'top'), false);
+          for (let bx = centerXs[centerXs.length - 1] + 1; bx < prevXR; bx++) set(bx, yApex, zb, stair(pal.trimStairs, 'east', 'top'), false);
+        }
+        // Vertical interior wall pilasters smoothly joining into the rib springing at y = wallH
         if (wallH >= 4) {
-          const pL = toX(-wallInHalf);
-          const pR = toX(wallInHalf);
+          const ribStart = Math.max(1.5, ribOffAt(0));
+          const pOff = Math.min(wallInHalf, ribStart);
+          const pL = toX(-pOff);
+          const pR = toX(pOff);
+          const rL = toX(-ribStart);
+          const rR = toX(ribStart);
           if (pL + 2 < pR) {
             for (let y = 0; y < wallH - 1; y++) {
               set(pL, y, zb, y === 0 ? mc(pal.trimBlock) : mc(pal.trimWall), false);
@@ -989,44 +1091,96 @@ function buildRoofFraming(cfg, pal) {
             }
             set(pL, wallH - 1, zb, stair(pal.trimStairs, 'west', 'top'));
             set(pR, wallH - 1, zb, stair(pal.trimStairs, 'east', 'top'));
+            // Bridge horizontally between pilaster and rib spring if wall & arch offset differ
+            for (let bx = Math.min(pL, rL); bx <= Math.max(pL, rL); bx++) set(bx, wallH - 1, zb, mc(pal.trimBlock), false);
+            for (let bx = Math.min(pR, rR); bx <= Math.max(pR, rR); bx++) set(bx, wallH - 1, zb, mc(pal.trimBlock), false);
           }
         }
       }
 
-      if (cfg.interiorBeams && collarHalf >= 2.2) {
-        const xMinB = toX(-(collarHalf - 0.8));
-        const xMaxB = toX(collarHalf - 0.8);
+      if (cfg.interiorBeams && collarHalf >= 2.0) {
+        // Extend collar tie-beam into the stone rib (when present) or inner ceiling shell, never poking through outer roof tiles!
+        const reachPad = Math.max(0.95, thickness * 0.6);
+        const beamReach = cfg.interiorRibs
+          ? Math.min(outerHalf(rCollar + 0.5) - reachPad, Math.max(ribOffAt(rCollar), collarHalf - 0.05))
+          : Math.min(outerHalf(rCollar + 0.5) - reachPad, collarHalf + 0.35);
+        const xMinB = toX(-beamReach);
+        const xMaxB = toX(beamReach);
         if (xMaxB - xMinB >= 2) {
-          for (let x = xMinB; x <= xMaxB; x++) set(x, yCollar, zb, logX(pal.beamLog));
-          set(xMinB, yCollar - 1, zb, stair(pal.beamStairs, 'west', 'top'), false);
-          set(xMaxB, yCollar - 1, zb, stair(pal.beamStairs, 'east', 'top'), false);
-          if (xMaxB - xMinB >= 4) {
-            set(xMinB + 1, yCollar - 1, zb, mc(pal.beamTrapdoor, 'facing=east,half=top,open=true'), false);
-            set(xMaxB - 1, yCollar - 1, zb, mc(pal.beamTrapdoor, 'facing=west,half=top,open=true'), false);
-            set(xMinB, yCollar - 2, zb, mc(pal.beamFence), false);
-            set(xMaxB, yCollar - 2, zb, mc(pal.beamFence), false);
+          for (let x = xMinB; x <= xMaxB; x++) {
+            const isOuterEnd = x === xMinB || x === xMaxB;
+            set(x, yCollar, zb, logX(pal.beamLog), !isOuterEnd || !cfg.interiorRibs);
           }
+          // Connected knee-brace corbels tucked directly under the collar beam & flush against the arch wall below
+          const rBelow = rCollar - 1;
+          const ihBelow = rBelow >= 0 ? innerHalf(rBelow + 0.5) : wallInHalf;
+          const ohBelow = rBelow >= 0 ? outerHalf(rBelow + 0.5) : wallOutHalf;
+          const braceReach = Math.min(ohBelow - reachPad, Math.min(ihBelow - 0.1, beamReach));
+          const bL = Math.max(xMinB, toX(-braceReach));
+          const bR = Math.min(xMaxB, toX(braceReach));
+          if (bR - bL >= 2) {
+            // Solidly anchor brace against arch/rib at (bL, yCollar - 1) and (bR, yCollar - 1)
+            set(bL, yCollar - 1, zb, stair(pal.beamStairs, 'west', 'top'), false);
+            set(bR, yCollar - 1, zb, stair(pal.beamStairs, 'east', 'top'), false);
+            if (bR - bL >= 4) {
+              set(bL + 1, yCollar - 1, zb, mc(pal.beamTrapdoor, 'facing=east,half=top,open=true'), false);
+              set(bR - 1, yCollar - 1, zb, mc(pal.beamTrapdoor, 'facing=west,half=top,open=true'), false);
+            }
+          }
+
+          // Central king post extending ALL THE WAY up into the pointed roof peak!
+          const peakReachY = outerHalf(innerRise + 0.5) >= 0.45 ? yApex + 1 : yApex;
           for (const cx of centerXs) {
-            for (let y = yCollar + 1; y < yApex; y++) set(cx, y, zb, mc(pal.beamFence));
+            for (let y = yCollar + 1; y <= yApex; y++) {
+              set(cx, y, zb, mc(pal.beamFence), y < yApex);
+            }
+            if (peakReachY > yApex) {
+              set(cx, peakReachY, zb, mc(pal.beamPlanks), false);
+            } else if (!cfg.interiorRibs) {
+              set(cx, yApex, zb, slab(pal.beamSlab, 'top'), false);
+            }
           }
-          if (xMaxB - xMinB >= 6) {
-            const qOff = Math.max(2, Math.round((xMaxB - xMinB) * 0.25));
+
+          // Flanking queen posts: only when wide enough & tall enough (>= 2 blocks), extending cleanly to touch the rib or arch ceiling!
+          const innerSpanBlocks = toX(collarHalf - 0.1) - toX(-(collarHalf - 0.1));
+          if (innerSpanBlocks >= 8) {
+            const qOff = Math.max(2, Math.round(innerSpanBlocks * 0.24));
             const qL = centerXs[0] - qOff;
             const qR = centerXs[centerXs.length - 1] + qOff;
             for (const qx of [qL, qR]) {
-              for (let y = yCollar + 1; y < yApex; y++) {
-                const dx = Math.abs(qx - (W - 1) / 2);
-                if (dx < innerHalf(y - wallH + 0.5) - 0.7) set(qx, y, zb, mc(pal.beamFence), false);
+              const dx = Math.abs(qx - (W - 1) / 2);
+              let topHitY = -1;
+              for (let y = yCollar + 1; y <= yApex; y++) {
+                const ry = y - wallH + 0.5;
+                if (dx < innerHalf(ry) - 0.05) {
+                  topHitY = y;
+                } else {
+                  // When no stone rib sits here, extend 1 block into the inner ceiling so it connects cleanly without overshooting
+                  if (!cfg.interiorRibs && dx <= outerHalf(ry) - reachPad) topHitY = y;
+                  break;
+                }
+              }
+              if (topHitY >= yCollar + 2) {
+                for (let y = yCollar + 1; y <= topHitY; y++) {
+                  set(qx, y, zb, mc(pal.beamFence), false);
+                }
               }
             }
           }
-          if (yUpper > yCollar + 1 && upperHalf >= 1.8) {
-            const ux0 = toX(-(upperHalf - 0.8));
-            const ux1 = toX(upperHalf - 0.8);
+
+          // Upper collar beam terminating cleanly at the stone rib or inner ceiling (never poking behind the rib or out the roof!)
+          if (yUpper > yCollar + 1 && upperHalf >= 1.6) {
+            const upperReach = cfg.interiorRibs
+              ? Math.min(outerHalf(rUpper + 0.5) - reachPad, Math.max(ribOffAt(rUpper), upperHalf - 0.05))
+              : Math.min(outerHalf(rUpper + 0.5) - reachPad, upperHalf + 0.35);
+            const ux0 = toX(-upperReach);
+            const ux1 = toX(upperReach);
             for (let x = ux0; x <= ux1; x++) {
               set(x, yUpper, zb, centerXs.includes(x) ? mc(pal.beamPlanks) : slab(pal.beamSlab, 'top'), false);
             }
           }
+
+          // Hanging chain + lantern suspended from the center of the collar tie-beam
           if (cfg.lanterns && yCollar >= 4) {
             const cx = centerXs[0];
             const chainLen = Math.min(3, Math.max(1, Math.floor((yCollar - 2) * 0.3)));
@@ -1037,12 +1191,14 @@ function buildRoofFraming(cfg, pal) {
       }
     }
 
+    // Longitudinal ridge & side purlins hugging the inner arch ceiling cleanly between bays
     if (cfg.interiorBeams && bayZs.length >= 2) {
       const z0 = bayZs[0], z1 = bayZs[bayZs.length - 1];
       const purlinY = wallH + Math.max(1, Math.round(innerRise * 0.45));
-      const pHalf = innerHalf(purlinY - wallH + 0.5) - 0.8;
+      const rPurlin = purlinY - wallH;
+      const pHalf = Math.min(outerHalf(rPurlin + 0.5) - 0.65, innerHalf(rPurlin + 0.5) - 0.05);
       for (let z = z0; z <= z1; z++) {
-        for (const cx of centerXs) set(cx, yApex - 1, z, mc(pal.beamFence), false);
+        for (const cx of centerXs) set(cx, yApex, z, mc(pal.beamFence), false);
         if (pHalf >= 2.2) {
           set(toX(-pHalf), purlinY, z, mc(pal.beamFence), false);
           set(toX(pHalf), purlinY, z, mc(pal.beamFence), false);
@@ -1051,13 +1207,14 @@ function buildRoofFraming(cfg, pal) {
     }
   }
 
-  // 2. EXTERIOR ROOF TRIM (bargeboards, crockets, ridge cresting, eave corbels)
+  // 2. EXTERIOR ROOF TRIM (flush gable bargeboards on the roof overhang edge, crockets, ridge cresting, eave corbels)
   if (cfg.exteriorTrim) {
     const gableZs = [];
-    if (cfg.gableEnds === 'both' || cfg.gableEnds === 'back') gableZs.push(0);
-    if (cfg.gableEnds === 'both' || cfg.gableEnds === 'front') gableZs.push(D - 1);
+    if (hasBackGable) gableZs.push(0);
+    if (hasFrontGable) gableZs.push(D - 1);
     for (const zg of gableZs) {
       let prevXL = null;
+      let prevXR = null;
       for (let r = 0; r < rise; r++) {
         const y = wallH + r;
         const oh = outerHalf(r + 0.5);
@@ -1065,6 +1222,10 @@ function buildRoofFraming(cfg, pal) {
         const xR = toX(oh);
         if (xL >= xR) {
           for (const cx of centerXs) set(cx, y, zg, mc(pal.trimBlock));
+          if (prevXL !== null) {
+            for (let bx = prevXL + 1; bx < centerXs[0]; bx++) set(bx, y, zg, mc(pal.trimBlock), false);
+            for (let bx = centerXs[centerXs.length - 1] + 1; bx < prevXR; bx++) set(bx, y, zg, mc(pal.trimBlock), false);
+          }
           break;
         }
         set(xL, y, zg, stair(pal.trimStairs, 'east', 'bottom'));
@@ -1075,10 +1236,13 @@ function buildRoofFraming(cfg, pal) {
           set(xR, y + 1, zg, slab(pal.trimSlab, 'bottom'), false);
         }
         if (prevXL !== null && xL > prevXL && xR - xL >= 2) {
+          for (let bx = prevXL + 1; bx < xL; bx++) set(bx, y, zg, mc(pal.trimBlock), false);
+          for (let bx = xR + 1; bx < prevXR; bx++) set(bx, y, zg, mc(pal.trimBlock), false);
           set(xL, y - 1, zg, stair(pal.trimStairs, 'west', 'top'), false);
           set(xR, y - 1, zg, stair(pal.trimStairs, 'east', 'top'), false);
         }
         prevXL = xL;
+        prevXR = xR;
       }
       const cx = centerXs[0];
       set(cx, wallH + rise, zg, mc(pal.trimWall));
@@ -1091,16 +1255,16 @@ function buildRoofFraming(cfg, pal) {
     }
 
     const cx = centerXs[0];
-    for (let z = padZ; z < padZ + length; z++) {
-      const crest = (z - padZ) % 2 === 0 ? mc(pal.trimWall) : slab(pal.trimSlab, 'bottom');
+    for (let z = 0; z < D; z++) {
+      const crest = z % 2 === 0 ? mc(pal.trimWall) : slab(pal.trimSlab, 'bottom');
       set(cx, wallH + rise, z, crest);
-      if ((z - padZ) % 4 === 0) set(cx, wallH + rise + 1, z, mc(pal.iron), false);
+      if (z % 4 === 0) set(cx, wallH + rise + 1, z, mc(pal.iron), false);
     }
 
     if (wallH >= 3) {
       const eL = toX(-(wallOutHalf + 0.5));
       const eR = toX(wallOutHalf + 0.5);
-      for (let z = padZ; z < padZ + length; z += 2) {
+      for (let z = 0; z < D; z += 2) {
         set(eL, wallH - 1, z, stair(pal.trimStairs, 'east', 'top'), false);
         set(eR, wallH - 1, z, stair(pal.trimStairs, 'west', 'top'), false);
       }

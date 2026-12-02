@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, getLayout, buildLayout } from '../src/layouts.js';
-import { BLOCKS, blockIndex, AIR } from '../src/blocks.js';
+import { BLOCKS, blockIndex, AIR, CUSTOM } from '../src/blocks.js';
 import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
-import { buildGothicFraming, defaultGothicFrame } from '../src/gothicDetails.js';
+import { buildGothicFraming, defaultGothicFrame, gothicStampPriority } from '../src/gothicDetails.js';
 import { stampCells } from '../src/stampData.js';
 
 const DEG = Math.PI / 180;
@@ -83,8 +83,10 @@ function voxelizeLayout(plan) {
     if (i === undefined) { i = custom.length; custom.push(st); index.set(st, i); }
     return i;
   };
-  for (const s of plan.shapes) {
-    if (s.type !== 'gothic_frame' || s.visible === false) continue;
+  const orderedStamps = plan.shapes
+    .filter((s) => s.type === 'gothic_frame' && s.visible !== false)
+    .sort((a, b) => gothicStampPriority(a) - gothicStampPriority(b));
+  for (const s of orderedStamps) {
     const st = buildGothicFraming(s.gothic);
     const rotY = ((s.rotation && s.rotation[1]) || 0) * DEG;
     const cy = Math.cos(rotY), sy = Math.sin(rotY);
@@ -490,6 +492,132 @@ test('Gothic Fusion layouts voxelize cleanly with domes, vaulted passages, stain
   // Center ground-level canal archway must be open navigable AIR
   const cx = Math.floor(vGate.W / 2), cz = Math.floor(vGate.D / 2);
   assert.equal(vGate.kind[(2 * vGate.D + cz) * vGate.W + cx], AIR, 'Canal Gatehouse vaulted passage should be open air');
+});
+
+test('Gothic roofs enclose gable ends solidly into the arch shell while preserving gable rose windows', () => {
+  const isOccupied = (v, x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= v.W || y >= v.H || z >= v.D) return false;
+    return v.kind[(y * v.D + z) * v.W + x] !== AIR;
+  };
+  const cellState = (v, x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= v.W || y >= v.H || z >= v.D) return '';
+    const idx = (y * v.D + z) * v.W + x;
+    if (v.kind[idx] === CUSTOM) return v.custom[v.meta[idx]] || '';
+    return v.kind[idx] === AIR ? '' : (BLOCKS[v.mat[idx]]?.id || '');
+  };
+
+  for (const [id, over, opts] of [
+    ['gothic-chapel', { width: 9, length: 13, wallHeight: 7, roofRise: 7 }, {}],
+    ['gothic-cathedral', { width: 15, length: 27, wallHeight: 11, roofRise: 11 }, {}],
+    ['gothic-abbey', { width: 11, length: 19, wallHeight: 9, roofRise: 8 }, {}],
+    ['gothic-manor', { width: 11, length: 17, wallHeight: 9, roofRise: 8 }, { plan: 'l-shape', seed: 1042 }],
+    ['gothic-manor-taproom', { width: 13, length: 19, wallHeight: 8, roofRise: 7 }, {}],
+  ]) {
+    const plan = buildLayout(id, over, 'dark-gothic', opts);
+    const v = voxelizeLayout(plan);
+    const origin = plan.bounds.min;
+    const roofFrame = plan.shapes.find((s) => s.type === 'gothic_frame' && (s.gothic?.kind || 'roof') === 'roof' && Math.round(s.rotation?.[1] || 0) === 0);
+    assert.ok(roofFrame, `${id} should have a Z-aligned roof gothicFrame`);
+    const g = roofFrame.gothic;
+    const wallTopY = Math.round(roofFrame.position[1] + g.wallHeight - origin[1]);
+    const halfLen = Math.round(g.length) / 2;
+    const centerX = Math.round(roofFrame.position[0] - origin[0]);
+
+    if (g.gableEnds === 'both' || g.gableEnds === 'back') {
+      const zBack = Math.round(roofFrame.position[2] - halfLen + 1.5 - origin[2]);
+      let filled = 0;
+      const checkRows = Math.max(3, Math.round(g.rise * 0.65));
+      for (let r = 1; r <= checkRows; r++) {
+        if (isOccupied(v, centerX, wallTopY + r, zBack) || isOccupied(v, centerX, wallTopY + r, zBack + 1)) filled++;
+      }
+      assert.equal(filled, checkRows, `${id} back gable should be solidly enclosed across all ${checkRows} rows above wallH`);
+    }
+
+    if (g.gableEnds === 'both' || g.gableEnds === 'front') {
+      const zFront = Math.round(roofFrame.position[2] + halfLen - 1.5 - origin[2]);
+      let sealedOrGlass = 0;
+      const checkRows = Math.max(3, Math.round(g.rise * 0.65));
+      for (let r = 1; r <= checkRows; r++) {
+        const y = wallTopY + r;
+        const hit = isOccupied(v, centerX, y, zFront) ||
+          isOccupied(v, centerX, y, zFront - 1) ||
+          isOccupied(v, centerX, y, zFront + 1);
+        if (hit) sealedOrGlass++;
+      }
+      assert.equal(sealedOrGlass, checkRows, `${id} front gable should be enclosed (or filled with stained-glass rose) across all ${checkRows} rows`);
+    }
+  }
+
+  // Chapel front gable rose window must carve cleanly through the solid gable wall with stained glass intact
+  const chapel = buildLayout('gothic-chapel', { width: 9, length: 13, wallHeight: 7, roofRise: 7 }, 'dark-gothic');
+  const vCh = voxelizeLayout(chapel);
+  const oCh = chapel.bounds.min;
+  const zRoseMin = Math.round(6.5 - 2 - oCh[2]);
+  const zRoseMax = Math.round(6.5 + 1 - oCh[2]);
+  let gableGlassCount = 0;
+  for (let y = Math.round(8 - oCh[1]); y < vCh.H; y++) {
+    for (let z = zRoseMin; z <= zRoseMax; z++) {
+      for (let x = 0; x < vCh.W; x++) {
+        if (cellState(vCh, x, y, z).includes('stained_glass')) gableGlassCount++;
+      }
+    }
+  }
+  assert.ok(gableGlassCount >= 5, `Chapel front gable rose window must preserve stained glass after stamp priority sorting (got ${gableGlassCount})`);
+});
+
+test('Interior Gothic beams, queen posts, and king posts connect solidly to the arch ceiling with zero floating endpoints', () => {
+  const isOccupied = (v, x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= v.W || y >= v.H || z >= v.D) return false;
+    return v.kind[(y * v.D + z) * v.W + x] !== AIR;
+  };
+  const customState = (v, x, y, z) => {
+    if (x < 0 || y < 0 || z < 0 || x >= v.W || y >= v.H || z >= v.D) return '';
+    const idx = (y * v.D + z) * v.W + x;
+    return v.kind[idx] === CUSTOM ? (v.custom[v.meta[idx]] || '') : '';
+  };
+
+  for (const [id, over, opts] of [
+    ['gothic-chapel', { width: 9, length: 13, wallHeight: 7, roofRise: 7 }, {}],
+    ['gothic-cathedral', { width: 15, length: 27, wallHeight: 11, roofRise: 11 }, {}],
+    ['gothic-manor', { width: 11, length: 17, wallHeight: 9, roofRise: 8 }, { plan: 'l-shape', seed: 1042 }],
+    ['gothic-manor-taproom', { width: 13, length: 19, wallHeight: 8, roofRise: 7 }, {}],
+  ]) {
+    const plan = buildLayout(id, over, 'dark-gothic', opts);
+    const v = voxelizeLayout(plan);
+
+    let beamRunsChecked = 0;
+    for (let y = 0; y < v.H; y++) {
+      for (let z = 0; z < v.D; z++) {
+        let x = 0;
+        while (x < v.W) {
+          if (customState(v, x, y, z).includes('_log[axis=x]')) {
+            const x0 = x;
+            while (x < v.W && customState(v, x, y, z).includes('_log[axis=x]')) x++;
+            const x1 = x - 1;
+            if (x1 - x0 >= 3) {
+              beamRunsChecked++;
+              const leftAnchored = isOccupied(v, x0 - 1, y, z) || isOccupied(v, x0, y + 1, z);
+              const rightAnchored = isOccupied(v, x1 + 1, y, z) || isOccupied(v, x1, y + 1, z);
+              assert.ok(leftAnchored, `${id} collar beam at y=${y}, z=${z} left end x=${x0} must anchor into arch/rib/roof`);
+              assert.ok(rightAnchored, `${id} collar beam at y=${y}, z=${z} right end x=${x1} must anchor into arch/rib/roof`);
+
+              for (let px = x0; px <= x1; px++) {
+                if (!customState(v, px, y + 1, z).includes('fence')) continue;
+                let py = y + 1;
+                while (py < v.H && customState(v, px, py, z).includes('fence')) py++;
+                const topConnected = isOccupied(v, px, py, z) ||
+                  isOccupied(v, px - 1, py - 1, z) || isOccupied(v, px + 1, py - 1, z);
+                assert.ok(topConnected, `${id} vertical truss post at x=${px}, z=${z} stopping at y=${py - 1} must touch the arch ceiling`);
+              }
+            }
+          } else {
+            x++;
+          }
+        }
+      }
+    }
+    assert.ok(beamRunsChecked >= 1, `${id} should have at least one interior collar beam checked`);
+  }
 });
 
 
