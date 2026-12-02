@@ -34,7 +34,7 @@ export function propSchema(name) {
   if (fam === 'stairs') return [['facing', FACING], ['half', ['bottom', 'top']], ['shape', ['straight', 'inner_left', 'inner_right', 'outer_left', 'outer_right']]];
   if (fam === 'slab') return [['type', ['bottom', 'top', 'double']]];
   if (fam === 'trapdoor') return [['facing', FACING], ['half', ['bottom', 'top']], ['open', ['false', 'true']]];
-  if (/(_log|_wood|_stem|_hyphae|basalt|pillar|hay_block|bone_block|froglight)$/.test(name) || name === 'chain') return [['axis', ['y', 'x', 'z']]];
+  if (/(_log|_wood|_stem|_hyphae|_chain$|basalt|pillar|hay_block|bone_block|froglight)$/.test(name) || name === 'chain') return [['axis', ['y', 'x', 'z']]];
   if (/lantern$/.test(name)) return [['hanging', ['false', 'true']]];
   if (/(wall_torch|ladder|fence_gate|_button|chest|furnace|observer)$/.test(name)) return [['facing', FACING]];
   if (name === 'barrel') return [['facing', ['up', 'down', ...FACING]]];

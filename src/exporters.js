@@ -1,8 +1,15 @@
 import { BLOCKS, blockState, FULL } from './blocks.js';
-import { parseState, rotateState } from './blockstates.js';
+import { parseState, formatState, rotateState } from './blockstates.js';
 
 export const MC_VERSIONS = [
-  { id: '1.21.4', label: 'Minecraft 1.21.4 (Latest)', dataVersion: 4189, litematicVersion: 7 },
+  { id: '26.3', label: 'Minecraft 26.3 (Wilderness Bound · Latest)', dataVersion: 5023, litematicVersion: 7 },
+  { id: '26.2', label: 'Minecraft 26.2 (Chaos Cubed)', dataVersion: 4903, litematicVersion: 7 },
+  { id: '26.1', label: 'Minecraft 26.1 / 26.1.2 (Tiny Takeover)', dataVersion: 4790, litematicVersion: 7 },
+  { id: '1.21.11', label: 'Minecraft 1.21.11 (Mounts of Mayhem)', dataVersion: 4671, litematicVersion: 7 },
+  { id: '1.21.10', label: 'Minecraft 1.21.9 / 1.21.10 (The Copper Age)', dataVersion: 4556, litematicVersion: 7 },
+  { id: '1.21.8', label: 'Minecraft 1.21.6 – 1.21.8', dataVersion: 4440, litematicVersion: 7 },
+  { id: '1.21.5', label: 'Minecraft 1.21.5 (Spring to Life)', dataVersion: 4325, litematicVersion: 7 },
+  { id: '1.21.4', label: 'Minecraft 1.21.4 (The Garden Awakens)', dataVersion: 4189, litematicVersion: 7 },
   { id: '1.21.1', label: 'Minecraft 1.21 / 1.21.1', dataVersion: 3955, litematicVersion: 7 },
   { id: '1.20.4', label: 'Minecraft 1.20.4', dataVersion: 3700, litematicVersion: 6 },
   { id: '1.20.1', label: 'Minecraft 1.20.1', dataVersion: 3465, litematicVersion: 6 },
@@ -10,6 +17,22 @@ export const MC_VERSIONS = [
 ];
 
 export const DEFAULT_MC_VERSION = MC_VERSIONS[0];
+
+// DataVersion 4541 (25w35a / MC 1.21.9) renamed minecraft:chain -> minecraft:iron_chain.
+export const CHAIN_RENAME_DATA_VERSION = 4541;
+// DataVersion 5009 (26.3-snapshot-7 / MC 26.3) renamed vanilla structure blockstate keys Name/Properties -> id/properties.
+export const VANILLA_STATE_KEYS_26_3 = 5009;
+
+export function adaptStateForVersion(stStr, dataVersion = DEFAULT_MC_VERSION.dataVersion) {
+  const parsed = parseState(stStr);
+  if (dataVersion >= CHAIN_RENAME_DATA_VERSION && parsed.id === 'minecraft:chain') {
+    return formatState({ id: 'minecraft:iron_chain', props: parsed.props });
+  }
+  if (dataVersion < CHAIN_RENAME_DATA_VERSION && parsed.id === 'minecraft:iron_chain') {
+    return formatState({ id: 'minecraft:chain', props: parsed.props });
+  }
+  return stStr;
+}
 
 export function download(name, data, type = 'application/octet-stream') {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
@@ -23,10 +46,11 @@ export function download(name, data, type = 'application/octet-stream') {
 }
 
 // Check whether any blocks in the voxel grid require a newer Minecraft version than `dataVersion`.
-export function checkVersionCompatibility(v, dataVersion = 4189) {
+export function checkVersionCompatibility(v, dataVersion = DEFAULT_MC_VERSION.dataVersion) {
   if (!v) return { ok: true, warnings: [] };
   const newer121 = new Set();
   const newer1214 = new Set();
+  const newer1219 = new Set();
   const inspect = (st) => {
     const id = parseState(st).name;
     if (/(^|_)(tuff_brick|polished_tuff|chiseled_tuff|copper_grate|copper_bulb|chiseled_copper|crafter)/.test(id)) {
@@ -34,6 +58,9 @@ export function checkVersionCompatibility(v, dataVersion = 4189) {
     }
     if (/(^|_)(pale_oak|resin_brick|creaking)/.test(id)) {
       newer1214.add(id);
+    }
+    if (/(^|_)(copper_chain|copper_lantern|copper_bars|copper_torch|copper_golem_statue|_shelf$)/.test(id)) {
+      newer1219.add(id);
     }
   };
   const { W, H, D, kind, mat, meta, custom } = v;
@@ -52,6 +79,9 @@ export function checkVersionCompatibility(v, dataVersion = 4189) {
   }
   if (dataVersion < 4189 && newer1214.size) {
     warnings.push(`Uses Minecraft 1.21.4+ blocks (${[...newer1214].slice(0, 3).join(', ')}).`);
+  }
+  if (dataVersion < 4554 && newer1219.size) {
+    warnings.push(`Uses Minecraft 1.21.9+ blocks (${[...newer1219].slice(0, 3).join(', ')}).`);
   }
   return { ok: warnings.length === 0, warnings };
 }
@@ -119,12 +149,12 @@ function nbtWriter(initialCap = 16384) {
       w.tag(3, 'z'); w.i32(z);
       w.end();
     },
-    blockStateEntry(stStr) {
+    blockStateEntry(stStr, { vanilla263 = false } = {}) {
       const parsed = parseState(stStr);
-      w.tag(8, 'Name'); w.str(parsed.id);
+      w.tag(8, vanilla263 ? 'id' : 'Name'); w.str(parsed.id);
       const keys = Object.keys(parsed.props || {});
       if (keys.length) {
-        w.tag(10, 'Properties');
+        w.tag(10, vanilla263 ? 'properties' : 'Properties');
         for (const k of keys.sort()) {
           w.tag(8, k); w.str(parsed.props[k]);
         }
@@ -204,7 +234,7 @@ export function buildLitematicNBT(v, {
     const cacheKey = k === 5 ? `c:${meta[i]}` : `${k}:${mat[i]}:${meta[i]}`;
     let s = stateCache.get(cacheKey);
     if (s === undefined) {
-      const raw = blockState(mat[i], k, meta[i], custom);
+      const raw = adaptStateForVersion(blockState(mat[i], k, meta[i], custom), dataVersion);
       s = turns ? rotateState(raw, turns) : raw;
       stateCache.set(cacheKey, s);
     }
@@ -410,7 +440,7 @@ export function buildStructureNBT(v, {
         const ck = k === 5 ? `c:${meta[i]}` : `${k}:${mat[i]}:${meta[i]}`;
         let st = stateCache.get(ck);
         if (st === undefined) {
-          const raw = blockState(mat[i], k, meta[i], custom);
+          const raw = adaptStateForVersion(blockState(mat[i], k, meta[i], custom), dataVersion);
           st = turns ? rotateState(raw, turns) : raw;
           stateCache.set(ck, st);
         }
@@ -429,8 +459,9 @@ export function buildStructureNBT(v, {
   w.tag(9, 'size'); w.list(3, 3);
   w.i32(EW); w.i32(EH); w.i32(ED);
 
+  const vanilla263 = dataVersion >= VANILLA_STATE_KEYS_26_3;
   w.tag(9, 'palette'); w.list(10, palette.length);
-  for (const stStr of palette) w.blockStateEntry(stStr);
+  for (const stStr of palette) w.blockStateEntry(stStr, { vanilla263 });
 
   const count = blocks.length / 4;
   w.tag(9, 'blocks'); w.list(10, count);
@@ -459,7 +490,7 @@ export async function toSchem(v, dataVersion = DEFAULT_MC_VERSION.dataVersion) {
   for (let i = 0; i < total; i++) {
     let id = 0;
     if (kind[i]) {
-      const st = blockState(mat[i], kind[i], meta[i], custom);
+      const st = adaptStateForVersion(blockState(mat[i], kind[i], meta[i], custom), dataVersion);
       id = palette.get(st);
       if (id === undefined) { id = palette.size; palette.set(st, id); }
     }

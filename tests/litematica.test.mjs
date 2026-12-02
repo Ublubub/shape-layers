@@ -9,6 +9,7 @@ import {
   buildStructureNBT,
   toStructureNbt,
   checkVersionCompatibility,
+  adaptStateForVersion,
 } from '../src/exporters.js';
 import { readNBT, stampFromNBT, litematicRegionsFromNBT, blockCount } from '../src/stampData.js';
 import { blockIndex, blockState, FULL, BOTTOM, TOP, STAIR, CUSTOM } from '../src/blocks.js';
@@ -279,3 +280,51 @@ test('toLitematic and toStructureNbt produce valid gzip-compressed Blobs', async
   assert.equal(parsed.regions.length, 2);
   assert.equal(parsed.totalBlocks, 2);
 });
+
+test('supports Minecraft 1.21.11 through 26.3 with accurate DataVersions and chain -> iron_chain adaptation', () => {
+  const byId = new Map(MC_VERSIONS.map((v) => [v.id, v]));
+  assert.equal(byId.get('1.21.11')?.dataVersion, 4671);
+  assert.equal(byId.get('26.1')?.dataVersion, 4790);
+  assert.equal(byId.get('26.2')?.dataVersion, 4903);
+  assert.equal(byId.get('26.3')?.dataVersion, 5023);
+  assert.equal(DEFAULT_MC_VERSION.id, '26.3');
+
+  // Direct state adaptation across DataVersion 4541 (1.21.9 The Copper Age)
+  assert.equal(adaptStateForVersion('minecraft:chain[axis=y]', 5023), 'minecraft:iron_chain[axis=y]');
+  assert.equal(adaptStateForVersion('minecraft:chain[axis=y]', 4671), 'minecraft:iron_chain[axis=y]');
+  assert.equal(adaptStateForVersion('minecraft:chain[axis=y]', 4440), 'minecraft:chain[axis=y]');
+  assert.equal(adaptStateForVersion('minecraft:iron_chain[axis=z]', 4189), 'minecraft:chain[axis=z]');
+
+  const { v, set } = makeVoxelGrid(2, 2, 1, ['Framing']);
+  set(0, 0, 0, { state: 'minecraft:chain[axis=y]', p: 1 });
+  set(1, 1, 0, { state: 'minecraft:lantern[hanging=true]', p: 1 });
+
+  // Export for 26.3 (.litematic keeps Name/Properties per malilib 26.3, while renaming chain -> iron_chain)
+  const lit263 = readNBT(buildLitematicNBT(v, { dataVersion: 5023, splitParts: false }));
+  assert.equal(lit263.value.MinecraftDataVersion, 5023);
+  assert.equal(lit263.value.Version, 7);
+  const reg263 = Object.values(lit263.value.Regions)[0];
+  assert.ok(reg263.BlockStatePalette.some((e) => e.Name === 'minecraft:iron_chain' && e.Properties?.axis === 'y'));
+  const st263 = stampFromNBT(lit263, '26.3');
+  assert.equal(st263.blocks['0,0,0'], 'minecraft:iron_chain[axis=y]');
+
+  // Export for 1.21.4 keeps minecraft:chain
+  const lit1214 = readNBT(buildLitematicNBT(v, { dataVersion: 4189, splitParts: false }));
+  const st1214 = stampFromNBT(lit1214, '1.21.4');
+  assert.equal(st1214.blocks['0,0,0'], 'minecraft:chain[axis=y]');
+
+  // Export vanilla structure .nbt for 26.3 uses {id, properties} and round-trips cleanly
+  const struct263 = readNBT(buildStructureNBT(v, { dataVersion: 5023 }));
+  assert.equal(struct263.value.DataVersion, 5023);
+  assert.ok(struct263.value.palette.some((e) => e.id === 'minecraft:iron_chain' && e.properties?.axis === 'y'));
+  assert.equal(struct263.value.palette[0].Name, undefined);
+  const impStruct263 = litematicRegionsFromNBT(struct263, 'Struct263');
+  assert.equal(impStruct263.regions[0].stamp.blocks['0,0,0'], 'minecraft:iron_chain[axis=y]');
+
+  // Export vanilla structure .nbt for 26.2 uses {Name, Properties} and still renames chain -> iron_chain
+  const struct262 = readNBT(buildStructureNBT(v, { dataVersion: 4903 }));
+  assert.ok(struct262.value.palette.some((e) => e.Name === 'minecraft:iron_chain' && e.Properties?.axis === 'y'));
+  const impStruct262 = litematicRegionsFromNBT(struct262, 'Struct262');
+  assert.equal(impStruct262.regions[0].stamp.blocks['0,0,0'], 'minecraft:iron_chain[axis=y]');
+});
+

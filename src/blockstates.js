@@ -49,7 +49,7 @@ export function shapeFamily(name) {
   if (name.endsWith('_slab')) return 'slab';
   if (name.endsWith('_trapdoor')) return 'trapdoor';
   if (/_carpet$|pressure_plate$|^snow$/.test(name)) return 'carpet';
-  if (/(_fence|_wall|^chain|iron_bars|_pane|end_rod|lightning_rod|_fence_gate)$/.test(name) || name === 'chain') return 'post';
+  if (/(_fence|_wall|_chain$|^chain$|iron_bars|_pane|end_rod|lightning_rod|_fence_gate)$/.test(name)) return 'post';
   if (/(lantern|torch|candle|button|lever|flower_pot|^ladder|_sign|_banner|sapling|^vine|_rod$)/.test(name)) return 'small';
   if (/^(air|cave_air|void_air|structure_void)$/.test(name)) return 'air';
   return 'full';

@@ -51,7 +51,7 @@ export function stateGeometry(state) {
     case 'post': {
       const isWall = st.name.endsWith('_wall');
       const isFence = st.name.endsWith('_fence') || st.name.endsWith('_fence_gate');
-      const isChain = st.name === 'chain';
+      const isChain = st.name === 'chain' || st.name.endsWith('_chain');
       const isBar = /iron_bars|_pane/.test(st.name);
       const postW = isWall ? 0.5 : isFence ? 0.25 : isChain ? 0.16 : 0.125;
       const parts = [];

@@ -73,6 +73,9 @@ export function blockTextureInfo(rawId) {
   const color = stateColor(id);
 
   // Explicit item textures
+  if (name === 'iron_chain') {
+    return { id, name, url: `${MC_TEXTURE_BASE}/item/chain.png`, shape: 'item', color };
+  }
   if (ITEM_TEXTURES.has(name)) {
     return { id, name, url: `${MC_TEXTURE_BASE}/item/${name}.png`, shape: 'item', color };
   }
@@ -307,7 +310,7 @@ export function computeMaterials(summary, { useStonecutter = true } = {}) {
       b.usedFor.push({ id, label: name, placedCount: count, rawUsed: ingots, produced, leftover: produced - count, unit: 'ingots', method: 'Crafting Table (6→16)' });
       continue;
     }
-    if (short === 'chain') {
+    if (short === 'chain' || short === 'iron_chain') {
       const b = ensureBucket('minecraft:iron_ingot', 'ingots');
       b.totalRaw += count;
       b.usedFor.push({ id, label: `${name} (ingot part)`, placedCount: count, rawUsed: count, produced: count, leftover: 0, unit: 'ingots', method: '1 ingot + 2 nuggets→1 chain' });

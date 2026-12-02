@@ -110,7 +110,7 @@ export function drawLayer(ctx, v, y, opts) {
           ctx.fillStyle = theme.slabText;
           ctx.font = `bold ${Math.floor(cs * 0.36)}px system-ui, sans-serif`;
           ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-          const tag = st.name.endsWith('_fence') ? 'F' : st.name.endsWith('_wall') ? 'W' : st.name === 'chain' ? 'C' : st.name.includes('glass') ? 'G' : st.name.replace('stripped_', '')[0].toUpperCase();
+          const tag = st.name.endsWith('_fence') ? 'F' : st.name.endsWith('_wall') ? 'W' : (st.name === 'chain' || st.name.endsWith('_chain')) ? 'C' : st.name.includes('glass') ? 'G' : st.name.replace('stripped_', '')[0].toUpperCase();
           ctx.fillText(tag, px + 2, py + 1);
           if (st.props.facing && DIRS[st.props.facing]) drawArrow(ctx, px + h, py + h, cs * 0.25, st.props.facing, theme.slabMark);
         }

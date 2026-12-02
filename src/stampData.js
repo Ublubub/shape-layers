@@ -283,8 +283,11 @@ export function readNBT(bytes) {
 }
 
 const stateOf = (p) => {
-  const props = p.Properties ? Object.entries(p.Properties).map(([k, v]) => `${k}=${v}`).sort().join(',') : '';
-  return props ? `${p.Name}[${props}]` : p.Name;
+  if (typeof p === 'string') return p.includes(':') ? p : 'minecraft:' + p;
+  const name = p.Name || p.id || 'minecraft:air';
+  const rawProps = p.Properties || p.properties;
+  const props = rawProps ? Object.entries(rawProps).map(([k, v]) => `${k}=${v}`).sort().join(',') : '';
+  return props ? `${name}[${props}]` : name;
 };
 
 // Litematica packs palette indices tightly across 64-bit longs (values may span two longs).
