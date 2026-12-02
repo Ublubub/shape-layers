@@ -49,23 +49,53 @@ export function stateGeometry(state) {
       break;
     case 'carpet': g = new THREE.BoxGeometry(1, 1 / 16, 1).translate(0, -0.5 + 1 / 32, 0); break;
     case 'post': {
-      const parts = [new THREE.BoxGeometry(0.25, 1, 0.25)];
-      // fences / walls / panes / bars: arms toward connected sides
+      const isWall = st.name.endsWith('_wall');
+      const isFence = st.name.endsWith('_fence') || st.name.endsWith('_fence_gate');
+      const isChain = st.name === 'chain';
+      const isBar = /iron_bars|_pane/.test(st.name);
+      const postW = isWall ? 0.5 : isFence ? 0.25 : isChain ? 0.16 : 0.125;
+      const parts = [];
+      if (!isWall || p.up !== 'false') parts.push(new THREE.BoxGeometry(postW, 1, postW));
       const arms = { north: [0, 0, -0.3125], south: [0, 0, 0.3125], east: [0.3125, 0, 0], west: [-0.3125, 0, 0] };
       for (const [side, pos] of Object.entries(arms)) {
-        if (p[side] === 'true' || p[side] === 'low' || p[side] === 'tall') {
+        const val = p[side];
+        if (val === 'true' || val === 'low' || val === 'tall') {
           const ns = side === 'north' || side === 'south';
-          parts.push(new THREE.BoxGeometry(ns ? 0.15 : 0.375, 0.6, ns ? 0.375 : 0.15).translate(pos[0], 0.1, pos[2]));
+          if (isWall) {
+            const h = val === 'tall' ? 1 : 0.8125;
+            const y = (h - 1) * 0.5;
+            parts.push(new THREE.BoxGeometry(ns ? 0.375 : 0.375, h, ns ? 0.375 : 0.375).translate(pos[0], y, pos[2]));
+          } else if (isFence) {
+            // Classic Minecraft fence: upper & lower horizontal rails
+            for (const ry of [0.28, -0.10]) {
+              parts.push(new THREE.BoxGeometry(ns ? 0.125 : 0.375, 0.18, ns ? 0.375 : 0.125).translate(pos[0], ry, pos[2]));
+            }
+          } else if (isBar) {
+            parts.push(new THREE.BoxGeometry(ns ? 0.125 : 0.4375, 1, ns ? 0.4375 : 0.125).translate(pos[0], 0, pos[2]));
+          } else {
+            parts.push(new THREE.BoxGeometry(ns ? 0.15 : 0.375, 0.6, ns ? 0.375 : 0.15).translate(pos[0], 0.1, pos[2]));
+          }
         }
       }
+      if (!parts.length) parts.push(new THREE.BoxGeometry(postW, 1, postW));
       if (p.axis === 'x') parts[0].rotateZ(Math.PI / 2);
       if (p.axis === 'z') parts[0].rotateX(Math.PI / 2);
       g = mergeGeometries(parts);
+      parts.forEach((pt) => pt.dispose());
       break;
     }
     case 'small': {
       const hanging = p.hanging === 'true';
-      g = new THREE.BoxGeometry(0.375, 0.5, 0.375).translate(0, hanging ? 0.15 : -0.25, 0);
+      if (st.name.includes('lantern')) {
+        const body = new THREE.BoxGeometry(0.375, 0.44, 0.375).translate(0, hanging ? -0.1 : -0.28, 0);
+        const cap = new THREE.BoxGeometry(0.25, 0.14, 0.25).translate(0, hanging ? 0.18 : -0.02, 0);
+        const parts = [body, cap];
+        if (hanging) parts.push(new THREE.BoxGeometry(0.12, 0.28, 0.12).translate(0, 0.36, 0));
+        g = mergeGeometries(parts);
+        parts.forEach((pt) => pt.dispose());
+      } else {
+        g = new THREE.BoxGeometry(0.375, 0.5, 0.375).translate(0, hanging ? 0.15 : -0.25, 0);
+      }
       break;
     }
     case 'air': g = new THREE.BufferGeometry(); break;

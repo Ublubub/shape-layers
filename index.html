@@ -327,7 +327,9 @@
           <label id="hall-round-row">Roundness <input name="roundness" type="range" min="1" max="6" step="0.1" value="2" /><output name="roundOut">2</output></label>
           <label id="hall-point-row" hidden>Pointiness <input name="point" type="range" min="0.2" max="3" step="0.1" value="1" /><output name="pointOut">1</output></label>
           <label>Flatten <input name="flatten" type="range" min="0" max="0.9" step="0.05" value="0" /><output name="flatOut">0</output></label>
-          <label>Material <select name="roofMat"></select></label>
+          <label>Material (outside) <select name="roofMat"></select></label>
+          <label id="hall-inner-row" hidden>Inside ceiling <select name="innerMat"></select></label>
+          <label id="hall-depth-row" class="chk" hidden title="Adds contrasting interior fence trusses, beams, stone ribs, lanterns & exterior gable trim + flying buttresses"><input name="gothicDepth" type="checkbox" checked /> Interior beams, fences &amp; flying buttresses</label>
           <label>Roof rests on <select name="roofOn"><option value="walls">the walls</option><option value="pillars">the pillars</option></select></label>
           <label class="chk"><input name="replace" type="checkbox" checked /> Replace current shapes</label>
         </fieldset>

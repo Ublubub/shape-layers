@@ -70,7 +70,73 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
   const openings = items.filter((s) => s.mode === 'sub' && (s.type === 'vault' || s.type === 'cylinder'));
 
   const strokeCol = light ? 'rgba(0,0,0,0.38)' : 'rgba(255,255,255,0.22)';
+  const drawGothicFrameElev = (s) => {
+    const g = s.gothic || {};
+    const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
+    const x0 = s.position[0], y0 = s.position[1];
+    const span = g.span || 12, rise = g.rise || 10, wallH = g.wallHeight || 0, len = g.length || 16;
+    const wallHalf = (g.wallSpan ?? (span - 2)) / 2;
+    const mode = wallH >= 3 ? (g.buttresses || 'none') : 'none';
+    const gap = Math.max(2, g.buttressGap || 2);
+    const fill = blockColor(built.palette.mats.trim || 'polished_blackstone_bricks');
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 0.7;
+    if (!rotY) {
+      if (mode === 'flying') {
+        for (const side of [-1, 1]) {
+          const pierIn = x0 + side * (wallHalf + gap);
+          const pierOut = x0 + side * (wallHalf + gap + 2);
+          const pxL = Math.min(pierIn, pierOut), pxW = Math.abs(pierOut - pierIn);
+          const pierTop = y0 + wallH + 1;
+          ctx.fillRect(toX(pxL), toY(pierTop), Math.max(1.5, pxW * sc), (pierTop - y0) * sc);
+          ctx.strokeRect(toX(pxL), toY(pierTop), Math.max(1.5, pxW * sc), (pierTop - y0) * sc);
+          // Pinnacle on outer pier
+          ctx.beginPath();
+          ctx.moveTo(toX(pxL), toY(pierTop));
+          ctx.lineTo(toX(pxL + pxW / 2), toY(pierTop + 3));
+          ctx.lineTo(toX(pxL + pxW), toY(pierTop));
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          // Flying arch strut from outer pier to nave wall/roof springing
+          ctx.beginPath();
+          ctx.moveTo(toX(pierIn), toY(y0 + wallH * 0.65));
+          ctx.lineTo(toX(x0 + side * wallHalf), toY(y0 + wallH + Math.min(2, rise * 0.2)));
+          ctx.lineTo(toX(x0 + side * wallHalf), toY(y0 + wallH + Math.min(2, rise * 0.2) - 1.4));
+          ctx.lineTo(toX(pierIn), toY(y0 + wallH * 0.65 - 1.4));
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+      } else if (mode === 'stepped') {
+        for (const side of [-1, 1]) {
+          const xIn = x0 + side * wallHalf;
+          const xOut = x0 + side * (wallHalf + 2);
+          const pxL = Math.min(xIn, xOut), pxW = Math.abs(xOut - xIn);
+          ctx.fillRect(toX(pxL), toY(y0 + wallH * 0.65), Math.max(1.5, pxW * sc), wallH * 0.65 * sc);
+          ctx.strokeRect(toX(pxL), toY(y0 + wallH * 0.65), Math.max(1.5, pxW * sc), wallH * 0.65 * sc);
+          const xMid = x0 + side * (wallHalf + 1);
+          const mL = Math.min(xIn, xMid), mW = Math.abs(xMid - xIn);
+          ctx.fillRect(toX(mL), toY(y0 + wallH + 1), Math.max(1.2, mW * sc), (wallH + 1) * sc);
+          ctx.strokeRect(toX(mL), toY(y0 + wallH + 1), Math.max(1.2, mW * sc), (wallH + 1) * sc);
+        }
+      }
+      if (g.exteriorTrim) {
+        const apexY = y0 + wallH + rise;
+        ctx.beginPath();
+        ctx.moveTo(toX(x0), toY(apexY));
+        ctx.lineTo(toX(x0), toY(apexY + 3));
+        ctx.strokeStyle = fill; ctx.lineWidth = Math.max(1.2, sc * 0.65); ctx.stroke();
+      }
+    } else if (g.exteriorTrim) {
+      const apexY = y0 + wallH + rise;
+      ctx.strokeStyle = fill;
+      ctx.lineWidth = Math.max(1, sc * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(toX(x0 - len / 2), toY(apexY + 0.8));
+      ctx.lineTo(toX(x0 + len / 2), toY(apexY + 0.8));
+      ctx.stroke();
+    }
+  };
   const drawShape = (s, isOpening) => {
+    if (s.type === 'gothic_frame') { drawGothicFrameElev(s); return; }
     const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
     const rotX = Math.round(((s.rotation && s.rotation[0]) || 0) / 90) % 2 !== 0;
     const rotZ = Math.round(((s.rotation && s.rotation[2]) || 0) / 90) % 2 !== 0;
@@ -171,6 +237,28 @@ function drawPlanInto(ctx, built, x0, y0, w, h, light) {
   // Draw lower structural footprint first, roofs/spires on top slightly translucent
   items.sort((a, b) => (a.position[1] - a.scale[1] / 2) - (b.position[1] - b.scale[1] / 2));
   for (const s of items) {
+    if (s.type === 'gothic_frame') {
+      const g = s.gothic || {};
+      const mode = (g.wallHeight || 0) >= 3 ? (g.buttresses || 'none') : 'none';
+      if (mode === 'none') continue;
+      const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
+      const len = g.length || 16, baySp = Math.max(4, g.baySpacing || 6);
+      const wallHalf = (g.wallSpan ?? ((g.span || 12) - 2)) / 2;
+      const off = wallHalf + (mode === 'flying' ? (g.buttressGap || 2) + 1 : 1);
+      const usable = Math.max(2, len - 4);
+      const n = Math.max(1, Math.round(usable / baySp));
+      ctx.fillStyle = blockColor(built.palette.mats.trim || 'polished_blackstone_bricks');
+      for (let i = 0; i <= n; i++) {
+        const u = -usable / 2 + (usable * i) / n;
+        for (const side of [-1, 1]) {
+          const px = s.position[0] + (rotY ? u : side * off);
+          const pz = s.position[2] + (rotY ? side * off : u);
+          const sz = Math.max(2, 1.8 * sc);
+          ctx.fillRect(tx(px) - sz / 2, tz(pz) - sz / 2, sz, sz);
+        }
+      }
+      continue;
+    }
     const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
     const sx = rotY ? Math.abs(s.scale[2]) : Math.abs(s.scale[0]);
     const sz = rotY ? Math.abs(s.scale[0]) : Math.abs(s.scale[2]);

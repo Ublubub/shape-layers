@@ -1,5 +1,5 @@
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo, blockLabel } from './blocks.js';
-import { parseState, stateMask, stateColor, stateLabel } from './blockstates.js';
+import { parseState, shapeFamily, stateMask, stateColor, stateLabel } from './blockstates.js';
 
 const DIRS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 function drawArrow(ctx, x, y, r, facing, color) {
@@ -41,21 +41,36 @@ export function drawLayer(ctx, v, y, opts) {
       const col = k === CUSTOM ? stateColor(v.custom[v.meta[i]]) : BLOCKS[mat[i]].color;
       ctx.fillStyle = col;
       if (k === CUSTOM) {
-        // exact block: quarters that are full height are solid, others tinted; letter + facing arrow
         const st = parseState(v.custom[v.meta[i]]);
-        const m = stateMask(v.custom[v.meta[i]]);
+        const fam = shapeFamily(st.name);
         const h = cs / 2;
-        ctx.globalAlpha = 0.4;
-        ctx.fillRect(px, py, cs, cs);
-        ctx.globalAlpha = 1;
-        for (let qi = 0; qi < 4; qi++) {
-          if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) ctx.fillRect(px + (qi & 1) * h, py + (qi >> 1) * h, h, h);
+        if (fam === 'post') {
+          const pw = st.name.endsWith('_wall') ? cs * 0.5 : st.name.endsWith('_fence') ? cs * 0.3 : cs * 0.2;
+          ctx.fillRect(px + h - pw / 2, py + h - pw / 2, pw, pw);
+          const armW = st.name.endsWith('_wall') ? cs * 0.36 : cs * 0.16;
+          if (st.props.north && st.props.north !== 'none' && st.props.north !== 'false') ctx.fillRect(px + h - armW / 2, py, armW, h);
+          if (st.props.south && st.props.south !== 'none' && st.props.south !== 'false') ctx.fillRect(px + h - armW / 2, py + h, armW, h);
+          if (st.props.west && st.props.west !== 'none' && st.props.west !== 'false') ctx.fillRect(px, py + h - armW / 2, h, armW);
+          if (st.props.east && st.props.east !== 'none' && st.props.east !== 'false') ctx.fillRect(px + h, py + h - armW / 2, h, armW);
+        } else if (fam === 'small') {
+          const r = cs * 0.24;
+          ctx.beginPath(); ctx.arc(px + h, py + h, r, 0, Math.PI * 2); ctx.fill();
+        } else {
+          // exact block: quarters that are full height are solid, others tinted; letter + facing arrow
+          const m = stateMask(v.custom[v.meta[i]]);
+          ctx.globalAlpha = 0.4;
+          ctx.fillRect(px, py, cs, cs);
+          ctx.globalAlpha = 1;
+          for (let qi = 0; qi < 4; qi++) {
+            if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) ctx.fillRect(px + (qi & 1) * h, py + (qi >> 1) * h, h, h);
+          }
         }
         if (cs >= 12) {
           ctx.fillStyle = theme.slabText;
-          ctx.font = `bold ${Math.floor(cs * 0.38)}px system-ui, sans-serif`;
+          ctx.font = `bold ${Math.floor(cs * 0.36)}px system-ui, sans-serif`;
           ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-          ctx.fillText(st.name.replace('stripped_', '')[0].toUpperCase(), px + 2, py + 1);
+          const tag = st.name.endsWith('_fence') ? 'F' : st.name.endsWith('_wall') ? 'W' : st.name === 'chain' ? 'C' : st.name.replace('stripped_', '')[0].toUpperCase();
+          ctx.fillText(tag, px + 2, py + 1);
           if (st.props.facing && DIRS[st.props.facing]) drawArrow(ctx, px + h, py + h, cs * 0.25, st.props.facing, theme.slabMark);
         }
         ctx.strokeStyle = theme.custom; ctx.lineWidth = 1;
@@ -203,9 +218,42 @@ export function drawSection(ctx, v, mode, k, opts) {
       const i = sectionIndex(v, mode, u, row, k);
       const kd = kind[i];
       if (!kd) continue;
-      const m = octMask(kd, meta[i], v);
       const px = ox + u * cs, py = oy + row * cs;
       ctx.fillStyle = kd === CUSTOM ? stateColor(v.custom[meta[i]]) : BLOCKS[mat[i]].color;
+      if (kd === CUSTOM) {
+        const st = parseState(v.custom[meta[i]]);
+        const fam = shapeFamily(st.name);
+        if (fam === 'post') {
+          const isWall = st.name.endsWith('_wall');
+          const isFence = st.name.endsWith('_fence') || st.name.endsWith('_fence_gate');
+          const pw = isWall ? cs * 0.5 : isFence ? cs * 0.26 : cs * 0.16;
+          ctx.fillRect(px + h - pw / 2, py, pw, cs);
+          const leftSide = mode === 'front' ? 'west' : 'north';
+          const rightSide = mode === 'front' ? 'east' : 'south';
+          const hasL = st.props[leftSide] && st.props[leftSide] !== 'none' && st.props[leftSide] !== 'false';
+          const hasR = st.props[rightSide] && st.props[rightSide] !== 'none' && st.props[rightSide] !== 'false';
+          if (isFence) {
+            for (const ry of [0.22, 0.58]) {
+              if (hasL) ctx.fillRect(px, py + cs * ry, h, cs * 0.16);
+              if (hasR) ctx.fillRect(px + h, py + cs * ry, h, cs * 0.16);
+            }
+          } else if (isWall) {
+            if (hasL) ctx.fillRect(px, py + cs * 0.18, h, cs * 0.82);
+            if (hasR) ctx.fillRect(px + h, py + cs * 0.18, h, cs * 0.82);
+          } else {
+            if (hasL) ctx.fillRect(px, py, h, cs);
+            if (hasR) ctx.fillRect(px + h, py, h, cs);
+          }
+          continue;
+        }
+        if (fam === 'small') {
+          const hanging = st.props.hanging === 'true';
+          if (hanging) ctx.fillRect(px + h - cs * 0.07, py, cs * 0.14, cs * 0.35);
+          ctx.fillRect(px + h - cs * 0.2, py + (hanging ? cs * 0.32 : cs * 0.45), cs * 0.4, cs * 0.48);
+          continue;
+        }
+      }
+      const m = octMask(kd, meta[i], v);
       for (let hv = 0; hv < 2; hv++) {
         for (let hu = 0; hu < 2; hu++) {
           // the two octants along the viewing direction

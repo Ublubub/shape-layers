@@ -8,6 +8,7 @@ const ROUNDNESS = { key: 'roundness', label: 'Roundness', min: 1, max: 6, step: 
 const POINT = { key: 'point', label: 'Pointiness', min: 0.2, max: 3, step: 0.1, def: 1, showIf: (p) => p.arch === 'gothic', hint: '1 = classic gothic · lower = softer · higher = sharper' };
 const JOIN = (def) => ({ key: 'join', type: 'bool', label: 'Join with other roofs', def, hint: 'hollow insides merge with other joined shapes (crossings, branches)' });
 const FLATTEN = { key: 'flatten', label: 'Flatten', min: 0, max: 0.9, step: 0.05, def: 0, hint: '0 = springs vertically · higher = straighter / flatter sides' };
+const INNER_MAT = { key: 'innerMat', def: '', hidden: true };
 
 // Display geometry for each unit primitive. Must match the inside tests in voxelizer.js:
 // every shape fits the cube [-0.5, 0.5]^3 in its own local space.
@@ -19,8 +20,8 @@ export const SHAPE_TYPES = [
   { type: 'cone',     label: 'Cone',     icon: '▲', scale: [5, 6, 5] },
   { type: 'pyramid',  label: 'Pyramid',  icon: '△', scale: [6, 5, 6] },
   { type: 'dome',     label: 'Dome',     icon: '◠', scale: [8, 4, 8], params: [THICKNESS(0, 'in blocks · 0 = solid'), JOIN(true)] },
-  { type: 'vault',    label: 'Vault',    icon: '⌒', scale: [19, 6, 24], params: [ARCH, THICKNESS(1, 'roof thickness in blocks · 0 = solid'), ROUNDNESS, POINT, FLATTEN, JOIN(true)] },
-  { type: 'gothic',   label: 'Gothic',   icon: '⋀', scale: [19, 16, 24], baseType: 'vault', presetParams: { arch: 'gothic' } },
+  { type: 'vault',    label: 'Vault',    icon: '⌒', scale: [19, 6, 24], params: [ARCH, THICKNESS(1, 'roof thickness in blocks · 0 = solid'), ROUNDNESS, POINT, FLATTEN, INNER_MAT, JOIN(true)] },
+  { type: 'gothic',   label: 'Gothic',   icon: '⋀', scale: [19, 16, 24], baseType: 'vault', presetParams: { arch: 'gothic', thickness: 2, innerMat: 'dark_oak' } },
   { type: 'torus',    label: 'Torus',    icon: '◯', scale: [8, 8, 8] },
   { type: 'wedge',    label: 'Ramp',     icon: '◣', scale: [4, 4, 4] },
 ];

@@ -1,5 +1,6 @@
 // Parametric architectural layouts grouped by style.
 // Pure JS (no Three.js dependency) so layouts can be tested in Node and previewed in 2D canvases.
+import { defaultGothicFrame, gothicFrameSize } from './gothicDetails.js';
 
 export const GOTHIC_PALETTES = [
   {
@@ -98,9 +99,17 @@ const gothicRoof = (name, mat, pos, scale, group, extra = {}) => {
     type: 'vault', name, mode: 'add', material: mat, visible: true,
     position: pos.map(rnd), rotation: [0, 0, 0], scale: scale.map(rnd),
     repeat: { count: 1, axis: 'z', spacing: 6 }, group, ...rest,
-    params: { arch: 'gothic', thickness: 1.5, roundness: 2, point: 1.15, flatten: 0, join: true, ...(params || {}) },
+    params: { arch: 'gothic', thickness: 2, roundness: 2, point: 1.15, flatten: 0, join: true, innerMat: '', ...(params || {}) },
   };
 };
+
+const gothicFrame = (name, pos, gothicCfg, group, extra = {}) => ({
+  type: 'gothic_frame', name, mode: 'add', material: 'deepslate_bricks', visible: true,
+  position: pos.map(rnd), rotation: [0, 0, 0], scale: [1, 1, 1],
+  params: {}, repeat: { count: 1, axis: 'z', spacing: 6 }, group,
+  gothic: defaultGothicFrame({ name, ...gothicCfg }),
+  ...extra,
+});
 
 const pyr = (name, mat, pos, scale, group, extra = {}) => ({
   type: 'pyramid', name, mode: 'add', material: mat, visible: true,
@@ -133,7 +142,7 @@ const wedge = (name, mat, pos, scale, rotY, group, extra = {}) => ({
 });
 
 // ---------------------------------------------------------------- Gothic Church 1: Grand Cathedral
-function buildGrandCathedral(sz, m) {
+function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 9);
   const L = odd(sz.length, 21);
   const H = Math.max(8, Math.round(sz.wallHeight));
@@ -199,25 +208,11 @@ function buildGrandCathedral(sz, m) {
   out.push(carve('vault', 'Aisle lancet windows', [0, 1 + aisleH * 0.52, winZ0], [winW, Math.max(3, aisleH * 0.52), W + 2 * aisleW + 2], 'Openings',
     { rotation: [0, 90, 0], repeat: { count: winCount, axis: 'z', spacing: baySpacing } }));
 
-  // 4. Flying buttresses along nave sides
-  const buttressSpan = aisleW + 2;
-  for (const side of [-1, 1]) {
-    const px = side * (W / 2 + aisleW + 0.8);
-    out.push(box(side < 0 ? 'Left buttress piers' : 'Right buttress piers', m.trim,
-      [px, 1 + (aisleH + 3) / 2, bayStart], [2, aisleH + 3, 2], 'Buttresses',
-      { repeat: { count: bayCount, axis: 'z', spacing: baySpacing } }));
-    out.push(pyr(side < 0 ? 'Left buttress pinnacles' : 'Right buttress pinnacles', m.roof,
-      [px, 1 + aisleH + 3 + 1.5, bayStart], [2.2, 3, 2.2], 'Buttresses',
-      { repeat: { count: bayCount, axis: 'z', spacing: baySpacing } }));
-    out.push(wedge(side < 0 ? 'Left flying buttresses' : 'Right flying buttresses', m.wall,
-      [side * (W / 2 + aisleW / 2 + 0.4), 1 + aisleH + (H - aisleH) * 0.4, bayStart], [buttressSpan - 1, Math.max(2.5, (H - aisleH) * 0.75), 1.5], side < 0 ? 180 : 0, 'Buttresses',
-      { repeat: { count: bayCount, axis: 'z', spacing: baySpacing } }));
-  }
-
-  // 5. Pointed Gothic Groin Vault Roofs (nave + crossing transept merge automatically!)
-  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 1.5, R, L + 1], 'Roof', { params: { point: 1.15, thickness: 1.5, join: true } }));
-  out.push(gothicRoof('Transept gothic roof', m.roof, [0, 1 + H + R / 2, transZ], [transW + 1.5, R, transL + 1], 'Roof',
-    { rotation: [0, 90, 0], params: { point: 1.15, thickness: 1.5, join: true } }));
+  // 4. Pointed Gothic Groin Vault Roofs (exterior tiles + contrasting interior stone vault lining!)
+  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 1], 'Roof',
+    { params: { point: 1.15, thickness: 2, join: true, innerMat: m.infill } }));
+  out.push(gothicRoof('Transept gothic roof', m.roof, [0, 1 + H + R / 2, transZ], [transW + 2, R, transL + 1], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.15, thickness: 2, join: true, innerMat: m.infill } }));
   // Lean-to aisle roofs
   for (const side of [-1, 1]) {
     out.push(wedge(side < 0 ? 'Left aisle roof' : 'Right aisle roof', m.roof,
@@ -225,6 +220,20 @@ function buildGrandCathedral(sz, m) {
   }
   // East apse half-cone roof
   out.push(cone('Apse roof', m.roof, [0, 1 + H * 0.82 + R * 0.42, eastZ], [W, R * 0.84, apseR * 2 + 1], 'Roof'));
+
+  // 5. Block-exact Gothic Framing: interior fence trusses, stone ribs & lanterns + exterior flying buttresses over aisles & ridge cresting
+  out.push(gothicFrame('Nave ribs, trusses & flying buttresses', [0, 1, 0], {
+    span: W + 2, rise: R, length: L + 1, wallHeight: H, wallSpan: W,
+    thickness: 2, point: 1.15, baySpacing, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'back',
+    buttresses: 'flying', buttressGap: Math.max(2, aisleW), lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Transept ribs & gable trim', [0, 1, transZ], {
+    span: transW + 2, rise: R, length: transL + 1, wallHeight: H, wallSpan: transW,
+    thickness: 2, point: 1.15, baySpacing, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
 
   // 6. Twin West Front Bell Towers + Spires
   for (const side of [-1, 1]) {
@@ -250,7 +259,7 @@ function buildGrandCathedral(sz, m) {
 }
 
 // ---------------------------------------------------------------- Gothic Church 2: Abbey / Parish Church
-function buildGothicAbbey(sz, m) {
+function buildGothicAbbey(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 9);
   const L = odd(sz.length, 19);
   const H = Math.max(7, Math.round(sz.wallHeight));
@@ -291,15 +300,10 @@ function buildGothicAbbey(sz, m) {
   out.push(carve('vault', 'Belfry arch N/S', [0, belfryY, towerZ], [Math.max(2, towerW * 0.38), Math.max(3.5, towerW * 0.65), towerW + 2], 'Tower'));
   out.push(carve('vault', 'Belfry arch E/W', [0, belfryY, towerZ], [Math.max(2, towerW * 0.38), Math.max(3.5, towerW * 0.65), towerW + 2], 'Tower', { rotation: [0, 90, 0] }));
 
-  // Rhythmic exterior buttresses & tall lancet windows
+  // Tall lancet windows aligned between buttress bays
   const baySpacing = Math.max(5, Math.round(W * 0.45));
   const bayCount = Math.max(3, Math.floor((L - 4) / baySpacing));
   const bayStart = -((bayCount - 1) * baySpacing) / 2;
-  for (const side of [-1, 1]) {
-    out.push(box(side < 0 ? 'Left buttresses' : 'Right buttresses', m.trim,
-      [side * (W / 2 + 0.75), 1 + (H - 1) / 2, bayStart], [1.5, H - 1, 1.5], 'Buttresses',
-      { repeat: { count: bayCount, axis: 'z', spacing: baySpacing } }));
-  }
   const winW = Math.max(2, Math.round(baySpacing * 0.38));
   const winH = Math.max(4, Math.round(H * 0.56));
   out.push(carve('vault', 'Nave lancet windows', [0, 1 + H * 0.52, bayStart + baySpacing / 2], [winW, winH, W + 2], 'Openings',
@@ -307,10 +311,19 @@ function buildGothicAbbey(sz, m) {
   // East altar lancet window
   out.push(carve('vault', 'East altar lancet', [0, 1 + chancelH * 0.54, chancelZ - chancelL / 2], [Math.max(2.5, chancelW * 0.32), Math.max(4, chancelH * 0.62), 4], 'Openings'));
 
-  // Gothic pointed roofs (joined nave + chancel)
-  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 1.5, R, L + 1], 'Roof', { params: { point: 1.25, thickness: 1.5, join: true } }));
-  out.push(gothicRoof('Chancel gothic roof', m.roof, [0, 1 + chancelH + chancelR / 2, chancelZ], [chancelW + 1.5, chancelR, chancelL + 1.5], 'Roof',
-    { params: { point: 1.25, thickness: 1.5, join: true } }));
+  // Gothic pointed roofs (exterior tiles + distinct interior timber ceiling!)
+  out.push(gothicRoof('Nave gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 1], 'Roof',
+    { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicRoof('Chancel gothic roof', m.roof, [0, 1 + chancelH + chancelR / 2, chancelZ], [chancelW + 2, chancelR, chancelL + 1.5], 'Roof',
+    { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+
+  // Interior timber/fence trusses, stone ribs & lanterns + exterior flying buttresses & ridge cresting
+  out.push(gothicFrame('Abbey trusses & flying buttresses', [0, 1, 0], {
+    span: W + 2, rise: R, length: L + 1, wallHeight: H, wallSpan: W,
+    thickness: 2, point: 1.25, baySpacing, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'flying', buttressGap: 2, lanterns: true,
+  }, 'Gothic Framing'));
 
   // Tower cornice + corner pinnacles + soaring spire
   out.push(box('Tower cornice', m.trim, [0, 1 + towerH, towerZ], [towerW + 1.2, 1.5, towerW + 1.2], 'Tower'));
@@ -320,7 +333,7 @@ function buildGothicAbbey(sz, m) {
 }
 
 // ---------------------------------------------------------------- Gothic Church 3: Sanctuary Chapel
-function buildGothicChapel(sz, m) {
+function buildGothicChapel(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 7);
   const L = odd(sz.length, 13);
   const H = Math.max(6, Math.round(sz.wallHeight));
@@ -342,15 +355,10 @@ function buildGothicChapel(sz, m) {
   out.push(carve('box', 'Chapel interior', [0, 1 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Walls'));
   out.push(carve('box', 'Porch interior', [0, 1 + porchH / 2, porchZ - 0.5], [porchW - 2, porchH + 0.5, porchD + 2], 'Porch'));
 
-  // Corner & side buttresses
+  // Side lancet windows aligned between stepped buttresses
   const baySpacing = Math.max(4, Math.round(L / 4));
   const bayCount = Math.max(3, Math.floor((L - 1) / baySpacing) + 1);
   const bayStart = -((bayCount - 1) * baySpacing) / 2;
-  for (const side of [-1, 1]) {
-    out.push(box(side < 0 ? 'Left buttresses' : 'Right buttresses', m.wall,
-      [side * (W / 2 + 0.5), 1 + H / 2, bayStart], [1.5, H, 1.5], 'Buttresses',
-      { repeat: { count: bayCount, axis: 'z', spacing: baySpacing } }));
-  }
 
   // Pointed porch entrance, side lancet windows, and rose oculus
   out.push(carve('vault', 'Porch pointed entrance', [0, 1 + (porchH - 0.5) / 2, porchZ + porchD / 2], [Math.max(2.5, porchW - 2), porchH - 0.5, 3], 'Openings'));
@@ -359,9 +367,19 @@ function buildGothicChapel(sz, m) {
   const oculusD = Math.max(2.5, Math.min(W - 4, Math.round(R * 0.38)));
   out.push(carve('cylinder', 'Front oculus', [0, 1 + H + R * 0.25, L / 2], [oculusD, 3, oculusD], 'Openings', { rotation: [90, 0, 0] }));
 
-  // Steep lancet gothic roof + joined porch gothic roof
-  out.push(gothicRoof('Chapel steep gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof', { params: { point: 1.4, flatten: 0.1, thickness: 1.5, join: true } }));
-  out.push(gothicRoof('Porch gothic roof', m.roof, [0, 1 + porchH + porchR / 2, porchZ], [porchW + 1.5, porchR, porchD + 2], 'Roof', { params: { point: 1.3, thickness: 1, join: true } }));
+  // Steep lancet gothic roof (exterior tiles + interior dark wood lining) + porch gothic roof
+  out.push(gothicRoof('Chapel steep gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof',
+    { params: { point: 1.4, flatten: 0.1, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicRoof('Porch gothic roof', m.roof, [0, 1 + porchH + porchR / 2, porchZ], [porchW + 1.5, porchR, porchD + 2], 'Roof',
+    { params: { point: 1.3, thickness: 1, join: true } }));
+
+  // Interior timber & fence king-post trusses, stone arch ribs, lanterns + exterior stepped buttresses & gable bargeboards
+  out.push(gothicFrame('Chapel beams, ribs & stepped buttresses', [0, 1, 0], {
+    span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
+    thickness: 2, point: 1.4, flatten: 0.1, baySpacing, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
 
   // Central roof flèche (slender bell turret)
   const flW = Math.max(2.5, Math.round(W * 0.24));
@@ -373,7 +391,7 @@ function buildGothicChapel(sz, m) {
 }
 
 // ---------------------------------------------------------------- Gothic House 1: Gothic Manor House
-function buildGothicManor(sz, m) {
+function buildGothicManor(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 9);
   const L = odd(sz.length, 15);
   const H = Math.max(7, Math.round(sz.wallHeight));
@@ -422,10 +440,25 @@ function buildGothicManor(sz, m) {
     { rotation: [0, 90, 0], repeat: { count: 3, axis: 'z', spacing: Math.max(4, Math.round(L / 4)) } }));
   out.push(carve('vault', 'Wing gable window', [wingX + wingLen / 2, midY + 2.4, wingZ], [2.5, 3.5, 3], 'Openings', { rotation: [0, 90, 0] }));
 
-  // Joined steep Gothic roofs (main hall + cross-gable wing!)
-  out.push(gothicRoof('Main gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof', { params: { point: 1.2, flatten: 0.15, thickness: 1.5, join: true } }));
+  // Joined steep Gothic roofs (exterior dark tiles + interior dark wood ceiling!)
+  out.push(gothicRoof('Main gothic roof', m.roof, [0, 1 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof',
+    { params: { point: 1.2, flatten: 0.15, thickness: 2, join: true, innerMat: m.wood } }));
   out.push(gothicRoof('Cross-gable gothic roof', m.roof, [wingX - 1, 1 + H + R / 2, wingZ], [wingW + 2, R, wingLen + 4], 'Roof',
-    { rotation: [0, 90, 0], params: { point: 1.2, flatten: 0.15, thickness: 1.5, join: true } }));
+    { rotation: [0, 90, 0], params: { point: 1.2, flatten: 0.15, thickness: 2, join: true, innerMat: m.wood } }));
+
+  // Interior attic timber & fence trusses + exterior gable bargeboards & ridge cresting
+  out.push(gothicFrame('Main roof trusses & gable trim', [0, 1, 0], {
+    span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
+    thickness: 2, point: 1.2, flatten: 0.15, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Wing roof trusses & gable trim', [wingX - 1, 1, wingZ], {
+    span: wingW + 2, rise: R, length: wingLen + 4, wallHeight: H, wallSpan: wingW,
+    thickness: 2, point: 1.2, flatten: 0.15, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'front',
+    buttresses: 'none', lanterns: false,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
 
   // Tall gothic chimney on the back-left gable
   const chimH = H + R + 4;
@@ -436,7 +469,7 @@ function buildGothicManor(sz, m) {
 }
 
 // ---------------------------------------------------------------- Gothic House 2: Gothic Townhouse
-function buildGothicTownhouse(sz, m) {
+function buildGothicTownhouse(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 7);
   const L = odd(sz.length, 9);
   const H = Math.max(8, Math.round(sz.wallHeight));
@@ -467,13 +500,21 @@ function buildGothicTownhouse(sz, m) {
   out.push(carve('vault', 'Upper front window', [0, 1 + h1 + h2 * 0.55, uL / 2], [Math.max(2.5, uW * 0.34), Math.max(2.5, h2 * 0.62), 3], 'Openings'));
   out.push(carve('vault', 'Upper back window', [0, 1 + h1 + h2 * 0.55, -uL / 2], [Math.max(2.5, uW * 0.34), Math.max(2.5, h2 * 0.62), 3], 'Openings'));
 
-  // Steep pitched Gothic roof + side dormer gable
+  // Steep pitched Gothic roof (dark tiles outside + dark wood lining inside) + side dormer gable
   out.push(gothicRoof('Steep townhouse roof', m.roof, [0, 1 + H + R / 2, 0], [uW + 1.5, R, uL + 1.5], 'Roof',
-    { params: { point: 1.4, flatten: 0.2, thickness: 1.5, join: true } }));
+    { params: { point: 1.4, flatten: 0.2, thickness: 2, join: true, innerMat: m.wood } }));
   const dormW = Math.max(3.5, odd(L * 0.36, 3));
   const dormR = Math.max(3, Math.round(R * 0.55));
   out.push(gothicRoof('Roof dormer gable', m.roof, [uW * 0.28, 1 + H + dormR / 2 + 0.5, 0], [dormW, dormR, uW * 0.65], 'Roof',
     { rotation: [0, 90, 0], params: { point: 1.3, thickness: 1, join: true } }));
+
+  // Interior attic timber & fence beams + exterior stone gable bargeboards & cresting
+  out.push(gothicFrame('Townhouse roof trusses & gable trim', [0, 1, 0], {
+    span: Math.round(uW + 1.5), rise: R, length: Math.round(uL + 1.5), wallHeight: H, wallSpan: Math.round(uW),
+    thickness: 2, point: 1.4, flatten: 0.2, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing'));
 
   // Front-left corner spirelet + back-right chimney
   const turW = Math.max(2.5, Math.round(W * 0.3));
@@ -486,7 +527,7 @@ function buildGothicTownhouse(sz, m) {
 }
 
 // ---------------------------------------------------------------- Gothic Castle 1: Curtain-Wall Castle
-function buildGothicCastle(sz, m) {
+function buildGothicCastle(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 19);
   const L = odd(sz.length, 21);
   const H = Math.max(7, Math.round(sz.wallHeight));
@@ -549,13 +590,19 @@ function buildGothicCastle(sz, m) {
   out.push(carve('vault', 'Keep entrance arch', [0, 1 + 2.8, keepZ + keepD / 2], [3.5, 5, 4], 'Keep'));
   out.push(carve('vault', 'Keep upper lancets', [0, keepH * 0.68, keepZ + keepD / 2], [2.5, 4.5, 4], 'Keep'));
   out.push(gothicRoof('Keep gothic roof', m.roof, [0, keepH + R / 2, keepZ], [keepW + 2, R, keepD + 2], 'Keep',
-    { params: { point: 1.25, thickness: 1.5, join: true } }));
+    { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Keep interior trusses, ribs & gable trim', [0, 0, keepZ], {
+    span: keepW + 2, rise: R, length: keepD + 2, wallHeight: keepH, wallSpan: keepW,
+    thickness: 2, point: 1.25, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
 
   return out;
 }
 
 // ---------------------------------------------------------------- Gothic Castle 2: Gothic Citadel Keep
-function buildGothicCitadel(sz, m) {
+function buildGothicCitadel(sz, m, palId = 'dark-gothic') {
   const W = odd(sz.width, 13);
   const L = odd(sz.length, 15);
   const H = Math.max(12, Math.round(sz.wallHeight));
@@ -587,22 +634,29 @@ function buildGothicCitadel(sz, m) {
   // 3. Projecting Gothic Throne Hall Wing (+Z)
   out.push(box('Throne hall walls', m.infill, [0, baseH + hallH / 2, hallZ], [hallW, hallH, hallL], 'Throne Hall'));
   out.push(carve('box', 'Throne hall interior', [0, baseH + hallH / 2, hallZ - 1], [hallW - 2.5, hallH + 0.5, hallL], 'Throne Hall'));
-  // Stepped buttresses on throne hall
-  for (const side of [-1, 1]) {
-    out.push(box(side < 0 ? 'Hall left buttress' : 'Hall right buttress', m.trim,
-      [side * (hallW / 2 + 0.5), baseH + hallH / 2, hallZ], [1.5, hallH, 1.5], 'Throne Hall'));
-  }
 
   // 4. Carved grand pointed gate + high defensive lancets
   out.push(carve('vault', 'Citadel grand gate', [0, baseH + Math.min(5, hallH * 0.7) / 2, hallZ + hallL / 2], [Math.max(3, hallW * 0.42), Math.min(5, hallH * 0.7), 4], 'Openings'));
   out.push(carve('vault', 'Keep front lancet', [0, baseH + (H - baseH) * 0.75, keepL / 2], [2.5, Math.max(4, (H - baseH) * 0.3), 4], 'Openings'));
   out.push(carve('vault', 'Keep side lancets', [0, baseH + (H - baseH) * 0.75, 0], [2.5, Math.max(4, (H - baseH) * 0.3), keepW + 3], 'Openings', { rotation: [0, 90, 0] }));
 
-  // 5. Steep Gothic Keep Roof + Throne Hall Gothic Roof + Central Spire
+  // 5. Steep Gothic Keep Roof + Throne Hall Gothic Roof (dual-layer exterior tiles / interior wood) + Central Spire
   out.push(gothicRoof('Citadel keep roof', m.roof, [0, H + R / 2, 0], [keepW + 2, R, keepL + 2], 'Roof',
-    { params: { point: 1.35, thickness: 1.5, join: true } }));
+    { params: { point: 1.35, thickness: 2, join: true, innerMat: m.wood } }));
   out.push(gothicRoof('Throne hall roof', m.roof, [0, baseH + hallH + hallR / 2, hallZ], [hallW + 2, hallR, hallL + 2], 'Roof',
-    { params: { point: 1.25, thickness: 1.5, join: true } }));
+    { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Citadel keep trusses & gable trim', [0, baseH, 0], {
+    span: keepW + 2, rise: R, length: keepL + 2, wallHeight: H - baseH, wallSpan: keepW,
+    thickness: 2, point: 1.35, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicFrame('Throne hall trusses & stepped buttresses', [0, baseH, hallZ], {
+    span: hallW + 2, rise: hallR, length: hallL + 2, wallHeight: hallH, wallSpan: hallW,
+    thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'front',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
   const crownW = Math.max(3, Math.round(keepW * 0.25));
   out.push(pyr('Citadel crown spire', m.roof, [0, H + R * 0.8 + spireH * 0.45, 0], [crownW, spireH * 0.9, crownW], 'Spires'));
 
@@ -712,7 +766,7 @@ export const getPalette = (styleId, palId) => {
   return list.find((p) => p.id === palId) || list[0];
 };
 
-// Pure bounding box estimate for generated shape specs (handles 90° Y rotations and repeat).
+// Pure bounding box estimate for generated shape specs (handles 90° Y rotations, repeat & gothic_frame stamps).
 export function estimateBounds(shapes) {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -720,9 +774,11 @@ export function estimateBounds(shapes) {
   for (const s of shapes) {
     if (s.mode === 'sub' || s.visible === false) continue;
     const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
-    const sx = rotY ? Math.abs(s.scale[2]) : Math.abs(s.scale[0]);
-    const sy = Math.abs(s.scale[1]);
-    const sz = rotY ? Math.abs(s.scale[0]) : Math.abs(s.scale[2]);
+    const isFrame = s.type === 'gothic_frame';
+    const raw = isFrame ? gothicFrameSize(s.gothic) : s.scale;
+    const sx = rotY ? Math.abs(raw[2]) : Math.abs(raw[0]);
+    const sy = Math.abs(raw[1]);
+    const sz = rotY ? Math.abs(raw[0]) : Math.abs(raw[2]);
     const r = s.repeat || { count: 1, axis: 'z', spacing: 0 };
     const n = Math.max(1, Math.round(r.count || 1));
     const ax = AX[r.axis] || AX.z;
@@ -732,8 +788,10 @@ export function estimateBounds(shapes) {
       const cz = s.position[2] + ax[2] * i * (r.spacing || 0);
       if (cx - sx / 2 < minX) minX = cx - sx / 2;
       if (cx + sx / 2 > maxX) maxX = cx + sx / 2;
-      if (cy - sy / 2 < minY) minY = cy - sy / 2;
-      if (cy + sy / 2 > maxY) maxY = cy + sy / 2;
+      const y0 = isFrame ? cy : cy - sy / 2;
+      const y1 = isFrame ? cy + sy : cy + sy / 2;
+      if (y0 < minY) minY = y0;
+      if (y1 > maxY) maxY = y1;
       if (cz - sz / 2 < minZ) minZ = cz - sz / 2;
       if (cz + sz / 2 > maxZ) maxZ = cz + sz / 2;
     }
@@ -755,7 +813,7 @@ export function buildLayout(layoutId, sizeOver = {}, paletteId = null) {
     const [lo, hi] = layout.limits[k];
     size[k] = clamp(sizeOver[k] ?? layout.defaults[k], lo, hi);
   }
-  const shapes = layout.build(size, palette.mats);
+  const shapes = layout.build(size, palette.mats, palette.id);
   const bounds = estimateBounds(shapes);
   return { layout, style, palette, size, shapes, bounds };
 }

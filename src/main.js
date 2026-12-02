@@ -18,6 +18,7 @@ import { LayerView, drawLayer, drawSection, viewDims, LIGHT_THEME } from './laye
 import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { download, toMcfunction, toSchem, materialList, stacks } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
+import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES } from './gothicDetails.js';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'shape-layers:v1';
@@ -51,13 +52,23 @@ const collapsed = new Set();   // collapsed parts in the list (UI only)
 let palRev = 0;                // bumps when palettes change so walls regenerate
 let layoutBrowser = null;      // Architectural Layouts view controller
 
-// Stamps and walls are block-exact: they are pasted block-for-block instead of converted.
-const isExact = (s) => s.type === 'stamp' || s.type === 'wall';
+// Stamps, walls and gothic framing are block-exact: pasted block-for-block instead of voxel-sampled.
+const isExact = (s) => s.type === 'stamp' || s.type === 'wall' || s.type === 'gothic_frame';
 // shape is shown and converted (visible, and in the solo part if one is soloed)
 const active = (s) => s.visible && (!soloGroup || (s.group || '') === soloGroup);
 const wallCache = new Map();
+const gothicCache = new Map();
 function exactStamp(s) {
   if (s.type === 'stamp') return stampById(s.stampId);
+  if (s.type === 'gothic_frame') {
+    const k = JSON.stringify(s.gothic || {});
+    const c = gothicCache.get(s.id);
+    if (c && c.k === k) return c.st;
+    const st = buildGothicFraming(s.gothic);
+    st.rev = k;
+    gothicCache.set(s.id, { k, st });
+    return st;
+  }
   const k = JSON.stringify(s.wall) + '|' + palRev;
   const c = wallCache.get(s.id);
   if (c && c.k === k) return c.st;
@@ -66,7 +77,11 @@ function exactStamp(s) {
   wallCache.set(s.id, { k, st });
   return st;
 }
-const exactKey = (s) => (s.type === 'stamp' ? `${s.stampId}|${(stampById(s.stampId) || {}).rev}` : `wall|${s.id}|${JSON.stringify(s.wall)}|${palRev}`);
+const exactKey = (s) => (
+  s.type === 'stamp' ? `${s.stampId}|${(stampById(s.stampId) || {}).rev}`
+    : s.type === 'gothic_frame' ? `gothic|${s.id}|${JSON.stringify(s.gothic || {})}`
+      : `wall|${s.id}|${JSON.stringify(s.wall)}|${palRev}`
+);
 
 const stampById = (id) => stamps.find((t) => t.id === id) || null;
 // design units per block (stamps are block-exact, so they need this to size their mesh)
@@ -394,8 +409,9 @@ function convert() {
       const params = voxelParams(s);
       return shapeMatrices(s).map((m, i) => {
         const bb = boxes[i].expandByScalar(1e-4);
+        const innerMat = (params.innerMat && params.innerMat !== s.material) ? blockIndex(params.innerMat) : -1;
         return {
-          type: s.type, add: s.mode === 'add', mat: blockIndex(s.material), params, join: !!params.join,
+          type: s.type, add: s.mode === 'add', mat: blockIndex(s.material), innerMat, params, join: !!params.join,
           inv: Array.from(m.clone().invert().elements),
           aabb: [...bb.min.toArray(), ...bb.max.toArray()],
         };
@@ -534,6 +550,7 @@ function shapeRow(s, idx) {
   const li = document.createElement('li');
   li.className = (s.id === selectedId ? 'sel ' : '') + (s.visible ? '' : 'hidden-shape ') + (s.group ? 'in-group' : '');
   const color = s.mode === 'sub' ? 'transparent' : s.type === 'stamp' ? 'linear-gradient(135deg,#7048e8,#b197fc)'
+    : s.type === 'gothic_frame' ? 'repeating-linear-gradient(45deg,#4b3727 0 3px,#252732 3px 6px)'
     : s.type === 'wall' ? 'repeating-linear-gradient(0deg,#8a8a8a 0 3px,#6b6b6b 3px 6px)' : BLOCKS[blockIndex(s.material)].color;
   const border = s.mode === 'sub' ? 'border:1px dashed var(--sub)' : '';
   li.innerHTML = `
@@ -698,13 +715,18 @@ function select(id) {
 
 const paramsKey = (s) => (s ? `${s.id}|${s.type}|${s.type === 'vault' ? (s.params && s.params.arch) || 'rounded' : ''}` : '');
 
-// Per-shape parameter controls (thickness, roundness, pointiness, ...)
+// Per-shape parameter controls (thickness, roundness, pointiness, gothic framing, ...)
 function renderParams() {
   const wrap = $('p-params');
   const s = selected();
   wrap.innerHTML = '';
   wrap.dataset.for = paramsKey(s);
-  if (!s || isExact(s)) return;
+  if (!s) return;
+  if (s.type === 'gothic_frame') {
+    wrap.appendChild(gothicFrameControls(s));
+    return;
+  }
+  if (isExact(s)) return;
   const curParams = { ...defaultParams(s.type), ...(s.params || {}) };
   if (s.type === 'vault') wrap.appendChild(vaultControls(s));
   for (const d of typeDef(s.type).params || []) {
@@ -739,6 +761,63 @@ function renderParams() {
   }
 }
 
+// Live controls for parametric Gothic interior beams/fences/ribs & exterior buttresses/gable trim.
+function gothicFrameControls(s) {
+  const g = (s.gothic = defaultGothicFrame(s.gothic || {}));
+  const palNames = {
+    'dark-gothic': 'Dark Gothic Stone',
+    'blackstone-blood': 'Blackstone & Crimson',
+    'arcane-weathered': 'Weathered Dark Arcane',
+    'classic-cathedral': 'Classic Cathedral Stone',
+  };
+  const palOpts = Object.keys(GOTHIC_FRAME_PALETTES).map((id) => `<option value="${id}">${palNames[id] || id}</option>`).join('');
+  const box = document.createElement('div');
+  box.className = 'vault-box';
+  box.innerHTML = `
+    <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+    <label class="row"><span>Buttresses</span>
+      <select data-gf="buttresses">
+        <option value="flying">Flying buttresses (open arch)</option>
+        <option value="stepped">Stepped buttresses</option>
+        <option value="none">None</option>
+      </select>
+    </label>
+    <div class="param" data-gf-gap-row><div class="top"><span>Flying arch span</span><input type="number" min="2" max="10" step="1" data-gf="buttressGap" /></div></div>
+    <div class="param"><div class="top"><span>Bay spacing <small>(blocks)</small></span><input type="number" min="4" max="12" step="1" data-gf="baySpacing" /></div></div>
+    <div class="sub-h">Inside the roof arch</div>
+    <label class="chk"><input type="checkbox" data-gf="interiorBeams" /> Timber tie-beams &amp; fence trusses</label>
+    <label class="chk"><input type="checkbox" data-gf="interiorRibs" /> Interior stone arch ribs</label>
+    <label class="chk"><input type="checkbox" data-gf="lanterns" /> Hanging chains &amp; lanterns</label>
+    <div class="sub-h">Outside the roof arch</div>
+    <label class="chk"><input type="checkbox" data-gf="exteriorTrim" /> Stepped gable trim &amp; ridge cresting</label>
+    <small>Inside beams, fence king-posts and stone ribs stay recessed under the roof, while buttresses and gable trim sit outside.</small>`;
+  const update = (key, val) => {
+    s.gothic = { ...defaultGothicFrame(s.gothic), [key]: val };
+    const gapRow = box.querySelector('[data-gf-gap-row]');
+    if (gapRow) gapRow.hidden = s.gothic.buttresses !== 'flying';
+    syncMesh(s); fillProps(); updateDims(); commit();
+  };
+  box.querySelectorAll('[data-gf]').forEach((el) => {
+    const k = el.dataset.gf;
+    if (el.type === 'checkbox') {
+      el.checked = !!g[k];
+      el.onchange = () => update(k, el.checked);
+    } else if (el.type === 'number') {
+      el.value = g[k];
+      el.onchange = () => {
+        const v = Math.round(parseFloat(el.value));
+        if (Number.isFinite(v)) update(k, Math.max(+el.min, Math.min(+el.max, v)));
+      };
+    } else {
+      el.value = g[k];
+      el.onchange = () => update(k, el.value);
+    }
+  });
+  const gapRow = box.querySelector('[data-gf-gap-row]');
+  if (gapRow) gapRow.hidden = g.buttresses !== 'flying';
+  return box;
+}
+
 // Roof controls for a vault, all in BLOCKS (the arch alone, pillars not included).
 // Rise keeps the base where it is (so the roof stays on its pillars); length grows from
 // the start of the roof; "keep ratio" makes the rise follow the span.
@@ -754,6 +833,7 @@ function vaultControls(s) {
     : '<button type="button" data-ratio="0.5" title="Semicircle">½</button>' +
       '<button type="button" data-ratio="0.3333" title="Squashed">⅓</button>' +
       '<button type="button" data-ratio="0.25" title="Flat">¼</button>';
+  const innerOpts = '<option value="">Same as outside</option>' + BLOCKS.map((b) => `<option value="${b.id}">${b.name}</option>`).join('');
   const box = document.createElement('div');
   box.className = 'vault-box';
   box.innerHTML = `
@@ -771,6 +851,8 @@ function vaultControls(s) {
     <div class="ratio-row"><span>rise / span <b data-vault="ratio"></b></span>
       ${ratioButtons}
       <label class="chk" title="Changing the span also scales the rise"><input type="checkbox" data-vault="lock" /> keep ratio</label></div>
+    <label class="row" title="Use a different block on the inside ceiling of the arch (needs shell thickness ≥ 2)"><span>Inside ceiling</span><select data-vault="innerMat">${innerOpts}</select></label>
+    ${isGothic ? `<button type="button" class="wide" data-gothic-frame="1" title="Add contrasting interior fence beams, stone ribs, lanterns & exterior gable trim + flying buttresses">🏰 Add beams, fences &amp; buttresses</button>` : ''}
     <div class="sub-h">Connect another roof</div>
     <div class="btn-row">
       <button type="button" data-connect="cross" title="A second vault crossing this one at 90° (groin vault)">✚ Crossing 90°</button>
@@ -817,8 +899,62 @@ function vaultControls(s) {
     syncMesh(s); fillProps(); commit();
   });
   box.querySelector('[data-vault="lock"]').onchange = (e) => { s.params = { ...(s.params || {}), lockRatio: e.target.checked }; commit(); };
+  box.querySelector('[data-vault="innerMat"]').onchange = (e) => {
+    const innerMat = e.target.value;
+    const curThick = (s.params && s.params.thickness) || 0;
+    const thickness = innerMat && curThick < 2 ? 2 : curThick;
+    s.params = { ...defaultParams('vault'), ...(s.params || {}), innerMat, thickness };
+    syncMesh(s); fillProps(); commit();
+  };
+  const gfBtn = box.querySelector('[data-gothic-frame]');
+  if (gfBtn) gfBtn.onclick = () => addGothicFrameForVault(s);
   box.querySelectorAll('[data-connect]').forEach((b) => b.onclick = () => connectVault(s, b.dataset.connect));
   return box;
+}
+
+function addGothicFrameForVault(s) {
+  const sc = blockScale();
+  const span = Math.max(5, Math.round(Math.abs(s.scale[0]) * sc[0]));
+  const rise = Math.max(4, Math.round(Math.abs(s.scale[1]) * sc[1]));
+  const length = Math.max(4, Math.round(Math.abs(s.scale[2]) * sc[2]));
+  const baseY = Math.max(0, Math.round((s.position[1] - Math.abs(s.scale[1]) / 2) * sc[1]));
+  const p = { ...defaultParams('vault'), ...(s.params || {}) };
+  // Give the roof a 2-block shell + dark oak interior ceiling if it was single-layer
+  if (!p.innerMat) {
+    s.params = { ...p, thickness: Math.max(2, p.thickness || 1), innerMat: s.material === 'dark_oak' ? 'tuff_bricks' : 'dark_oak' };
+    syncMesh(s);
+  }
+  const rotY = ((Math.round((s.rotation[1] || 0) / 90) * 90) % 360 + 360) % 360;
+  const f = {
+    id: nextId++,
+    type: 'gothic_frame',
+    name: `${s.name} beams & buttresses`,
+    mode: 'add',
+    material: 'deepslate_bricks',
+    visible: true,
+    position: [s.position[0], 0, s.position[2]],
+    rotation: [0, rotY, 0],
+    scale: [1, 1, 1],
+    params: {},
+    repeat: defaultRepeat(),
+    group: s.group || 'Gothic Framing',
+    gothic: defaultGothicFrame({
+      name: `${s.name} beams & buttresses`,
+      span,
+      rise,
+      length,
+      wallHeight: baseY,
+      wallSpan: Math.max(3, span - 2),
+      thickness: Math.max(2, p.thickness || 2),
+      point: p.point ?? 1.15,
+      flatten: p.flatten ?? 0,
+      buttresses: baseY >= 4 ? 'flying' : 'none',
+    }),
+  };
+  shapes.splice(shapes.indexOf(s) + 1, 0, f);
+  buildMesh(f);
+  select(f.id);
+  commit();
 }
 
 // Fill the vault controls with the selected roof's size in blocks.
@@ -838,6 +974,8 @@ function fillVaultControls(s) {
   if (r) r.textContent = (rise / span).toFixed(2);
   const lock = document.querySelector('[data-vault="lock"]');
   if (lock) lock.checked = !!(s.params && s.params.lockRatio);
+  const innerSel = document.querySelector('[data-vault="innerMat"]');
+  if (innerSel && document.activeElement !== innerSel) innerSel.value = (s.params && s.params.innerMat) || '';
   const sum = document.querySelector('[data-vault="summary"]');
   if (sum) {
     const box = computeBounds();
@@ -883,10 +1021,13 @@ function fillProps() {
   $('props').classList.toggle('is-stamp', isExact(s));
   if (isExact(s)) {
     const st = exactStamp(s);
-    $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : 'Stamp';
+    $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? 'Gothic' : 'Stamp';
     $('p-stamp-name').textContent = s.type === 'wall'
       ? `${s.wall.length} long × ${s.wall.height} high × ${s.wall.profile.depth} deep`
-      : st ? `${st.name} (${st.size.join(' × ')})` : 'missing stamp';
+      : s.type === 'gothic_frame'
+        ? (st ? `Beams & buttresses (${st.size.join(' × ')})` : 'Gothic framing')
+        : st ? `${st.name} (${st.size.join(' × ')})` : 'missing stamp';
+    $('p-edit-stamp').hidden = s.type === 'gothic_frame';
   }
   set($('p-group'), s.group || '');
   $('p-mode').value = s.mode;
@@ -1183,7 +1324,7 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true }
     if (!existing.isEmpty()) offsetX = Math.round(existing.max.x + 6 - plan.bounds.min[0]);
   }
   for (const spec of plan.shapes) {
-    shapes.push({
+    const item = {
       id: nextId++,
       type: spec.type,
       name: spec.name,
@@ -1196,7 +1337,9 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true }
       params: { ...defaultParams(spec.type), ...(spec.params || {}) },
       repeat: { ...defaultRepeat(), ...(spec.repeat || {}) },
       group: spec.group || plan.layout.name,
-    });
+    };
+    if (spec.gothic) item.gothic = { ...spec.gothic };
+    shapes.push(item);
   }
   settings.bpu = 1;
   settings.stretch = [1, 1, 1];
@@ -1719,8 +1862,14 @@ function initHall() {
     const sel = form.elements[name];
     for (const b of BLOCKS) { const o = document.createElement('option'); o.value = b.id; o.textContent = b.name; sel.appendChild(o); }
   }
+  const innerSel = form.elements.innerMat;
+  if (innerSel) {
+    innerSel.innerHTML = '<option value="">Same as outside</option>';
+    for (const b of BLOCKS) { const o = document.createElement('option'); o.value = b.id; o.textContent = b.name; innerSel.appendChild(o); }
+    innerSel.value = 'dark_oak';
+  }
   form.elements.pillarMat.value = 'spruce';
-  form.elements.roofMat.value = 'stone_bricks';
+  form.elements.roofMat.value = 'deepslate_tiles';
   const num = (n) => parseFloat(form.elements[n].value) || 0;
   let riseTouched = false;
 
@@ -1735,9 +1884,13 @@ function initHall() {
     const roofSpan = form.elements.roofOn.value === 'walls' && wallDepth ? roofW + 2 * wallDepth : roofW;
     const rise = Math.max(0.5, num('rise'));
     const arch = form.elements.arch.value || 'rounded';
+    const innerMat = arch === 'gothic' && form.elements.innerMat ? form.elements.innerMat.value : '';
+    const gothicDepth = arch === 'gothic' && !!(form.elements.gothicDepth && form.elements.gothicDepth.checked);
+    const rawThick = Math.max(0, num('thickness'));
+    const thickness = (arch === 'gothic' && (innerMat || gothicDepth) && rawThick > 0) ? Math.max(2, rawThick) : rawThick;
     return {
       across, w, gap, height, length, every, span, along, style, wallDepth, roofW, roofSpan, rise, arch,
-      thickness: Math.max(0, num('thickness')), roundness: num('roundness'), point: num('point'), flatten: num('flatten'),
+      innerMat, gothicDepth, thickness, roundness: num('roundness'), point: num('point'), flatten: num('flatten'),
     };
   };
 
@@ -1753,8 +1906,9 @@ function initHall() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
     const light = document.documentElement.dataset.resolvedTheme === 'light';
-    const totalW = Math.max(m.span + 2 * m.wallDepth, m.roofSpan);
-    const totalH = m.height + m.rise;
+    const buttressExtra = m.gothicDepth && m.height >= 4 ? 10 : 0;
+    const totalW = Math.max(m.span + 2 * m.wallDepth, m.roofSpan) + buttressExtra;
+    const totalH = m.height + m.rise + (m.gothicDepth ? 3 : 0);
     const padX = 24, padTop = 18, padBot = 16;
     const sc = Math.min((cw - padX * 2) / Math.max(1, totalW), (ch - padTop - padBot) / Math.max(1, totalH));
     const toX = (x) => cw / 2 + x * sc;
@@ -1764,6 +1918,36 @@ function initHall() {
     ctx.strokeStyle = light ? '#c7ccd6' : '#323846';
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(10, toY(0) + 0.5); ctx.lineTo(cw - 10, toY(0) + 0.5); ctx.stroke();
+
+    // exterior flying buttresses (outside the walls, distinct from interior beams)
+    if (m.gothicDepth && m.height >= 4) {
+      const wallOut = m.span / 2 + m.wallDepth;
+      const bFill = light ? '#4a4f5c' : '#596173';
+      ctx.fillStyle = bFill;
+      ctx.strokeStyle = light ? 'rgba(0,0,0,0.4)' : 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 0.8;
+      for (const side of [-1, 1]) {
+        const pIn = side * (wallOut + 2.5);
+        const pOut = side * (wallOut + 4.5);
+        const pxL = Math.min(pIn, pOut), pxW = Math.abs(pOut - pIn);
+        const pierTop = m.height + 1;
+        ctx.fillRect(toX(pxL), toY(pierTop), Math.max(2, pxW * sc), pierTop * sc);
+        ctx.strokeRect(toX(pxL), toY(pierTop), Math.max(2, pxW * sc), pierTop * sc);
+        // pinnacle
+        ctx.beginPath();
+        ctx.moveTo(toX(pxL), toY(pierTop));
+        ctx.lineTo(toX(pxL + pxW / 2), toY(pierTop + 2.5));
+        ctx.lineTo(toX(pxL + pxW), toY(pierTop));
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+        // flying arch strut
+        ctx.beginPath();
+        ctx.moveTo(toX(pIn), toY(m.height * 0.65));
+        ctx.lineTo(toX(side * wallOut), toY(m.height + Math.min(2, m.rise * 0.18)));
+        ctx.lineTo(toX(side * wallOut), toY(m.height + Math.min(2, m.rise * 0.18) - 1.3));
+        ctx.lineTo(toX(pIn), toY(m.height * 0.65 - 1.3));
+        ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    }
 
     // side walls
     if (m.wallDepth) {
@@ -1843,12 +2027,86 @@ function initHall() {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
+    // Contrasting inside ceiling lining + interior timber tie-beam & fence king-post truss
+    if (v.arch === 'gothic' && v.hollow) {
+      const thi0 = Math.asin(Math.min(1, v.q / v.bi)), thi1 = Math.acos(Math.min(1, v.cx / v.ai));
+      const iyApex = v.yc + v.bi * Math.sin(thi1);
+      if (m.innerMat) {
+        ctx.beginPath();
+        const N = 24;
+        for (let i = 0; i <= N; i++) {
+          const th = thi0 + (thi1 - thi0) * (i / N);
+          const ux = i === 0 ? -(-v.cx + v.ai * Math.cos(thi0)) : i === N ? 0 : -(-v.cx + v.ai * Math.cos(th));
+          const uy = i === 0 ? -0.5 : i === N ? iyApex : v.yc + v.bi * Math.sin(th);
+          if (i === 0) ctx.moveTo(ptX(ux), ptY(uy)); else ctx.lineTo(ptX(ux), ptY(uy));
+        }
+        for (let i = 1; i <= N; i++) {
+          const th = thi1 - (thi1 - thi0) * (i / N);
+          const ux = i === N ? (-v.cx + v.ai * Math.cos(thi0)) : -v.cx + v.ai * Math.cos(th);
+          const uy = i === N ? -0.5 : v.yc + v.bi * Math.sin(th);
+          ctx.lineTo(ptX(ux), ptY(uy));
+        }
+        ctx.strokeStyle = BLOCKS[blockIndex(m.innerMat)].color;
+        ctx.lineWidth = Math.max(2, sc * 0.75);
+        ctx.stroke();
+      }
+      if (m.gothicDepth) {
+        const innerAt = (uy) => {
+          const t = (uy - v.yc) / v.bi;
+          return Math.abs(t) >= 1 ? 0 : Math.max(0, -v.cx + v.ai * Math.sqrt(1 - t * t));
+        };
+        const uCollar = -0.5 + (iyApex + 0.5) * 0.28;
+        const collarX = innerAt(uCollar);
+        const beamCol = '#6b472a';
+        const fenceCol = '#8a5d38';
+        // horizontal timber tie-beam
+        if (collarX > 0.05) {
+          ctx.strokeStyle = beamCol;
+          ctx.lineWidth = Math.max(2.2, sc * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(ptX(-collarX), ptY(uCollar));
+          ctx.lineTo(ptX(collarX), ptY(uCollar));
+          ctx.stroke();
+          // vertical fence king-post + queen-posts
+          ctx.strokeStyle = fenceCol;
+          ctx.lineWidth = Math.max(1.2, sc * 0.32);
+          ctx.beginPath();
+          ctx.moveTo(ptX(0), ptY(uCollar));
+          ctx.lineTo(ptX(0), ptY(iyApex));
+          if (collarX > 0.16) {
+            const qx = collarX * 0.5;
+            const qt = (qx + v.cx) / v.ai;
+            const qy = Math.abs(qt) < 1 ? v.yc + v.bi * Math.sqrt(1 - qt * qt) : iyApex;
+            ctx.moveTo(ptX(-qx), ptY(uCollar)); ctx.lineTo(ptX(-qx), ptY(qy));
+            ctx.moveTo(ptX(qx), ptY(uCollar)); ctx.lineTo(ptX(qx), ptY(qy));
+          }
+          ctx.stroke();
+          // hanging chain + lantern below tie-beam
+          ctx.strokeStyle = '#9aa3b5';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(ptX(0), ptY(uCollar));
+          ctx.lineTo(ptX(0), ptY(uCollar) + Math.min(12, sc * 2.5));
+          ctx.stroke();
+          ctx.fillStyle = '#f5b841';
+          ctx.fillRect(ptX(0) - 2, ptY(uCollar) + Math.min(12, sc * 2.5), 4, 4);
+        }
+        // exterior apex finial
+        ctx.strokeStyle = light ? '#383d4a' : '#cfd5e2';
+        ctx.lineWidth = Math.max(1.4, sc * 0.45);
+        ctx.beginPath();
+        ctx.moveTo(ptX(0), ptY(0.5));
+        ctx.lineTo(ptX(0), toY(m.height + m.rise + 2.5));
+        ctx.stroke();
+      }
+    }
+
     // subtle labels
     ctx.fillStyle = light ? '#555d6e' : '#9aa3b5';
     ctx.font = '11px system-ui, sans-serif';
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    ctx.fillText(`Front profile (${m.arch === 'gothic' ? 'gothic' : 'rounded'})`, 10, 6);
+    ctx.fillText(`Front profile (${m.arch === 'gothic' ? (m.gothicDepth ? 'gothic · inside beams + outside buttresses' : 'gothic') : 'rounded'})`, 10, 6);
     ctx.textAlign = 'right';
     ctx.fillText(`${m.roofSpan}w × ${m.rise}h · peak y ${m.height + m.rise}`, cw - 10, 6);
   };
@@ -1872,6 +2130,8 @@ function initHall() {
     const isGothic = form.elements.arch.value === 'gothic';
     $('hall-round-row').hidden = isGothic;
     $('hall-point-row').hidden = !isGothic;
+    if ($('hall-inner-row')) $('hall-inner-row').hidden = !isGothic;
+    if ($('hall-depth-row')) $('hall-depth-row').hidden = !isGothic;
     renderRisePresets();
   };
 
@@ -1881,7 +2141,8 @@ function initHall() {
     form.elements.flatOut.value = form.elements.flatten.value;
     const m = metrics();
     $('hall-summary').textContent = `Outer pillars: ${m.span} wide · ${m.across} × ${m.along} pillars · ` +
-      `${m.arch === 'gothic' ? 'gothic' : 'rounded'} roof ${m.roofSpan} wide × ${m.rise} high (ratio ${(m.rise / m.roofSpan).toFixed(2)}), peak at y ${m.height + m.rise}`;
+      `${m.arch === 'gothic' ? 'gothic' : 'rounded'} roof ${m.roofSpan} wide × ${m.rise} high (ratio ${(m.rise / m.roofSpan).toFixed(2)}), peak at y ${m.height + m.rise}` +
+      (m.gothicDepth ? ' · + interior fence beams & exterior flying buttresses' : '');
     drawPreview(m);
   };
 
@@ -1946,9 +2207,41 @@ function initHall() {
     const roof = makeShape('vault', {
       name: m.arch === 'gothic' ? 'Gothic roof' : 'Vault roof', material: form.elements.roofMat.value, group: 'Roof',
       position: [0, m.height + m.rise / 2, m.length / 2], scale: [m.roofSpan, m.rise, m.length],
-      params: { ...defaultParams('vault'), arch: m.arch, thickness: m.thickness, roundness: m.roundness, point: m.point, flatten: m.flatten },
+      params: { ...defaultParams('vault'), arch: m.arch, thickness: m.thickness, roundness: m.roundness, point: m.point, flatten: m.flatten, innerMat: m.innerMat },
     });
     shapes.push(roof);
+    if (m.gothicDepth) {
+      shapes.push({
+        id: nextId++,
+        type: 'gothic_frame',
+        name: 'Gothic beams & flying buttresses',
+        mode: 'add',
+        material: 'deepslate_bricks',
+        visible: true,
+        position: [0, 0, m.length / 2],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        params: {},
+        repeat: defaultRepeat(),
+        group: 'Gothic Framing',
+        gothic: defaultGothicFrame({
+          name: 'Gothic beams & flying buttresses',
+          span: m.roofSpan,
+          rise: m.rise,
+          length: m.length,
+          wallHeight: m.height,
+          wallSpan: Math.max(3, m.span + 2 * m.wallDepth),
+          thickness: Math.max(2, m.thickness),
+          point: m.point,
+          flatten: m.flatten,
+          baySpacing: Math.max(4, Math.min(10, Math.round(m.every))),
+          buttresses: m.height >= 4 ? 'flying' : 'none',
+          buttressGap: 2,
+          gableEnds: 'both',
+          lanterns: true,
+        }),
+      });
+    }
     // 1 unit = 1 block so the pillar spacing is exact
     settings.bpu = 1; settings.stretch = [1, 1, 1]; settings.stairs = true;
     lastDims = null;

@@ -71,9 +71,16 @@ export function makeParts(type, p = {}) {
         return ((Math.abs(x) + v.cx) / v.a) ** v.n + (Math.abs(y - v.yc) / v.b) ** v.n <= 1;
       };
       if (!v.hollow) return { outer };
-      // the cavity runs the full length (open ends) and stops at the base
-      return { outer, cavity: (x, y, z) => z >= -0.5 && z <= 0.5 && y >= -0.5 &&
-        ((Math.abs(x) + v.cx) / v.ai) ** v.n + (Math.abs(y - v.yc) / v.bi) ** v.n < 1 };
+      const am = (v.a + v.ai) * 0.5, bm = (v.b + v.bi) * 0.5;
+      // the cavity runs the full length (open ends) and stops at the base;
+      // `inner` splits the shell halfway so the inside ceiling can use a different material than the outside roof.
+      return {
+        outer,
+        cavity: (x, y, z) => z >= -0.5 && z <= 0.5 && y >= -0.5 &&
+          ((Math.abs(x) + v.cx) / v.ai) ** v.n + (Math.abs(y - v.yc) / v.bi) ** v.n < 1,
+        inner: (x, y, z) => z >= -0.5 && z <= 0.5 && y >= -0.5 &&
+          ((Math.abs(x) + v.cx) / am) ** v.n + (Math.abs(y - v.yc) / bm) ** v.n <= 1,
+      };
     }
     default: return null;
   }
@@ -143,7 +150,14 @@ export function voxelize(job, onProgress) {
     const parts = makeParts(s.type, s.params);
     if (!parts) return null;
     const joined = !!(s.join && s.add);
-    return { ...s, joined, test: joined ? parts.outer : makeTest(s.type, s.params), cavity: joined ? parts.cavity || null : null };
+    const hasInner = s.add && Number.isInteger(s.innerMat) && s.innerMat >= 0 && s.innerMat !== s.mat && !!parts.inner;
+    return {
+      ...s,
+      joined,
+      test: joined ? parts.outer : makeTest(s.type, s.params),
+      cavity: joined ? parts.cavity || null : null,
+      inner: hasInner ? parts.inner : null,
+    };
   }).filter(Boolean);
   const total = W * H * D;
   const kind = new Uint8Array(total);
@@ -177,7 +191,10 @@ export function voxelize(job, onProgress) {
           if (!hasAdd) continue;
 
           usedMats.length = 0;
-          for (const s of active) if (s.add) { counts[s.mat] = 0; usedMats.push(s.mat); }
+          for (const s of active) if (s.add) {
+            counts[s.mat] = 0; usedMats.push(s.mat);
+            if (s.inner) { counts[s.innerMat] = 0; usedMats.push(s.innerMat); }
+          }
           oct.fill(0);
 
           for (let hy = 0; hy < 2; hy++) for (let hz = 0; hz < 2; hz++) for (let hx = 0; hx < 2; hx++) {
@@ -195,7 +212,11 @@ export function voxelize(job, onProgress) {
                     const ly = m[1] * px + m[5] * py + m[9] * pz + m[13];
                     const lz = m[2] * px + m[6] * py + m[10] * pz + m[14];
                     if (s.test(lx, ly, lz)) {
-                      if (s.add) { occ = true; owner = s.mat; ownerJoined = s.joined; } else occ = false;
+                      if (s.add) {
+                        occ = true;
+                        owner = (s.inner && s.inner(lx, ly, lz)) ? s.innerMat : s.mat;
+                        ownerJoined = s.joined;
+                      } else occ = false;
                     }
                     if (s.cavity && !inCavity && s.cavity(lx, ly, lz)) inCavity = true;
                   }

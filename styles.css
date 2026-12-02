@@ -209,8 +209,8 @@ dialog h3 { margin: 0 0 4px; }
 fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0; min-width: 0; }
 legend { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 0 4px; }
 fieldset label { display: grid; grid-template-columns: 1fr 90px auto; align-items: center; gap: 6px; margin: 5px 0; }
-fieldset label[hidden] { display: none; }
 fieldset label.chk { display: flex; }
+fieldset label[hidden] { display: none; }
 fieldset output { min-width: 26px; color: var(--muted); }
 fieldset input[type="number"], fieldset select { width: 100%; }
 .hall-presets { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: -2px 0 6px; font-size: 11px; color: var(--muted); }
