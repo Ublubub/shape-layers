@@ -1,4 +1,15 @@
 import { BLOCKS, blockState, FULL } from './blocks.js';
+import { parseState, rotateState } from './blockstates.js';
+
+export const MC_VERSIONS = [
+  { id: '1.21.4', label: 'Minecraft 1.21.4 (Latest)', dataVersion: 4189, litematicVersion: 7 },
+  { id: '1.21.1', label: 'Minecraft 1.21 / 1.21.1', dataVersion: 3955, litematicVersion: 7 },
+  { id: '1.20.4', label: 'Minecraft 1.20.4', dataVersion: 3700, litematicVersion: 6 },
+  { id: '1.20.1', label: 'Minecraft 1.20.1', dataVersion: 3465, litematicVersion: 6 },
+  { id: '1.19.4', label: 'Minecraft 1.19.4', dataVersion: 3337, litematicVersion: 6 },
+];
+
+export const DEFAULT_MC_VERSION = MC_VERSIONS[0];
 
 export function download(name, data, type = 'application/octet-stream') {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
@@ -9,6 +20,40 @@ export function download(name, data, type = 'application/octet-stream') {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// Check whether any blocks in the voxel grid require a newer Minecraft version than `dataVersion`.
+export function checkVersionCompatibility(v, dataVersion = 4189) {
+  if (!v) return { ok: true, warnings: [] };
+  const newer121 = new Set();
+  const newer1214 = new Set();
+  const inspect = (st) => {
+    const id = parseState(st).name;
+    if (/(^|_)(tuff_brick|polished_tuff|chiseled_tuff|copper_grate|copper_bulb|chiseled_copper|crafter)/.test(id)) {
+      newer121.add(id);
+    }
+    if (/(^|_)(pale_oak|resin_brick|creaking)/.test(id)) {
+      newer1214.add(id);
+    }
+  };
+  const { W, H, D, kind, mat, meta, custom } = v;
+  const total = W * H * D;
+  const seen = new Set();
+  for (let i = 0; i < total; i++) {
+    if (!kind[i]) continue;
+    const key = kind[i] === 5 ? `c:${meta[i]}` : `${kind[i]}:${mat[i]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    inspect(blockState(mat[i], kind[i], meta[i], custom));
+  }
+  const warnings = [];
+  if (dataVersion < 3953 && newer121.size) {
+    warnings.push(`Uses Minecraft 1.21+ blocks (${[...newer121].slice(0, 3).join(', ')}) — switch to 1.21+ or swap palettes.`);
+  }
+  if (dataVersion < 4189 && newer1214.size) {
+    warnings.push(`Uses Minecraft 1.21.4+ blocks (${[...newer1214].slice(0, 3).join(', ')}).`);
+  }
+  return { ok: warnings.length === 0, warnings };
 }
 
 // ---------- .mcfunction (datapack / command blocks) ----------
@@ -43,30 +88,370 @@ export function toMcfunction(v) {
   return out.join('\n') + '\n';
 }
 
-// ---------- Sponge Schematic v2 (.schem) for WorldEdit / Litematica ----------
-function nbtWriter() {
-  let buf = new Uint8Array(4096), view = new DataView(buf.buffer), len = 0;
+// ---------- Shared binary NBT writer (big-endian) ----------
+function nbtWriter(initialCap = 16384) {
+  let buf = new Uint8Array(initialCap), view = new DataView(buf.buffer), len = 0;
   const enc = new TextEncoder();
   const ensure = (n) => {
     if (len + n <= buf.length) return;
-    const nb = new Uint8Array(Math.max(buf.length * 2, len + n));
-    nb.set(buf); buf = nb; view = new DataView(buf.buffer);
+    let cap = buf.length;
+    while (cap < len + n) cap *= 2;
+    const nb = new Uint8Array(cap);
+    nb.set(buf);
+    buf = nb;
+    view = new DataView(buf.buffer);
   };
   const w = {
     u8(v) { ensure(1); view.setUint8(len, v); len += 1; },
-    u16(v) { ensure(2); view.setUint16(len, v); len += 2; },
-    i32(v) { ensure(4); view.setInt32(len, v); len += 4; },
+    u16(v) { ensure(2); view.setUint16(len, v, false); len += 2; },
+    i32(v) { ensure(4); view.setInt32(len, v, false); len += 4; },
+    i64(v) { ensure(8); view.setBigInt64(len, BigInt(v), false); len += 8; },
+    u64(v) { ensure(8); view.setBigUint64(len, BigInt(v), false); len += 8; },
     bytes(b) { ensure(b.length); buf.set(b, len); len += b.length; },
-    str(s) { const b = enc.encode(s); w.u16(b.length); w.bytes(b); },
+    str(s) { const b = enc.encode(String(s)); w.u16(b.length); w.bytes(b); },
     tag(type, name) { w.u8(type); w.str(name); },
+    list(elemType, count) { w.u8(elemType); w.i32(count); },
     end() { w.u8(0); },
+    xyz(name, x, y, z) {
+      w.tag(10, name);
+      w.tag(3, 'x'); w.i32(x);
+      w.tag(3, 'y'); w.i32(y);
+      w.tag(3, 'z'); w.i32(z);
+      w.end();
+    },
+    blockStateEntry(stStr) {
+      const parsed = parseState(stStr);
+      w.tag(8, 'Name'); w.str(parsed.id);
+      const keys = Object.keys(parsed.props || {});
+      if (keys.length) {
+        w.tag(10, 'Properties');
+        for (const k of keys.sort()) {
+          w.tag(8, k); w.str(parsed.props[k]);
+        }
+        w.end();
+      }
+      w.end();
+    },
     result() { return buf.slice(0, len); },
   };
   return w;
 }
 
-// DataVersion 3953 = Minecraft 1.21 (needed for tuff bricks). WorldEdit upgrades older/newer as needed.
-export async function toSchem(v, dataVersion = 3953) {
+async function gzipBlob(rawBytes) {
+  const stream = new Blob([rawBytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Blob([await new Response(stream).arrayBuffer()], { type: 'application/octet-stream' });
+}
+
+// Rotate voxel coordinate (x, y, z) clockwise viewed from above by `turns` (0..3).
+function rotDims(W, H, D, turns) {
+  return (turns & 1) ? [D, H, W] : [W, H, D];
+}
+function rotCoord(x, y, z, W, D, turns) {
+  if (turns === 1) return [D - 1 - z, y, x];
+  if (turns === 2) return [W - 1 - x, y, D - 1 - z];
+  if (turns === 3) return [z, y, W - 1 - x];
+  return [x, y, z];
+}
+
+// Pack palette indices tightly into 64-bit longs matching Masa's LitematicaBitArray.
+export function packLitematicaBitArray(indices, paletteSize) {
+  const bits = Math.max(2, 32 - Math.clz32(Math.max(1, paletteSize - 1)));
+  const longCount = Math.max(1, Math.ceil((indices.length * bits) / 64));
+  const longs = new BigUint64Array(longCount);
+  const mask64 = 0xffffffffffffffffn;
+  const bitsBig = BigInt(bits);
+  for (let i = 0; i < indices.length; i++) {
+    const val = indices[i];
+    if (!val) continue;
+    const vBig = BigInt(val);
+    const startBit = i * bits;
+    const startLong = Math.floor(startBit / 64);
+    const bitOff = startBit - startLong * 64;
+    const shift = BigInt(bitOff);
+    longs[startLong] = (longs[startLong] | ((vBig << shift) & mask64)) & mask64;
+    if (bitOff + bits > 64) {
+      longs[startLong + 1] = (longs[startLong + 1] | (vBig >> (64n - shift))) & mask64;
+    }
+  }
+  return { longs, bits };
+}
+
+// ---------- Native Litematica (.litematic) with optional per-part Sub-Regions ----------
+export function buildLitematicNBT(v, {
+  name = 'Shape Layers Build',
+  author = 'Shape Layers',
+  description = '',
+  dataVersion = DEFAULT_MC_VERSION.dataVersion,
+  splitParts = true,
+  includeParts = null,
+  originMode = 'corner',
+  rotateTurns = 0,
+  timestamp = Date.now(),
+} = {}) {
+  const { W, H, D, kind, mat, meta, custom } = v;
+  const turns = ((Math.round(rotateTurns) % 4) + 4) % 4;
+  const [EW, EH, ED] = rotDims(W, H, D, turns);
+
+  const hasParts = Array.isArray(v.parts) && v.parts.length > 0 && v.part;
+  const useSubRegions = !!(splitParts && hasParts && v.parts.length > 1);
+  const allowedParts = includeParts ? new Set(includeParts) : null;
+
+  // Group every included non-air voxel into region buckets (either per build part or single "Main" region)
+  const regionMap = new Map(); // regionName -> { name, min: [x,y,z], max: [x,y,z], cells: [[rx,ry,rz,st], ...] }
+  const stateCache = new Map();
+  const resolvedState = (i) => {
+    const k = kind[i];
+    const cacheKey = k === 5 ? `c:${meta[i]}` : `${k}:${mat[i]}:${meta[i]}`;
+    let s = stateCache.get(cacheKey);
+    if (s === undefined) {
+      const raw = blockState(mat[i], k, meta[i], custom);
+      s = turns ? rotateState(raw, turns) : raw;
+      stateCache.set(cacheKey, s);
+    }
+    return s;
+  };
+
+  let totalBlocks = 0;
+  let globalMinX = Infinity, globalMinY = Infinity, globalMinZ = Infinity;
+  let globalMaxX = -1, globalMaxY = -1, globalMaxZ = -1;
+
+  for (let y = 0; y < H; y++) {
+    const yOff = y * W * D;
+    for (let z = 0; z < D; z++) {
+      const zOff = yOff + z * W;
+      for (let x = 0; x < W; x++) {
+        const i = zOff + x;
+        if (!kind[i]) continue;
+        const pIdx = hasParts ? (v.part[i] || 1) : 1;
+        if (allowedParts && !allowedParts.has(pIdx)) continue;
+
+        const rName = useSubRegions ? (v.parts[pIdx - 1] || `Part ${pIdx}`) : (name.trim() || 'Main');
+        const [rx, ry, rz] = rotCoord(x, y, z, W, D, turns);
+        const st = resolvedState(i);
+
+        let reg = regionMap.get(rName);
+        if (!reg) {
+          reg = {
+            name: rName,
+            minX: rx, minY: ry, minZ: rz,
+            maxX: rx, maxY: ry, maxZ: rz,
+            blocks: [],
+          };
+          regionMap.set(rName, reg);
+        } else {
+          if (rx < reg.minX) reg.minX = rx;
+          if (ry < reg.minY) reg.minY = ry;
+          if (rz < reg.minZ) reg.minZ = rz;
+          if (rx > reg.maxX) reg.maxX = rx;
+          if (ry > reg.maxY) reg.maxY = ry;
+          if (rz > reg.maxZ) reg.maxZ = rz;
+        }
+        reg.blocks.push(rx, ry, rz, st);
+        totalBlocks++;
+
+        if (rx < globalMinX) globalMinX = rx;
+        if (ry < globalMinY) globalMinY = ry;
+        if (rz < globalMinZ) globalMinZ = rz;
+        if (rx > globalMaxX) globalMaxX = rx;
+        if (ry > globalMaxY) globalMaxY = ry;
+        if (rz > globalMaxZ) globalMaxZ = rz;
+      }
+    }
+  }
+
+  if (!totalBlocks) {
+    throw new Error('No blocks selected to export.');
+  }
+
+  // Tight enclosing size of exported selection
+  const encW = globalMaxX - globalMinX + 1;
+  const encH = globalMaxY - globalMinY + 1;
+  const encD = globalMaxZ - globalMinZ + 1;
+
+  // Origin anchor shift (in Litematica, Position is relative to where the player stands when placing)
+  let anchorX = -globalMinX;
+  let anchorY = -globalMinY;
+  let anchorZ = -globalMinZ;
+  if (originMode === 'center') {
+    anchorX -= Math.floor(encW / 2);
+    anchorZ -= Math.floor(encD / 2);
+  } else if (originMode === 'front') {
+    anchorX -= Math.floor(encW / 2);
+    anchorZ -= (encD - 1);
+  }
+
+  // Preserve architectural build order when writing sub-regions
+  const orderedRegions = [];
+  if (useSubRegions) {
+    for (const pName of v.parts) {
+      if (regionMap.has(pName)) orderedRegions.push(regionMap.get(pName));
+    }
+    for (const [k, reg] of regionMap) {
+      if (!orderedRegions.includes(reg)) orderedRegions.push(reg);
+    }
+  } else {
+    for (const reg of regionMap.values()) orderedRegions.push(reg);
+  }
+
+  let totalVolume = 0;
+  for (const reg of orderedRegions) {
+    const sx = reg.maxX - reg.minX + 1;
+    const sy = reg.maxY - reg.minY + 1;
+    const sz = reg.maxZ - reg.minZ + 1;
+    reg.sx = sx; reg.sy = sy; reg.sz = sz;
+    totalVolume += sx * sy * sz;
+  }
+
+  const litematicVer = dataVersion >= 3837 ? 7 : 6;
+  const desc = description || `Exported from Shape Layers (${encW}×${encH}×${encD}, ${totalBlocks.toLocaleString()} blocks, ${orderedRegions.length} region${orderedRegions.length === 1 ? '' : 's'})`;
+
+  const w = nbtWriter(Math.max(16384, totalBlocks * 4));
+  // Root unnamed compound
+  w.tag(10, '');
+
+  w.tag(3, 'MinecraftDataVersion'); w.i32(dataVersion);
+  w.tag(3, 'Version'); w.i32(litematicVer);
+  w.tag(3, 'SubVersion'); w.i32(1);
+
+  // Metadata
+  w.tag(10, 'Metadata');
+  w.tag(8, 'Author'); w.str(author || 'Shape Layers');
+  w.tag(8, 'Description'); w.str(desc);
+  w.xyz('EnclosingSize', encW, encH, encD);
+  w.tag(8, 'Name'); w.str(name || 'Shape Layers Build');
+  w.tag(3, 'RegionCount'); w.i32(orderedRegions.length);
+  w.tag(4, 'TimeCreated'); w.i64(BigInt(Math.round(timestamp)));
+  w.tag(4, 'TimeModified'); w.i64(BigInt(Math.round(timestamp)));
+  w.tag(3, 'TotalBlocks'); w.i32(totalBlocks);
+  w.tag(3, 'TotalVolume'); w.i32(totalVolume);
+  w.end(); // Metadata
+
+  // Regions
+  w.tag(10, 'Regions');
+  for (const reg of orderedRegions) {
+    const { sx, sy, sz, minX, minY, minZ, blocks } = reg;
+    const vol = sx * sy * sz;
+    const palette = ['minecraft:air'];
+    const pMap = new Map([['minecraft:air', 0]]);
+    const indices = new Uint32Array(vol);
+    const layerSize = sx * sz;
+
+    for (let k = 0; k < blocks.length; k += 4) {
+      const lx = blocks[k] - minX;
+      const ly = blocks[k + 1] - minY;
+      const lz = blocks[k + 2] - minZ;
+      const st = blocks[k + 3];
+      let pid = pMap.get(st);
+      if (pid === undefined) {
+        pid = palette.length;
+        palette.push(st);
+        pMap.set(st, pid);
+      }
+      indices[lx + lz * sx + ly * layerSize] = pid;
+    }
+
+    const { longs } = packLitematicaBitArray(indices, palette.length);
+
+    w.tag(10, reg.name);
+    w.xyz('Position', minX + anchorX, minY + anchorY, minZ + anchorZ);
+    w.xyz('Size', sx, sy, sz);
+
+    w.tag(9, 'BlockStatePalette');
+    w.list(10, palette.length);
+    for (const stStr of palette) w.blockStateEntry(stStr);
+
+    w.tag(12, 'BlockStates');
+    w.i32(longs.length);
+    for (let li = 0; li < longs.length; li++) w.u64(longs[li]);
+
+    w.tag(9, 'Entities'); w.list(10, 0);
+    w.tag(9, 'TileEntities'); w.list(10, 0);
+    w.tag(9, 'PendingBlockTicks'); w.list(10, 0);
+    w.tag(9, 'PendingFluidTicks'); w.list(10, 0);
+    w.end(); // Region
+  }
+  w.end(); // Regions
+
+  w.end(); // Root
+  return w.result();
+}
+
+export async function toLitematic(v, options = {}) {
+  const raw = buildLitematicNBT(v, options);
+  return gzipBlob(raw);
+}
+
+// ---------- Vanilla Structure (.nbt) for Create Mod / Structure Blocks / Litematica ----------
+export function buildStructureNBT(v, {
+  dataVersion = DEFAULT_MC_VERSION.dataVersion,
+  includeParts = null,
+  rotateTurns = 0,
+} = {}) {
+  const { W, H, D, kind, mat, meta, custom } = v;
+  const turns = ((Math.round(rotateTurns) % 4) + 4) % 4;
+  const [EW, EH, ED] = rotDims(W, H, D, turns);
+  const hasParts = Array.isArray(v.parts) && v.parts.length > 0 && v.part;
+  const allowedParts = includeParts ? new Set(includeParts) : null;
+
+  const palette = [];
+  const pMap = new Map();
+  const blocks = [];
+  const stateCache = new Map();
+
+  for (let y = 0; y < H; y++) {
+    const yOff = y * W * D;
+    for (let z = 0; z < D; z++) {
+      const zOff = yOff + z * W;
+      for (let x = 0; x < W; x++) {
+        const i = zOff + x;
+        if (!kind[i]) continue;
+        if (allowedParts && hasParts && !allowedParts.has(v.part[i] || 1)) continue;
+        const k = kind[i];
+        const ck = k === 5 ? `c:${meta[i]}` : `${k}:${mat[i]}:${meta[i]}`;
+        let st = stateCache.get(ck);
+        if (st === undefined) {
+          const raw = blockState(mat[i], k, meta[i], custom);
+          st = turns ? rotateState(raw, turns) : raw;
+          stateCache.set(ck, st);
+        }
+        let pid = pMap.get(st);
+        if (pid === undefined) { pid = palette.length; palette.push(st); pMap.set(st, pid); }
+        const [rx, ry, rz] = rotCoord(x, y, z, W, D, turns);
+        blocks.push(rx, ry, rz, pid);
+      }
+    }
+  }
+
+  const w = nbtWriter(Math.max(8192, blocks.length * 8));
+  w.tag(10, '');
+  w.tag(3, 'DataVersion'); w.i32(dataVersion);
+
+  w.tag(9, 'size'); w.list(3, 3);
+  w.i32(EW); w.i32(EH); w.i32(ED);
+
+  w.tag(9, 'palette'); w.list(10, palette.length);
+  for (const stStr of palette) w.blockStateEntry(stStr);
+
+  const count = blocks.length / 4;
+  w.tag(9, 'blocks'); w.list(10, count);
+  for (let k = 0; k < blocks.length; k += 4) {
+    w.tag(9, 'pos'); w.list(3, 3);
+    w.i32(blocks[k]); w.i32(blocks[k + 1]); w.i32(blocks[k + 2]);
+    w.tag(3, 'state'); w.i32(blocks[k + 3]);
+    w.end();
+  }
+
+  w.tag(9, 'entities'); w.list(10, 0);
+  w.end();
+  return w.result();
+}
+
+export async function toStructureNbt(v, options = {}) {
+  return gzipBlob(buildStructureNBT(v, options));
+}
+
+// ---------- Sponge Schematic v2 (.schem) for WorldEdit / Litematica ----------
+export async function toSchem(v, dataVersion = DEFAULT_MC_VERSION.dataVersion) {
   const { W, H, D, kind, mat, meta, custom } = v;
   const palette = new Map([['minecraft:air', 0]]);
   const data = [];
@@ -78,7 +463,6 @@ export async function toSchem(v, dataVersion = 3953) {
       id = palette.get(st);
       if (id === undefined) { id = palette.size; palette.set(st, id); }
     }
-    // varint
     let n = id;
     while (n & ~0x7f) { data.push((n & 0x7f) | 0x80); n >>>= 7; }
     data.push(n);
@@ -97,9 +481,7 @@ export async function toSchem(v, dataVersion = 3953) {
   w.tag(7, 'BlockData'); w.i32(data.length); w.bytes(Uint8Array.from(data));
   w.tag(11, 'Offset'); w.i32(3); w.i32(0); w.i32(0); w.i32(0);
   w.end();
-  const raw = w.result();
-  const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
-  return new Blob([await new Response(stream).arrayBuffer()], { type: 'application/octet-stream' });
+  return gzipBlob(w.result());
 }
 
 // ---------- Material list ----------
@@ -131,6 +513,7 @@ export function survivalMaterialList(matData, useStonecutter = true) {
 }
 
 export function stacks(n) {
+  if (!n) return '0';
   const s = Math.floor(n / 64), r = n % 64;
   if (!s) return `${r}`;
   return r ? `${s}×64 + ${r}` : `${s}×64`;

@@ -494,14 +494,16 @@ export class LayoutBrowser {
     this.renderGrid();
     this.renderInspector();
 
-    const load = (targetView) => {
+    const load = (targetView, extra = {}) => {
       const built = buildLayout(this.layoutId, this.currentSize(), this.paletteId, this.currentOpts());
       const replace = $('lb-replace').checked;
-      this.onLoad(built, { targetView, replace });
+      this.onLoad(built, { targetView, replace, ...extra });
     };
     $('lb-build-layers').onclick = () => load('layers');
     $('lb-build-blocks').onclick = () => load('blocks');
     $('lb-build-design').onclick = () => load('design');
+    const litBtn = $('lb-build-litematica');
+    if (litBtn) litBtn.onclick = () => load('blocks', { openLitematica: true });
 
     const randBtn = $('lb-rand-btn');
     if (randBtn) {

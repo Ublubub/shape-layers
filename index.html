@@ -40,10 +40,13 @@
           <button id="btn-save">Save project (.json)</button>
         </div>
       </div>
+      <button id="btn-litematica" class="primary" title="Export directly to Litematica (.litematic) with sub-regions &amp; schematics folder sync">⚡ Litematica</button>
       <div class="menu">
-        <button id="btn-export" class="primary" title="Download your build for Minecraft">Export ▾</button>
+        <button id="btn-export" title="Download your build in other formats">Export ▾</button>
         <div class="menu-list" id="export-menu" hidden>
-          <button data-export="schem"><b>Schematic (.schem)</b><small>Paste with WorldEdit or Litematica</small></button>
+          <button data-export="litematic"><b>⚡ Litematica Studio (.litematic)</b><small>Native sub-regions, origin anchor &amp; direct schematics/ folder save</small></button>
+          <button data-export="schem"><b>WorldEdit Schematic (.schem)</b><small>Sponge v2 schematic for WorldEdit &amp; Litematica</small></button>
+          <button data-export="nbt"><b>Vanilla Structure (.nbt)</b><small>For Create Mod, Structure Blocks &amp; Litematica</small></button>
           <button data-export="sheet"><b>Printable building manual</b><small>Ground-up 3D + 2D step booklet to print or save as PDF</small></button>
           <button data-export="materials"><b>Material list (.csv)</b><small>Survival gathering breakdown or placed blocks, in stacks</small></button>
           <button data-export="mcfunction"><b>Commands (.mcfunction)</b><small>Build it with a datapack or command blocks</small></button>
@@ -374,6 +377,7 @@
       <div class="lb-actions">
         <label class="chk"><input type="checkbox" id="lb-replace" checked /> Replace current build</label>
         <button type="button" id="lb-build-layers" class="primary wide">🧱 Follow layer by layer ›</button>
+        <button type="button" id="lb-build-litematica" class="wide lit-accent-btn">⚡ Export directly to Litematica (.litematic)</button>
         <div class="btn-row">
           <button type="button" id="lb-build-blocks">👁 3D Blocks</button>
           <button type="button" id="lb-build-design">✎ Edit in Design</button>
@@ -390,6 +394,7 @@
           <p class="muted">Authentic Minecraft block textures with exact Survival crafting math — know how many raw blocks, logs, and ingots to mine before you build.</p>
         </div>
         <div class="mat-header-actions">
+          <button type="button" id="mat-litematica-btn" class="lit-accent-btn" title="Export build to Litematica (.litematic)">⚡ Send to Litematica</button>
           <button type="button" id="mat-copy-btn" title="Copy checklist to clipboard">📋 Copy checklist</button>
           <button type="button" id="mat-csv-btn" class="primary" title="Download CSV spreadsheet">⬇ Export CSV</button>
           <button type="button" id="mat-reset-checks" title="Clear all gathered checkmarks">↺ Reset checks</button>
@@ -624,6 +629,122 @@
       <button id="w-close" type="button">Continue my build</button>
     </div>
   </dialog>
+
+  <dialog id="litematica-dialog" class="lit-dialog">
+    <div class="lit-head">
+      <div>
+        <h3>⚡ Litematica Export Studio</h3>
+        <p class="muted">Export native <code>.litematic</code> holograms with toggleable sub-regions, smart floor anchors, and 1-click saving to your Minecraft folder.</p>
+      </div>
+      <button id="lit-close" type="button" class="icon-btn" title="Close">✕</button>
+    </div>
+
+    <div class="lit-summary-bar" id="lit-summary"></div>
+    <div class="lit-ver-warn" id="lit-ver-warn" hidden></div>
+
+    <div class="lit-grid">
+      <label class="lit-field">
+        <span>Schematic name</span>
+        <input id="lit-name" type="text" placeholder="gothic-cathedral" />
+      </label>
+      <label class="lit-field">
+        <span>Minecraft version</span>
+        <select id="lit-mc-ver"></select>
+      </label>
+    </div>
+
+    <section class="lit-sec">
+      <div class="lit-sec-head">
+        <label class="chk"><input type="checkbox" id="lit-split-parts" checked /> <b>Split into Litematica Sub-Regions by build part</b></label>
+        <small class="muted">Lets you toggle Foundation, Walls, Roof, and Gothic Framing on/off individually inside Litematica!</small>
+      </div>
+      <div id="lit-parts-wrap" class="lit-parts-wrap">
+        <div class="lit-parts-bar">
+          <span class="muted">Include parts:</span>
+          <button type="button" id="lit-parts-all">Select all</button>
+          <button type="button" id="lit-parts-none">None</button>
+        </div>
+        <div class="lit-parts-list" id="lit-parts-list"></div>
+      </div>
+    </section>
+
+    <div class="lit-grid">
+      <section class="lit-sec">
+        <span class="lit-lbl">Placement origin (where you stand)</span>
+        <div class="seg" id="lit-origin">
+          <button type="button" data-origin="corner">Corner</button>
+          <button type="button" data-origin="center" class="active">Center of floor</button>
+          <button type="button" data-origin="front">Front door</button>
+        </div>
+        <small class="muted" id="lit-origin-hint"></small>
+      </section>
+      <section class="lit-sec">
+        <span class="lit-lbl">Rotate schematic before export</span>
+        <div class="seg" id="lit-rotate">
+          <button type="button" data-rot="0" class="active">0°</button>
+          <button type="button" data-rot="1">90° CW</button>
+          <button type="button" data-rot="2">180°</button>
+          <button type="button" data-rot="3">270°</button>
+        </div>
+        <small class="muted">Rotates stairs, slabs, logs &amp; trapdoors automatically.</small>
+      </section>
+    </div>
+
+    <section class="lit-folder-box">
+      <div class="lit-folder-top">
+        <div class="lit-folder-pill" id="lit-folder-status"></div>
+        <div class="lit-folder-btns">
+          <button type="button" id="lit-link-folder">📁 Link schematics folder</button>
+          <button type="button" id="lit-unlink-folder" hidden>Unlink</button>
+        </div>
+      </div>
+      <div class="lit-path-row">
+        <span class="muted">Default folder:</span>
+        <code id="lit-os-path">%appdata%\.minecraft\schematics</code>
+        <button type="button" id="lit-copy-path">📋 Copy path</button>
+      </div>
+    </section>
+
+    <div class="lit-status" id="lit-status" hidden></div>
+
+    <div class="lit-actions">
+      <button type="button" id="lit-save-direct" class="primary lit-main-btn" hidden>⚡ Save directly to schematics/</button>
+      <button type="button" id="lit-download" class="primary lit-main-btn">⬇ Download .litematic</button>
+      <div class="lit-alt-formats">
+        <span class="muted">Other formats:</span>
+        <button type="button" id="lit-dl-schem" title="Sponge Schematic v2 for WorldEdit or Litematica">⬇ .schem (WorldEdit)</button>
+        <button type="button" id="lit-dl-nbt" title="Vanilla Structure file for Create Mod, Structure Blocks, or Litematica">⬇ .nbt (Create / Structure)</button>
+      </div>
+    </div>
+
+    <details class="lit-guide">
+      <summary>📖 Quick Survival guide: loading this hologram in Litematica</summary>
+      <ol>
+        <li>Install <b>Litematica</b> + <b>MaLiLib</b> (Fabric) or <b>Forgematica</b> (NeoForge). Works client-side on vanilla servers too!</li>
+        <li>Save or drop the <code>.litematic</code> file into your <code>.minecraft/schematics</code> folder (you can also drag any online <code>.litematic</code> file onto this browser window to inspect its layers &amp; Survival materials!).</li>
+        <li>In Minecraft, press <kbd>M</kbd> → <b>Load Schematics</b> → select your file → <b>Create Placement</b>.</li>
+        <li>Press <kbd>M</kbd>+<kbd>C</kbd> → <b>Render Layers</b> → choose <b>Single Layer</b> or <b>All Below</b>, then use <kbd>PageUp</kbd> / <kbd>PageDown</kbd> to step up layer by layer as you place blocks.</li>
+        <li>To toggle individual architectural parts (Foundation, Walls, Roof, Framing), press <kbd>M</kbd> → <b>Schematic Placements</b> → <b>Configure</b> → <b>Sub-Region Placements</b>.</li>
+      </ol>
+    </details>
+  </dialog>
+
+  <div class="drop-overlay" id="drop-overlay" hidden>
+    <div class="drop-card">
+      <div class="drop-ico">📦</div>
+      <b>Drop Minecraft schematic to open</b>
+      <small>Supports <code>.litematic</code> (preserves sub-regions!), <code>.schem</code>, and <code>.nbt</code></small>
+    </div>
+  </div>
+
+  <div class="import-toast" id="import-toast" hidden>
+    <span id="import-toast-msg"></span>
+    <div class="import-toast-actions">
+      <button type="button" id="import-go-layers" class="primary">🧱 View in Layers</button>
+      <button type="button" id="import-go-materials">📦 Survival Materials</button>
+      <button type="button" id="import-toast-close" class="icon-btn" title="Dismiss">✕</button>
+    </div>
+  </div>
 
   <script type="module" src="src/main.js"></script>
 </body>

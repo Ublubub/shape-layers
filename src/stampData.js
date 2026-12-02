@@ -317,6 +317,7 @@ export function stampFromNBT(nbt, name = 'Imported') {
     return buildStamp(name, size, (set) => {
       for (const { g, min, abs } of regions) {
         const pal = (g.BlockStatePalette || []).map(stateOf);
+        if (!pal.length || !g.BlockStates) continue;
         const bits = Math.max(2, 32 - Math.clz32(Math.max(1, pal.length - 1)));
         const [sx, sy, sz] = abs, layer = sx * sz;
         const off = min.map((m, i) => m - lo[i]);
@@ -355,6 +356,53 @@ export function stampFromNBT(nbt, name = 'Imported') {
   });
 }
 
+// Parse a schematic NBT preserving named Litematica Sub-Regions so each region becomes its own Build Part.
+export function litematicRegionsFromNBT(nbt, fallbackName = 'Imported') {
+  const r = nbt.value;
+  if (r.Regions && typeof r.Regions === 'object') {
+    const entries = Object.entries(r.Regions).map(([rName, g]) => {
+      const pos = [g.Position.x, g.Position.y, g.Position.z];
+      const sz = [g.Size.x, g.Size.y, g.Size.z];
+      const min = pos.map((p, i) => (sz[i] < 0 ? p + sz[i] + 1 : p));
+      return { rName, g, min, abs: sz.map(Math.abs) };
+    });
+    const lo = [0, 1, 2].map((i) => Math.min(...entries.map((q) => q.min[i])));
+    const hi = [0, 1, 2].map((i) => Math.max(...entries.map((q) => q.min[i] + q.abs[i])));
+    const size = hi.map((h, i) => h - lo[i]);
+    const regions = [];
+    let totalBlocks = 0;
+    for (const { rName, g, min, abs } of entries) {
+      const pal = (g.BlockStatePalette || []).map(stateOf);
+      if (!pal.length || !g.BlockStates) continue;
+      const bits = Math.max(2, 32 - Math.clz32(Math.max(1, pal.length - 1)));
+      const [sx, sy, sz] = abs, layer = sx * sz;
+      const stamp = buildStamp(rName, abs, (set) => {
+        litematicaCells(g.BlockStates, bits, sx * sy * sz, (i, v) => {
+          const st = pal[v];
+          if (!st) return;
+          const y = Math.floor(i / layer), rem = i - y * layer, z = Math.floor(rem / sx), x = rem - z * sx;
+          set(x, y, z, st);
+        });
+      });
+      const n = blockCount(stamp);
+      if (!n) continue;
+      totalBlocks += n;
+      regions.push({ name: rName, offset: min.map((m, i) => m - lo[i]), stamp });
+    }
+    const metaName = (r.Metadata && typeof r.Metadata.Name === 'string' && r.Metadata.Name.trim()) ? r.Metadata.Name.trim() : fallbackName;
+    return { format: 'litematic', name: metaName, size, totalBlocks, regions };
+  }
+  const stamp = stampFromNBT(nbt, fallbackName);
+  const format = Array.isArray(r.size) && Array.isArray(r.palette) ? 'nbt' : 'schem';
+  return {
+    format,
+    name: fallbackName,
+    size: stamp.size,
+    totalBlocks: blockCount(stamp),
+    regions: [{ name: fallbackName, offset: [0, 0, 0], stamp }],
+  };
+}
+
 export async function stampFromFile(file) {
   let bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
@@ -362,4 +410,13 @@ export async function stampFromFile(file) {
     bytes = new Uint8Array(await new Response(stream).arrayBuffer());
   }
   return stampFromNBT(readNBT(bytes), file.name.replace(/\.(schem|schematic|nbt|litematic)$/i, ''));
+}
+
+export async function importSchematicFile(file) {
+  let bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return litematicRegionsFromNBT(readNBT(bytes), file.name.replace(/\.(schem|schematic|nbt|litematic)$/i, ''));
 }

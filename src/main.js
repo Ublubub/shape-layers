@@ -4,7 +4,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { SHAPE_TYPES, typeDef, defaultParams, voxelParams, buildGeometry, geometryKey, isSharedGeometry } from './shapes.js';
 import { BLOCKS, blockIndex } from './blocks.js';
 import { StampEditor, stampGeometry } from './stampEditor.js';
-import { pillarTemplate, stampCells, stampFromFile, newStamp, blockCount, isDense, cropStamp, paletteFromStamp, stampToVoxels, SMALL_LIMIT } from './stampData.js';
+import { pillarTemplate, stampCells, stampFromFile, importSchematicFile, newStamp, blockCount, isDense, cropStamp, paletteFromStamp, stampToVoxels, SMALL_LIMIT } from './stampData.js';
 import { idbGet, idbSet } from './store.js';
 import { forEachBlock as cropForEach } from './stampData.js';
 import { Preview3D } from './stampEditor.js';
@@ -18,8 +18,9 @@ import { drawLayer, drawSection, viewDims, LIGHT_THEME } from './layerView.js';
 import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { ManualView } from './manualView.js';
 import { MaterialsView } from './materialsView.js';
+import { LitematicaView } from './litematicaView.js';
 import { orderBuildParts } from './manual.js';
-import { download, toMcfunction, toSchem } from './exporters.js';
+import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
 import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES } from './gothicDetails.js';
 
@@ -40,6 +41,7 @@ let shapes = [];
 let settings = defaultSettings();
 let built = new Set();
 let gathered = new Set();
+let buildName = 'Shape Layers Build';
 let selectedId = null;
 let nextId = 1;
 let view = 'design';
@@ -114,6 +116,7 @@ function defaultProject() {
   settings = defaultSettings();
   built = new Set();
   gathered = new Set();
+  buildName = 'Example Tower';
 }
 
 // ---------------------------------------------------------------- three.js setup
@@ -193,6 +196,12 @@ const materialsView = new MaterialsView({
   getGathered: () => gathered,
   onGatheredChange: () => save(),
   onOpenTab: () => setView('materials'),
+});
+const litematicaView = new LitematicaView({
+  getVoxels: () => voxels,
+  getBuildName: () => buildName,
+  ensureVoxels: () => { if (!busy) convert(); },
+  onImportFile: (file) => handleSchematicFileImport(file, { fromDrop: true }),
 });
 
 const meshes = new Map();
@@ -538,6 +547,7 @@ function setVoxels(v) {
   updateOverlay();
   updateLayerUI();
   renderMaterials();
+  litematicaView.onVoxelsUpdated();
 }
 
 function updateOverlay() {
@@ -1370,13 +1380,14 @@ function setView(v) {
   updateDims();
 }
 
-function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true } = {}) {
+function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, openLitematica = false } = {}) {
   let offsetX = 0;
   if (replace) {
     shapes = [];
     nextId = 1;
     built = new Set();
     gathered = new Set();
+    buildName = (plan.meta && plan.meta.planName) ? `${plan.layout.name} (${plan.meta.planName})` : plan.layout.name;
     soloGroup = null;
     selectedGroup = null;
     selectedId = null;
@@ -1414,6 +1425,7 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true }
   renderShapeList();
   fillProps();
   commit();
+  if (openLitematica) litematicaView.pendingOpen = true;
   setView(targetView);
   if (targetView === 'design') frameDesign();
 }
@@ -1539,7 +1551,7 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const json = JSON.stringify({ version: 3, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] });
+    const json = JSON.stringify({ version: 3, buildName, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] });
     idbSet('project', json);
     try { if (json.length < 2_000_000) localStorage.setItem(STORAGE_KEY, json); else localStorage.removeItem(STORAGE_KEY); } catch { /* storage full or unavailable */ }
   }, 300);
@@ -1551,6 +1563,7 @@ function loadProject(d) {
   settings = { ...defaultSettings(), ...(d.settings || {}) };
   built = new Set(d.built || []);
   gathered = new Set(d.gathered || []);
+  buildName = (typeof d.buildName === 'string' && d.buildName.trim()) ? d.buildName.trim() : 'Shape Layers Build';
   stamps = Array.isArray(d.stamps) ? d.stamps : [];
   palettes = Array.isArray(d.palettes) ? d.palettes : clonePresets();
   profiles = Array.isArray(d.profiles) ? d.profiles : [];
@@ -1564,10 +1577,10 @@ function loadProject(d) {
 function initFile() {
   $('btn-new').onclick = () => {
     if (!confirm('Start a new project? Unsaved changes in this one will be replaced.')) return;
-    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); selectedId = null; nextId = 1; lastDims = null;
+    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; selectedId = null; nextId = 1; lastDims = null;
     rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps(); setVoxels(null); commit();
   };
-  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
+  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, buildName, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
   $('btn-open').onclick = () => $('file-input').click();
   $('file-input').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -1583,6 +1596,9 @@ function initFile() {
   document.addEventListener('click', () => { menu.hidden = true; });
   menu.querySelectorAll('[data-export]').forEach((b) => b.onclick = () => doExport(b.dataset.export));
 
+  if ($('btn-litematica')) $('btn-litematica').onclick = () => litematicaView.open();
+  if ($('mat-litematica-btn')) $('mat-litematica-btn').onclick = () => litematicaView.open();
+
   $('btn-theme').onclick = () => {
     const next = document.documentElement.dataset.resolvedTheme === 'light' ? 'dark' : 'light';
     try { localStorage.setItem('shape-layers:theme', next); } catch { /* ignore */ }
@@ -1592,10 +1608,12 @@ function initFile() {
 
 async function doExport(kind) {
   $('export-menu').hidden = true;
+  if (kind === 'litematic') { litematicaView.open(); return; }
   if (!voxels) { convert(); alert('Converting first — try the export again in a moment.'); return; }
   const v = voxels, base = `shape-layers-${v.W}x${v.H}x${v.D}`;
   if (kind === 'mcfunction') download(base + '.mcfunction', toMcfunction(v), 'text/plain');
   if (kind === 'schem') download(base + '.schem', await toSchem(v));
+  if (kind === 'nbt') download(base + '.nbt', await toStructureNbt(v));
   if (kind === 'materials') materialsView.exportCSV();
   if (kind === 'layer-png') {
     const m = manualView.mode2D;
@@ -1747,22 +1765,110 @@ function initStamps() {
   $('btn-pillar').onclick = () => pillarBuilder.open(null);
   $('btn-stamp-new').onclick = () => stampEditor.open(newStamp('New stamp', [3, 6, 3]));
   $('btn-stamp-pillar').onclick = () => stampEditor.open(pillarTemplate(9, 'spruce'));
-  $('btn-stamp-import').onclick = () => $('stamp-file').click();
+  let importPreferStamp = false;
+  $('btn-stamp-import').onclick = () => { importPreferStamp = true; $('stamp-file').click(); };
   $('stamp-file').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     e.target.value = '';
-    $('help').textContent = `Reading ${f.name}…`;
-    try {
-      const st = await stampFromFile(f);
-      importBuild(st);
-    } catch (err) { alert('Could not import: ' + err.message); }
+    await handleSchematicFileImport(f, { fromDrop: false, preferStamp: importPreferStamp });
+    importPreferStamp = false;
   };
-  $('btn-import-build').onclick = () => $('stamp-file').click();
+  $('btn-import-build').onclick = () => { importPreferStamp = false; $('stamp-file').click(); };
+
+  if ($('import-go-layers')) $('import-go-layers').onclick = () => { hideImportToast(); setView('layers'); };
+  if ($('import-go-materials')) $('import-go-materials').onclick = () => { hideImportToast(); setView('materials'); };
+  if ($('import-toast-close')) $('import-toast-close').onclick = hideImportToast;
+
   initCrop();
   renderStampList();
 }
 
 // ---------------------------------------------------------------- imports, cut-outs, library
+let importToastTimer = 0;
+function showImportToast(msg) {
+  const el = $('import-toast');
+  const txt = $('import-toast-msg');
+  if (!el || !txt) return;
+  txt.textContent = msg;
+  el.hidden = false;
+  clearTimeout(importToastTimer);
+  importToastTimer = setTimeout(() => { el.hidden = true; }, 14000);
+}
+function hideImportToast() {
+  clearTimeout(importToastTimer);
+  const el = $('import-toast');
+  if (el) el.hidden = true;
+}
+
+// Import .litematic (preserving named Sub-Regions as Build Parts!), .schem, or .nbt.
+async function handleSchematicFileImport(file, { fromDrop = false, preferStamp = false } = {}) {
+  $('help').textContent = `Reading ${file.name}…`;
+  try {
+    const imp = await importSchematicFile(file);
+    if (!imp.regions.length || !imp.totalBlocks) {
+      alert('That schematic appears to be empty.');
+      return;
+    }
+    if (preferStamp && imp.regions.length === 1 && imp.totalBlocks <= 400 && !isDense(imp.regions[0].stamp)) {
+      stampEditor.open(imp.regions[0].stamp);
+      return;
+    }
+
+    const replacing = fromDrop || shapes.length === 0;
+    if (replacing) {
+      shapes = [];
+      nextId = 1;
+      built = new Set();
+      gathered = new Set();
+      soloGroup = null;
+      selectedGroup = null;
+      selectedId = null;
+      lastDims = null;
+      settings.bpu = 1;
+      settings.stretch = [1, 1, 1];
+      buildName = imp.name || 'Imported Schematic';
+      rebuildMeshes();
+    }
+
+    const u = stampUnit();
+    const [TW, , TD] = imp.size;
+    const baseX = replacing ? 0 : Math.round(orbit.target.x);
+    const baseZ = replacing ? 0 : Math.round(orbit.target.z);
+
+    let firstPlaced = null;
+    for (const reg of imp.regions) {
+      stamps.push(reg.stamp);
+      const [rw, , rd] = reg.stamp.size;
+      const [ox, oy, oz] = reg.offset;
+      const pos = [
+        Math.round((baseX + (ox + rw / 2 - TW / 2) * u) * 1000) / 1000,
+        Math.round(oy * u * 1000) / 1000,
+        Math.round((baseZ + (oz + rd / 2 - TD / 2) * u) * 1000) / 1000,
+      ];
+      const grp = imp.regions.length > 1 ? reg.name : 'Imported';
+      const placed = placeStamp(reg.stamp.id, { silent: true, group: grp, name: reg.name, position: pos });
+      if (!firstPlaced) firstPlaced = placed;
+    }
+
+    applySettingsUI();
+    renderStampList();
+    renderShapeList();
+    if (imp.totalBlocks > SMALL_LIMIT) setOverlay(true);
+    setView('design');
+    if (firstPlaced) select(firstPlaced.id);
+    commit();
+    convert();
+    frameDesign();
+
+    const subNote = imp.regions.length > 1 ? ` · ${imp.regions.length} sub-regions preserved` : '';
+    const summaryMsg = `Imported "${imp.name}" (${imp.totalBlocks.toLocaleString()} blocks · ${imp.size.join(' × ')}${subNote})`;
+    $('help').textContent = summaryMsg + '. Use ✂ in Stamps to cut pieces out of it.';
+    showImportToast(summaryMsg);
+  } catch (err) {
+    alert('Could not import schematic: ' + (err?.message || err));
+  }
+}
+
 // Small pieces open in the stamp editor; whole builds are placed in the scene as an
 // "Imported" part, so new parts (roofs, wings...) can be designed to fit them exactly.
 function importBuild(st) {
@@ -2287,6 +2393,7 @@ function initHall() {
       });
     }
     // 1 unit = 1 block so the pillar spacing is exact
+    if (form.elements.replace.checked) buildName = m.arch === 'gothic' ? 'Gothic Hall' : 'Vaulted Hall';
     settings.bpu = 1; settings.stretch = [1, 1, 1]; settings.stairs = true;
     lastDims = null;
     rebuildMeshes(); applySettingsUI();
@@ -2310,7 +2417,7 @@ function updateGuidance() {
 }
 
 function loadFresh(withExample) {
-  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
+  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
   if (withExample) defaultProject();
   rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps();
   if (!withExample) setVoxels(null);
