@@ -23,6 +23,7 @@ import { orderBuildParts } from './manual.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
 import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES, gothicStampPriority } from './gothicDetails.js';
+import { EAST_ASIAN_FRAME_PALETTES } from './eastAsianDetails.js';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'shape-layers:v1';
@@ -810,17 +811,23 @@ function renderParams() {
   }
 }
 
-// Live controls for parametric Gothic modules (roof framing, wall volume, portals, rose windows, tower details).
+// Live controls for parametric architectural modules (Gothic & East Asian roofs, walls, facades, portals, torii).
 function gothicFrameControls(s) {
   const g = (s.gothic = defaultGothicFrame(s.gothic || {}));
   const kind = g.kind || 'roof';
+  const isEA = kind.startsWith('ea_');
   const palNames = {
     'dark-gothic': 'Dark Gothic Stone',
     'blackstone-blood': 'Blackstone & Crimson',
     'arcane-weathered': 'Weathered Dark Arcane',
     'classic-cathedral': 'Classic Cathedral Stone',
+    'kyoto-crimson': 'Kyoto Vermilion & Slate',
+    'imperial-jade': 'Imperial Jade & Crimson',
+    'sakura-zen': 'Sakura Cedar & Ink Tile',
+    'golden-temple': 'Golden Temple & Bamboo',
   };
-  const palOpts = Object.keys(GOTHIC_FRAME_PALETTES).map((id) => `<option value="${id}">${palNames[id] || id}</option>`).join('');
+  const palDict = isEA ? EAST_ASIAN_FRAME_PALETTES : GOTHIC_FRAME_PALETTES;
+  const palOpts = Object.keys(palDict).map((id) => `<option value="${id}">${palNames[id] || id}</option>`).join('');
   const box = document.createElement('div');
   box.className = 'vault-box';
 
@@ -864,27 +871,57 @@ function gothicFrameControls(s) {
     box.innerHTML = `
       <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
       <small>Adds corner buttress piers, horizontal stringcourses, recessed belfry louvre arches &amp; 4 corner pinnacle spirelets.</small>`;
-  } else if (kind === 'fortified_wall') {
+  } else if (kind === 'fortified_wall' || kind === 'ea_wall') {
     box.innerHTML = `
       <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
       <label class="row"><span>Wall shape</span>
         <select data-gf="wallPlan">
-          <option value="straight">Flat Curtain Wall</option>
-          <option value="l-corner">L-Corner Bastion</option>
-          <option value="t-junction">T-Junction Hub</option>
+          <option value="straight">${isEA ? 'Flat Ishigaki Curtain Wall' : 'Flat Curtain Wall'}</option>
+          <option value="l-corner">${isEA ? 'L-Corner Yagura Bastion' : 'L-Corner Bastion'}</option>
+          <option value="t-junction">${isEA ? 'T-Junction Castle Hub' : 'T-Junction Hub'}</option>
           <option value="diagonal">45° Diagonal Wall</option>
-          <option value="s-curve">S-Curve Chicane</option>
-          <option value="u-bastion">U-Salient Bastion</option>
-          <option value="gate-wall">Portcullis Gate Wall</option>
-          <option value="stepped">Terraced Hillside Wall</option>
+          <option value="s-curve">${isEA ? 'S-Curve Masugata Chicane' : 'S-Curve Chicane'}</option>
+          <option value="u-bastion">${isEA ? 'U-Salient Bastion Barbican' : 'U-Salient Bastion'}</option>
+          <option value="gate-wall">${isEA ? 'Otemon Vaulted Gate Wall' : 'Portcullis Gate Wall'}</option>
+          <option value="stepped">${isEA ? 'Terraced Mountain Great Wall' : 'Terraced Hillside Wall'}</option>
         </select>
       </label>
       <div class="param"><div class="top"><span>Thickness <small>(odd)</small></span><input type="number" min="5" max="11" step="2" data-gf="thickness" /></div></div>
       <div class="param"><div class="top"><span>Segment span <small>(odd)</small></span><input type="number" min="11" max="35" step="2" data-gf="length" /></div></div>
       <div class="param"><div class="top"><span>Wall height</span><input type="number" min="6" max="34" step="1" data-gf="wallHeight" /></div></div>
-      <div class="param"><div class="top"><span>Parapet height</span><input type="number" min="2" max="10" step="1" data-gf="parapetHeight" /></div></div>
+      <div class="param"><div class="top"><span>${isEA ? 'Dobei & tile crest' : 'Parapet height'}</span><input type="number" min="2" max="10" step="1" data-gf="parapetHeight" /></div></div>
       <div class="param"><div class="top"><span>Gradient seed</span><input type="number" min="1" max="999999" step="1" data-gf="seed" /></div></div>
-      <small>Thick modular fortified wall with organic vertical stone gradient &amp; height-adaptive blind arches, machicolations and vaulted patrol galleries.</small>`;
+      <small>${isEA
+        ? 'Thick modular East Asian ishigaki stone wall with vertical weathered stone gradient, white plaster dobei breastwork, ceramic tile coping eaves & height-adaptive vaulted galleries.'
+        : 'Thick modular fortified wall with organic vertical stone gradient & height-adaptive blind arches, machicolations and vaulted patrol galleries.'}</small>`;
+  } else if (kind === 'ea_roof') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <label class="row"><span>Roof silhouette</span>
+        <select data-gf="roofStyle">
+          <option value="irimoya">Irimoya (hip &amp; gable)</option>
+          <option value="pagoda">Pagoda (4-sided curved)</option>
+          <option value="gable">Kirizuma (sweeping gable)</option>
+        </select>
+      </label>
+      <div class="param"><div class="top"><span>Eave overhang</span><input type="number" min="2" max="5" step="1" data-gf="eaveOverhang" /></div></div>
+      <div class="param"><div class="top"><span>Roof rise</span><input type="number" min="3" max="16" step="1" data-gf="rise" /></div></div>
+      <label class="chk"><input type="checkbox" data-gf="lanterns" /> Hanging corner lanterns</label>
+      <label class="chk" data-gf-sorin-row><input type="checkbox" data-gf="sorin" /> Gilded sorin spire finial</label>
+      <small>Concave sweeping tile roof with upturned flying corners, dark timber soffit &amp; dougong eave brackets.</small>`;
+  } else if (kind === 'ea_facade') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <div class="param"><div class="top"><span>Bay spacing</span><input type="number" min="3" max="8" step="1" data-gf="baySpacing" /></div></div>
+      <label class="chk"><input type="checkbox" data-gf="veranda" /> Wrap-around engawa veranda</label>
+      <label class="chk"><input type="checkbox" data-gf="plinth" /> Ishigaki stone foundation plinth</label>
+      <small>Exposed post-and-beam timber colonnade, nageshi tie-beams, recessed shoji windows &amp; engawa deck.</small>`;
+  } else if (kind === 'ea_torii') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <div class="param"><div class="top"><span>Gate span <small>(odd)</small></span><input type="number" min="5" max="13" step="2" data-gf="portalWidth" /></div></div>
+      <div class="param"><div class="top"><span>Gate height</span><input type="number" min="6" max="16" step="1" data-gf="portalHeight" /></div></div>
+      <small>Ceremonial curved-lintel torii archway with stone kamebara bases, nuki beam, gilded plaque &amp; hanging lanterns.</small>`;
   } else {
     box.innerHTML = `
       <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
@@ -911,6 +948,8 @@ function gothicFrameControls(s) {
     if (gapRow) gapRow.hidden = s.gothic.buttresses !== 'flying';
     const trifRow = box.querySelector('[data-gf-trif-row]');
     if (trifRow) trifRow.hidden = s.gothic.portalStyle !== 'cathedral_triple';
+    const sorinRow = box.querySelector('[data-gf-sorin-row]');
+    if (sorinRow) sorinRow.hidden = s.gothic.roofStyle !== 'pagoda';
   };
   const update = (key, val) => {
     s.gothic = { ...defaultGothicFrame(s.gothic), [key]: val };
@@ -928,7 +967,7 @@ function gothicFrameControls(s) {
         let v = Math.round(parseFloat(el.value));
         if (!Number.isFinite(v)) return;
         v = Math.max(+el.min, Math.min(+el.max, v));
-        if ((k === 'diameter' || k === 'portalWidth' || k === 'thickness' || (kind === 'fortified_wall' && k === 'length')) && v % 2 === 0) {
+        if ((k === 'diameter' || k === 'portalWidth' || k === 'thickness' || ((kind === 'fortified_wall' || kind === 'ea_wall') && k === 'length')) && v % 2 === 0) {
           v = Math.min(+el.max, v + 1);
         }
         el.value = v;
@@ -1153,9 +1192,14 @@ function fillProps() {
       rose_window: 'Rose window',
       tower_details: 'Tower details',
       fortified_wall: 'Fortified wall',
+      ea_roof: 'Curved eave roof',
+      ea_facade: 'Timber & shoji facade',
+      ea_torii: 'Torii gate',
+      ea_wall: 'Ishigaki wall',
     };
-    const gfLabel = s.type === 'gothic_frame' ? (gfKindNames[(s.gothic && s.gothic.kind) || 'roof'] || 'Gothic detail') : '';
-    $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? 'Gothic' : 'Stamp';
+    const gfKind = (s.gothic && s.gothic.kind) || 'roof';
+    const gfLabel = s.type === 'gothic_frame' ? (gfKindNames[gfKind] || 'Detail stamp') : '';
+    $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? (gfKind.startsWith('ea_') ? 'East Asian' : 'Gothic') : 'Stamp';
     $('p-stamp-name').textContent = s.type === 'wall'
       ? `${s.wall.length} long × ${s.wall.height} high × ${s.wall.profile.depth} deep`
       : s.type === 'gothic_frame'
@@ -1426,7 +1470,7 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, 
       offsetX = Math.round(existing.max.x + gap - plan.bounds.min[0]);
     }
     if (isWallLayout) {
-      const existingWallCount = shapes.filter((s) => s.type === 'gothic_frame' && s.gothic?.kind === 'fortified_wall').length;
+      const existingWallCount = shapes.filter((s) => s.type === 'gothic_frame' && (s.gothic?.kind === 'fortified_wall' || s.gothic?.kind === 'ea_wall')).length;
       wallSuffix = ` #${existingWallCount + 1}`;
     }
   }

@@ -1,8 +1,12 @@
 // Run with: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, WALL_PLANS, getLayout, buildLayout } from '../src/layouts.js';
+import {
+  STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, WALL_PLANS,
+  EAST_ASIAN_PALETTES, EA_ESTATE_PLANS, EA_FUSION_PLANS, getLayout, buildLayout,
+} from '../src/layouts.js';
 import { fortifiedWallSpec, wallHeightTier } from '../src/fortifiedWalls.js';
+import { eastAsianWallSpec, eastAsianWallTier } from '../src/eastAsianWalls.js';
 import { BLOCKS, blockIndex, AIR, CUSTOM } from '../src/blocks.js';
 import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
@@ -779,6 +783,202 @@ test('Independent categories expose standalone Inns & Taprooms, Astrology & Towe
   const roses = clkPlan.shapes.filter((s) => s.type === 'gothic_frame' && s.gothic?.kind === 'rose_window');
   assert.equal(roses.length, 4, 'Standalone Clocktower should have 4 circular clock-face rose windows');
 });
+
+test('East Asian style is active with matching 8 general-purpose categories and 4 valid palettes', () => {
+  const gothic = STYLES.find((s) => s.id === 'gothic');
+  const ea = STYLES.find((s) => s.id === 'east-asian');
+  assert.ok(ea && !ea.comingSoon, 'East Asian style must be active');
+
+  // Exact same category IDs as Gothic so general-use buildings repeat cleanly across styles
+  const gothicCats = gothic.categories.map((c) => c.id);
+  const eaCats = ea.categories.map((c) => c.id);
+  assert.deepEqual(eaCats, gothicCats, 'East Asian categories must match Gothic category IDs');
+
+  assert.equal(EAST_ASIAN_PALETTES.length, 4);
+  const validBlocks = new Set(BLOCKS.map((b) => b.id));
+  for (const pal of EAST_ASIAN_PALETTES) {
+    for (const [role, matId] of Object.entries(pal.mats)) {
+      assert.ok(validBlocks.has(matId), `East Asian palette ${pal.id}.${role} uses valid block ${matId}`);
+    }
+  }
+
+  // Every one of the 8 functional categories must have populated East Asian layouts
+  const eaLayouts = LAYOUTS.filter((l) => l.style === 'east-asian');
+  assert.ok(eaLayouts.length >= 28, `Expected >= 28 East Asian layouts (got ${eaLayouts.length})`);
+  for (const catId of ['wall', 'fusion', 'church', 'house', 'castle', 'inn', 'observatory', 'guild']) {
+    const inCat = eaLayouts.filter((l) => l.category === catId);
+    assert.ok(inCat.length >= 2, `East Asian category "${catId}" must have at least 2 layouts (got ${inCat.length})`);
+  }
+});
+
+test('every East Asian layout builds cleanly across compact, standard, and grand scales', () => {
+  const eaLayouts = LAYOUTS.filter((l) => l.style === 'east-asian');
+  for (const l of eaLayouts) {
+    for (const mode of ['min', 'std', 'max']) {
+      const sz = {};
+      for (const k of ['width', 'length', 'wallHeight', 'roofRise']) {
+        sz[k] = mode === 'min' ? l.limits[k][0] : mode === 'max' ? l.limits[k][1] : l.defaults[k];
+      }
+      const built = buildLayout(l.id, sz, 'kyoto-crimson');
+      assert.ok(built.shapes.length >= 1, `${l.id} (${mode}) must produce shapes`);
+      const [W, H, D] = built.bounds.size;
+      assert.ok(W > 0 && H > 0 && D > 0, `${l.id} (${mode}) must have positive bounds (${W}x${H}x${D})`);
+    }
+  }
+});
+
+test('East Asian parametric stamps build concave curved eaves, upturned corners, shoji facades, and torii gates', () => {
+  // 1. Irimoya sweeping curved roof: upturned corner tips rise higher than center of front eave edge
+  const iri = buildGothicFraming({
+    kind: 'ea_roof', roofStyle: 'irimoya', wallSpan: 11, wallLen: 15, rise: 7, eaveOverhang: 3, paletteId: 'kyoto-crimson',
+  });
+  const [iW, iH, iD] = iri.size;
+  let cornerMaxY = -1, edgeMidMaxY = -1;
+  for (let y = 0; y < iH; y++) {
+    if (iri.blocks[`0,${y},0`]) cornerMaxY = y;
+    if (iri.blocks[`${Math.floor(iW / 2)},${y},0`]) edgeMidMaxY = y;
+  }
+  assert.ok(cornerMaxY > edgeMidMaxY, `Flying corner tip (${cornerMaxY}) must curve upward above eave midpoint (${edgeMidMaxY})`);
+  assert.ok(Object.values(iri.blocks).some((s) => s.includes('lantern')), 'East Asian roof should hang corner lanterns');
+
+  // 2. Pagoda roof with gilded sorin spire finial
+  const pag = buildGothicFraming({
+    kind: 'ea_roof', roofStyle: 'pagoda', wallSpan: 9, wallLen: 9, rise: 6, eaveOverhang: 3, sorin: true, sorinHeight: 6, paletteId: 'imperial-jade',
+  });
+  const [pW, pH, pD] = pag.size;
+  assert.ok(Object.values(pag.blocks).some((s) => s.includes('copper') || s.includes('gold')), 'Pagoda sorin spire should include gilded finial blocks');
+  assert.ok(pag.blocks[`${Math.floor(pW / 2)},${pH - 2},${Math.floor(pD / 2)}`], 'Sorin spire should reach near the top of the stamp');
+
+  // 3. Post-and-beam facade with shoji windows & wrap-around engawa veranda
+  const fac = buildGothicFraming({
+    kind: 'ea_facade', span: 13, length: 13, wallHeight: 6, veranda: true, plinth: true, paletteId: 'sakura-zen',
+  });
+  assert.ok(Object.values(fac.blocks).some((s) => s.includes('stained_glass')), 'East Asian facade should include glowing shoji glass');
+  assert.ok(Object.values(fac.blocks).some((s) => s.includes('fence')), 'Engawa veranda should include wooden railings');
+
+  // 4. Curved-lintel Torii gate with open walkthrough center and upturned kasagi tips
+  const torii = buildGothicFraming({
+    kind: 'ea_torii', portalWidth: 7, portalHeight: 9, paletteId: 'kyoto-crimson',
+  });
+  const tCx = Math.floor(torii.size[0] / 2);
+  const tCz = Math.floor(torii.size[2] / 2);
+  for (let y = 0; y <= 4; y++) {
+    assert.equal(torii.blocks[`${tCx},${y},${tCz}`], undefined, `Torii center walkthrough must be open air at y=${y}`);
+  }
+  assert.ok(torii.blocks[`0,${torii.size[1] - 2},${tCz}`], 'Torii upturned outer kasagi lintel tip should exist at x=0');
+  assert.ok(Object.values(torii.blocks).some((s) => s.includes('lantern')), 'Torii gate should include hanging lanterns');
+});
+
+test('East Asian Fortified Walls provide all 8 connectable shapes, vertical stone gradients, white plaster dobei, and 4 height tiers', () => {
+  const eaWallIds = LAYOUTS.filter((l) => l.style === 'east-asian' && l.category === 'wall').map((l) => l.id);
+  assert.ok(eaWallIds.includes('ea-wall-kit'));
+  assert.equal(eaWallIds.length, 9, 'East Asian Wall category should expose kit generator + 8 shapes');
+
+  // All 8 shapes generate substantial thick ishigaki walls with white plaster breastworks & ceramic tile eaves
+  for (const plan of WALL_PLANS.filter((p) => p.id !== 'random')) {
+    const built = buildLayout('ea-wall-kit', { width: 7, length: 19, wallHeight: 15, roofRise: 4 }, 'kyoto-crimson', { plan: plan.id, seed: 6011 });
+    const st = buildGothicFraming(built.shapes[0].gothic);
+    const vals = Object.values(st.blocks);
+    assert.ok(vals.length > 900, `EA wall "${plan.id}" should be a thick volumetric structure (got ${vals.length} blocks)`);
+    assert.ok(vals.some((s) => s.includes('quartz')), `EA wall "${plan.id}" should include white shikkui plaster dobei`);
+    assert.ok(vals.some((s) => s.includes('deepslate_tile')), `EA wall "${plan.id}" should include dark ceramic-tile coping eaves`);
+  }
+
+  // Vertical weathered ishigaki stone gradient (mossy/cobble heavier at bottom, stone_bricks/andesite heavier at top)
+  const spSpec = eastAsianWallSpec({ wallPlan: 'straight', thickness: 9, length: 19, wallHeight: 20, parapetHeight: 4, paletteId: 'kyoto-crimson' });
+  const gradWall = buildGothicFraming(buildLayout('ea-wall-straight', { width: 9, length: 19, wallHeight: 20, roofRise: 4 }, 'kyoto-crimson').shapes[0].gothic);
+  let botDark = 0, topLight = 0;
+  for (const [k, st] of Object.entries(gradWall.blocks)) {
+    const y = Number(k.split(',')[1]);
+    if (y <= 5 && (st.includes('cobbled') || st.includes('mossy'))) botDark++;
+    if (y >= 11 && y <= 17 && (st.includes('stone_bricks') || st.includes('andesite') || st.includes('tuff'))) topLight++;
+  }
+  assert.ok(botDark > 25 && topLight > 25, `Ishigaki wall should transition vertically from dark/mossy base (${botDark}) to lighter upper stone (${topLight})`);
+
+  // Height-adaptive 4 tiers: H=7 (Tier 1), H=14 (Tier 2), H=20 (Tier 3 gallery), H=28 (Tier 4 dual galleries + finials)
+  assert.equal(eastAsianWallTier(7, 7).tier, 1);
+  assert.equal(eastAsianWallTier(14, 7).tier, 2);
+  assert.equal(eastAsianWallTier(20, 7).tier, 3);
+  assert.equal(eastAsianWallTier(28, 9).tier, 4);
+
+  const citadelWall = buildGothicFraming(buildLayout('ea-wall-straight', { width: 9, length: 19, wallHeight: 28, roofRise: 5 }, 'kyoto-crimson').shapes[0].gothic);
+  const midX = Math.floor(citadelWall.size[0] / 2);
+  const centerZ = Math.round(spSpec.edges[0].az);
+  let lowAir = 0, highAir = 0;
+  for (let y = 12; y <= 16; y++) if (!citadelWall.blocks[`${midX},${y},${centerZ}`]) lowAir++;
+  for (let y = 20; y <= 25; y++) if (!citadelWall.blocks[`${midX},${y},${centerZ}`]) highAir++;
+  assert.ok(lowAir >= 2 && highAir >= 2, `Tier 4 East Asian Great Wall should carve dual stacked patrol galleries (low=${lowAir}, high=${highAir})`);
+
+  // Flush open connectors at west/east ends
+  const [gW] = gradWall.size;
+  for (const endX of [0, gW - 1]) {
+    assert.ok(gradWall.blocks[`${endX},19,${centerZ}`], `EA wall connector x=${endX} must have solid wall-walk at y=19`);
+    assert.equal(gradWall.blocks[`${endX},20,${centerZ}`], undefined, `EA wall connector x=${endX} must stay open above wall-walk at y=20`);
+  }
+
+  // Otemon vaulted gate wall must be clear air through the entire wall depth
+  const gateWall = buildGothicFraming(buildLayout('ea-wall-gate', { width: 7, length: 21, wallHeight: 16, roofRise: 4 }, 'kyoto-crimson').shapes[0].gothic);
+  const gCx = Math.floor(gateWall.size[0] / 2);
+  for (let z = 0; z < gateWall.size[2]; z++) {
+    for (let y = 0; y <= 5; y++) {
+      assert.equal(gateWall.blocks[`${gCx},${y},${z}`], undefined, `Otemon gate passage must be open air at (${gCx},${y},${z})`);
+    }
+  }
+});
+
+test('East Asian Estate & Fusion generators and standalone category buildings voxelize cleanly', () => {
+  // All 5 East Asian Estate plans & all 5 East Asian Fusion plans build deterministically
+  for (const p of EA_ESTATE_PLANS.filter((x) => x.id !== 'random')) {
+    const a = buildLayout('ea-estate-generator', {}, 'kyoto-crimson', { plan: p.id, seed: 5111 });
+    const b = buildLayout('ea-estate-generator', {}, 'kyoto-crimson', { plan: p.id, seed: 5111 });
+    assert.equal(a.meta.plan, p.id);
+    assert.deepEqual(a.bounds, b.bounds);
+  }
+  for (const p of EA_FUSION_PLANS.filter((x) => x.id !== 'random')) {
+    const a = buildLayout('ea-fusion-generator', {}, 'imperial-jade', { plan: p.id, seed: 5222 });
+    const b = buildLayout('ea-fusion-generator', {}, 'imperial-jade', { plan: p.id, seed: 5222 });
+    assert.equal(a.meta.plan, p.id);
+    assert.deepEqual(a.bounds, b.bounds);
+  }
+
+  // Voxelize representative buildings across all standalone & fusion categories
+  const checks = [
+    ['ea-grand-pagoda', 'kyoto-crimson', ['deepslate_tile', 'copper', 'lantern']],
+    ['ea-kyoto-shrine', 'kyoto-crimson', ['mangrove', 'deepslate_tile', 'lantern']],
+    ['ea-siheyuan-manor', 'sakura-zen', ['blackstone', 'stained_glass', 'fence']],
+    ['ea-tenshu-castle', 'kyoto-crimson', ['stone_bricks', 'deepslate_tile', 'copper']],
+    ['ea-teahouse-tavern', 'golden-temple', ['red_nether_brick', 'lantern', 'fence']],
+    ['ea-riverside-ryokan', 'kyoto-crimson', ['deepslate_tile', 'stained_glass', 'fence']],
+    ['ea-celestial-observatory', 'imperial-jade', ['prismarine', 'mangrove']],
+    ['ea-drum-bell-tower', 'kyoto-crimson', ['deepslate_tile', 'mangrove', 'copper']],
+    ['ea-tea-guildhall', 'sakura-zen', ['blackstone', 'stained_glass']],
+    ['ea-scroll-archive', 'golden-temple', ['red_nether_brick', 'stained_glass']],
+    ['ea-bathhouse-inn', 'kyoto-crimson', ['deepslate_tile', 'mangrove', 'bricks']],
+    ['ea-canal-watergate', 'imperial-jade', ['prismarine', 'stone_bricks']],
+  ];
+  for (const [id, pal, tokens] of checks) {
+    const plan = buildLayout(id, {}, pal);
+    const groups = new Set(plan.shapes.map((s) => s.group));
+    assert.ok(groups.size >= 3, `${id} should organize into >= 3 Litematica build groups (got ${groups.size})`);
+    const v = voxelizeLayout(plan);
+    const s = summarize(v, BLOCKS.length);
+    assert.ok(s.full + s.slab + s.stair + s.custom > 1500, `${id} should voxelize into a substantial structure`);
+    const allKeys = [
+      ...s.perCustom.keys(),
+      ...BLOCKS.filter((_, i) => s.perMat[i].full + s.perMat[i].slab + s.perMat[i].stair > 0).map((b) => b.id),
+    ];
+    for (const tok of tokens) {
+      assert.ok(allKeys.some((k) => k.includes(tok)), `${id} (${pal}) should contain "${tok}" architectural blocks`);
+    }
+  }
+
+  // Canal Watergate central waterway arch must stay open air at water level
+  const wgPlan = buildLayout('ea-canal-watergate', {}, 'kyoto-crimson');
+  const vWg = voxelizeLayout(wgPlan);
+  const cx = Math.floor(vWg.W / 2), cz = Math.floor(vWg.D / 2);
+  assert.equal(vWg.kind[(2 * vWg.D + cz) * vWg.W + cx], AIR, 'East Asian Canal Watergate central waterway archway must be open air');
+});
+
 
 
 

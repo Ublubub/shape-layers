@@ -9,6 +9,8 @@
 import { vaultProfile } from './voxelizer.js';
 import { newStamp, key } from './stampData.js';
 import { buildFortifiedWall, fortifiedWallSize } from './fortifiedWalls.js';
+import { buildEastAsianRoof, buildEastAsianFacade, buildEastAsianTorii, eastAsianFrameSize } from './eastAsianDetails.js';
+import { buildEastAsianWall, eastAsianWallSize } from './eastAsianWalls.js';
 
 export const GOTHIC_FRAME_PALETTES = {
   'dark-gothic': {
@@ -217,11 +219,11 @@ function autoConnectStamp(b) {
 export function gothicStampPriority(shape) {
   if (!shape || shape.type !== 'gothic_frame') return 30;
   const k = shape.gothic?.kind || 'roof';
-  if (k === 'wall_volume') return 0;
-  if (k === 'fortified_wall') return 4;
+  if (k === 'wall_volume' || k === 'ea_facade') return 0;
+  if (k === 'fortified_wall' || k === 'ea_wall') return 4;
   if (k === 'tower_details') return 5;
-  if (k === 'roof') return 10;
-  if (k === 'portal') return 20;
+  if (k === 'roof' || k === 'ea_roof') return 10;
+  if (k === 'portal' || k === 'ea_torii') return 20;
   if (k === 'rose_window') return 25;
   return 30;
 }
@@ -232,6 +234,12 @@ export function gothicFrameSize(rawCfg = {}) {
 
   if (kind === 'fortified_wall') {
     return fortifiedWallSize(cfg);
+  }
+  if (kind === 'ea_wall') {
+    return eastAsianWallSize(cfg);
+  }
+  if (kind === 'ea_roof' || kind === 'ea_facade' || kind === 'ea_torii') {
+    return eastAsianFrameSize(cfg);
   }
   if (kind === 'wall_volume') {
     const W = Math.max(5, Math.round(cfg.span)) + 2;
@@ -1343,6 +1351,10 @@ export function buildGothicFraming(rawCfg = {}) {
   const pal = gothicFramePalette(cfg.paletteId);
   switch (cfg.kind || 'roof') {
     case 'fortified_wall': return buildFortifiedWall(cfg, pal);
+    case 'ea_wall': return buildEastAsianWall(cfg);
+    case 'ea_roof': return buildEastAsianRoof(cfg);
+    case 'ea_facade': return buildEastAsianFacade(cfg);
+    case 'ea_torii': return buildEastAsianTorii(cfg);
     case 'wall_volume': return buildWallVolume(cfg, pal);
     case 'portal': return buildPortal(cfg, pal);
     case 'rose_window': return buildRoseWindow(cfg, pal);

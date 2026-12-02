@@ -2,7 +2,9 @@
 // Pure JS (no Three.js dependency) so layouts can be tested in Node and previewed in 2D canvases.
 import { defaultGothicFrame, gothicFrameSize } from './gothicDetails.js';
 import { WALL_PLANS, fortifiedWallSpec, wallHeightTier } from './fortifiedWalls.js';
-export { WALL_PLANS };
+import { EAST_ASIAN_PALETTES } from './eastAsianDetails.js';
+import { EAST_ASIAN_LAYOUTS, EA_ESTATE_PLANS, EA_FUSION_PLANS } from './eastAsianLayouts.js';
+export { WALL_PLANS, EAST_ASIAN_PALETTES, EA_ESTATE_PLANS, EA_FUSION_PLANS };
 
 export const GOTHIC_PALETTES = [
   {
@@ -76,7 +78,25 @@ export const STYLES = [
       { id: 'guild', label: 'Guilds & Civic' },
     ],
   },
-  { id: 'east-asian',     name: 'East Asian',     icon: '⛩', tagline: 'Sweeping curved eaves, tiered pagodas, courtyards & timber brackets', comingSoon: true },
+  {
+    id: 'east-asian',
+    name: 'East Asian',
+    icon: '⛩',
+    tagline: 'Sweeping curved eaves, tiered pagodas, ishigaki stone walls, courtyards & timber brackets',
+    defaultPalette: 'kyoto-crimson',
+    palettes: EAST_ASIAN_PALETTES,
+    categories: [
+      { id: 'all', label: 'All' },
+      { id: 'wall', label: 'Fortified Walls' },
+      { id: 'fusion', label: 'Fusions & Hybrids' },
+      { id: 'church', label: 'Temples & Shrines' },
+      { id: 'house', label: 'Houses & Estates' },
+      { id: 'castle', label: 'Castles & Keeps' },
+      { id: 'inn', label: 'Inns & Teahouses' },
+      { id: 'observatory', label: 'Astrology & Towers' },
+      { id: 'guild', label: 'Guilds & Civic' },
+    ],
+  },
   { id: 'middle-eastern', name: 'Middle Eastern', icon: '🕌', tagline: 'Pointed domes, iwans, minarets, courtyards & carved sandstone', comingSoon: true },
   { id: 'ancient-greece', name: 'Ancient Greece', icon: '🏛', tagline: 'Peristyle colonnades, triangular pediments, temples & marble', comingSoon: true },
   { id: 'ancient-rome',   name: 'Ancient Rome',   icon: '🏟', tagline: 'Round arches, basilicas, coffered domes & colonnaded forums', comingSoon: true },
@@ -2559,6 +2579,7 @@ export const LAYOUTS = [
     labels: { width: 'Reading hall width', length: 'Library length', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
     build: buildGothicScriptorium,
   },
+  ...EAST_ASIAN_LAYOUTS,
 ];
 
 export const getStyle = (id) => STYLES.find((s) => s.id === id) || STYLES[0];
