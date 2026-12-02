@@ -26,6 +26,8 @@
       <button class="tab" data-view="blocks" title="See it as real blocks (2)"><b>2</b><span>Blocks<small>check it</small></span></button>
       <span class="step-arrow">›</span>
       <button class="tab" data-view="layers" title="Follow it layer by layer (3)"><b>3</b><span>Layers<small>build it</small></span></button>
+      <span class="step-div" aria-hidden="true"></span>
+      <button class="tab tab-materials" data-view="materials" title="Full Materials &amp; Survival gathering checklist (4 / M)"><b>📦</b><span>Materials<small>survival &amp; list</small></span></button>
     </nav>
     <div class="file">
       <button id="btn-help" title="Getting started (?)">? Help</button>
@@ -43,7 +45,7 @@
         <div class="menu-list" id="export-menu" hidden>
           <button data-export="schem"><b>Schematic (.schem)</b><small>Paste with WorldEdit or Litematica</small></button>
           <button data-export="sheet"><b>Printable building manual</b><small>Ground-up 3D + 2D step booklet to print or save as PDF</small></button>
-          <button data-export="materials"><b>Material list (.csv)</b><small>What to gather, in stacks</small></button>
+          <button data-export="materials"><b>Material list (.csv)</b><small>Survival gathering breakdown or placed blocks, in stacks</small></button>
           <button data-export="mcfunction"><b>Commands (.mcfunction)</b><small>Build it with a datapack or command blocks</small></button>
           <button data-export="layer-png"><b>Current 2D view (.png)</b><small>The layer or section on screen</small></button>
         </div>
@@ -308,6 +310,16 @@
       <section class="grow">
         <details class="mat-details" open>
           <summary><h2>Materials</h2></summary>
+          <div class="sb-mat-bar">
+            <div class="seg sb-mat-mode" id="sb-mat-mode" role="tablist" aria-label="Materials mode">
+              <button type="button" data-mmode="survival" class="active" title="Raw blocks &amp; items to gather in Survival (with crafting conversions)">⛏ Survival</button>
+              <button type="button" data-mmode="placed" title="Exact blocks, stairs, slabs &amp; details placed in the build">Placed</button>
+            </div>
+            <button type="button" id="btn-expand-materials" class="sb-mat-expand" title="Open full-screen Materials &amp; Survival checklist (4 / M)">⤢ Full</button>
+          </div>
+          <label class="chk sb-mat-sc" id="sb-mat-sc-wrap" title="Stonecutter turns 1 stone block into 1 stair or wall (saves 33% on stairs vs Crafting Table)">
+            <input type="checkbox" id="sb-mat-stonecutter" checked /> Use Stonecutter <small class="muted-s">(1:1 stairs)</small>
+          </label>
           <div id="stats" class="stats"></div>
           <ul id="materials" class="materials"></ul>
         </details>
@@ -368,6 +380,46 @@
         </div>
       </div>
     </aside>
+  </div>
+
+  <div class="materials-view" id="materials-view" hidden>
+    <div class="mat-shell">
+      <header class="mat-header">
+        <div class="mat-title-col">
+          <h1>📦 Materials &amp; Survival Gathering List</h1>
+          <p class="muted">Authentic Minecraft block textures with exact Survival crafting math — know how many raw blocks, logs, and ingots to mine before you build.</p>
+        </div>
+        <div class="mat-header-actions">
+          <button type="button" id="mat-copy-btn" title="Copy checklist to clipboard">📋 Copy checklist</button>
+          <button type="button" id="mat-csv-btn" class="primary" title="Download CSV spreadsheet">⬇ Export CSV</button>
+          <button type="button" id="mat-reset-checks" title="Clear all gathered checkmarks">↺ Reset checks</button>
+        </div>
+      </header>
+
+      <div class="mat-kpis" id="mat-tab-kpis"></div>
+
+      <div class="mat-controls">
+        <div class="seg mat-mode-seg" id="mat-tab-mode" role="tablist" aria-label="Materials view mode">
+          <button type="button" data-mmode="survival" class="active">⛏ Survival Gathering</button>
+          <button type="button" data-mmode="placed">🧱 Placed Blocks</button>
+        </div>
+
+        <label class="mat-sc-pill" id="mat-tab-sc-wrap" title="Stonecutter crafts 1 stone block → 1 stair or 1 wall (instead of 6 → 4 on a Crafting Table)">
+          <input type="checkbox" id="mat-tab-stonecutter" checked />
+          <span>Use Stonecutter</span>
+          <span class="mat-sc-badge" id="mat-sc-hint"></span>
+        </label>
+
+        <div class="mat-filter-right">
+          <input type="search" id="mat-search" placeholder="Search blocks or recipes…" />
+          <label class="chk mat-hide-chk"><input type="checkbox" id="mat-hide-gathered" /> Hide gathered</label>
+        </div>
+      </div>
+
+      <div class="mat-cats" id="mat-tab-cats"></div>
+
+      <div class="mat-grid" id="mat-tab-grid"></div>
+    </div>
   </div>
 
   <dialog id="hall-dialog">

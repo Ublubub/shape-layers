@@ -115,6 +115,21 @@ export function materialList(summary) {
   return lines.join('\n') + '\n';
 }
 
+export function survivalMaterialList(matData, useStonecutter = true) {
+  const lines = [
+    `# Survival Gathering List (${useStonecutter ? 'Stonecutter enabled' : 'Crafting Table only'})`,
+    'Raw Material,Category,Total To Gather,Stacks (64),Shulkers (1728),Crafts Into',
+  ];
+  for (const item of matData.survivalItems) {
+    const uses = item.usedFor
+      .map((u) => `${u.rawUsed} ${u.unit} -> ${u.placedCount} ${u.label} (${u.method})`)
+      .join(' | ')
+      .replace(/"/g, '""');
+    lines.push(`"${item.name}","${item.category}",${item.totalRaw},"${item.stacksText}",${(item.totalRaw / 1728).toFixed(2)},"${uses}"`);
+  }
+  return lines.join('\n') + '\n';
+}
+
 export function stacks(n) {
   const s = Math.floor(n / 64), r = n % 64;
   if (!s) return `${r}`;

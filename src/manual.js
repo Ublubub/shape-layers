@@ -79,12 +79,12 @@ export function cellBlockInfo(v, i) {
     const base = raw.split('[')[0];
     const clean = base.replace(/^minecraft:/, '').replace(/_/g, ' ');
     const label = clean.replace(/\b\w/g, (c) => c.toUpperCase());
-    return { key: `c:${base}`, label, color: stateColor(raw), custom: true };
+    return { key: `c:${base}`, blockId: base, label, color: stateColor(raw), custom: true };
   }
   const b = BLOCKS[v.mat[i]] || BLOCKS[0];
-  if (k === FULL) return { key: `m:${v.mat[i]}:full`, label: b.name, color: b.color, custom: false };
-  if (k === STAIR) return { key: `m:${v.mat[i]}:stair`, label: `${b.name} Stairs`, color: b.color, custom: false };
-  return { key: `m:${v.mat[i]}:slab`, label: `${b.name} Slab`, color: b.color, custom: false };
+  if (k === FULL) return { key: `m:${v.mat[i]}:full`, blockId: b.full, label: b.name, color: b.color, custom: false };
+  if (k === STAIR) return { key: `m:${v.mat[i]}:stair`, blockId: b.stairs || b.full, label: `${b.name} Stairs`, color: b.color, custom: false };
+  return { key: `m:${v.mat[i]}:slab`, blockId: b.slab || b.full, label: `${b.name} Slab`, color: b.color, custom: false };
 }
 
 // Per-part statistics (voxel counts, vertical Y range, and XZ footprint).

@@ -17,8 +17,9 @@ import { summarize, vaultProfile } from './voxelizer.js';
 import { drawLayer, drawSection, viewDims, LIGHT_THEME } from './layerView.js';
 import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { ManualView } from './manualView.js';
+import { MaterialsView } from './materialsView.js';
 import { orderBuildParts } from './manual.js';
-import { download, toMcfunction, toSchem, materialList, stacks } from './exporters.js';
+import { download, toMcfunction, toSchem } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
 import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES } from './gothicDetails.js';
 
@@ -38,6 +39,7 @@ const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 let shapes = [];
 let settings = defaultSettings();
 let built = new Set();
+let gathered = new Set();
 let selectedId = null;
 let nextId = 1;
 let view = 'design';
@@ -111,6 +113,7 @@ function defaultProject() {
   shapes.push(makeShape('box', { name: 'Door', mode: 'sub', position: [0, 3, 6], scale: [4, 6, 5] }));
   settings = defaultSettings();
   built = new Set();
+  gathered = new Set();
 }
 
 // ---------------------------------------------------------------- three.js setup
@@ -183,6 +186,13 @@ const manualView = new ManualView({
   },
   getBuilt: () => built,
   getSummary: () => summary,
+});
+const materialsView = new MaterialsView({
+  getSummary: () => summary,
+  getDims: () => voxels && [voxels.W, voxels.H, voxels.D],
+  getGathered: () => gathered,
+  onGatheredChange: () => save(),
+  onOpenTab: () => setView('materials'),
 });
 
 const meshes = new Map();
@@ -1301,30 +1311,7 @@ function updateLayerUI() {
 }
 
 function renderMaterials() {
-  const ul = $('materials');
-  ul.innerHTML = '';
-  if (!summary) { $('stats').textContent = ''; return; }
-  const { full, slab, stair, perMat, custom = 0 } = summary;
-  const raw = full + Math.ceil(slab / 2) + Math.ceil(stair / 4) * 6 + custom;
-  $('stats').innerHTML = `<b>${(full + slab + stair + custom).toLocaleString()}</b> pieces · ${full.toLocaleString()} blocks + ${slab.toLocaleString()} slabs + ${stair.toLocaleString()} stairs` + (custom ? ` + ${custom.toLocaleString()} stamp blocks` : '') + '<br>' +
-    `≈ ${(raw / 1728).toFixed(2)} shulker boxes of raw blocks`;
-  perMat.forEach((m, i) => {
-    if (!m.full && !m.slab && !m.stair) return;
-    const b = BLOCKS[i];
-    const li = document.createElement('li');
-    const parts = [];
-    if (m.full) parts.push(`${m.full} blocks <small>${stacks(m.full)}</small>`);
-    if (m.slab) parts.push(`${m.slab} slabs <small>${stacks(m.slab)} · craft from ${Math.ceil(m.slab / 2)} blocks</small>`);
-    if (m.stair) parts.push(`${m.stair} stairs <small>${stacks(m.stair)} · craft from ${Math.ceil(m.stair / 4) * 6} blocks</small>`);
-    li.innerHTML = `<span class="sw" style="background:${b.color}"></span><div><b>${b.name}</b><br>${parts.join('<br>')}</div>`;
-    ul.appendChild(li);
-  });
-  for (const [id, n] of [...(summary.perCustom || new Map())].sort((a, b) => b[1] - a[1])) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span class="sw" style="background:${stateColor(id)}"></span><div><b></b><br>${n} <small>${stacks(n)} · from stamps</small></div>`;
-    li.querySelector('b').textContent = id.replace('minecraft:', '').replace(/_/g, ' ');
-    ul.appendChild(li);
-  }
+  materialsView.refresh();
 }
 
 function initLayers() {
@@ -1344,12 +1331,13 @@ function initLayers() {
 
 // ---------------------------------------------------------------- views
 function setView(v) {
-  const wasLayouts = view === 'layouts';
+  const wasFullTab = view === 'layouts' || view === 'materials';
   view = v;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
-  $('workspace').hidden = v === 'layouts';
+  $('workspace').hidden = v === 'layouts' || v === 'materials';
   $('layouts-view').hidden = v !== 'layouts';
-  if (v === 'layouts') {
+  $('materials-view').hidden = v !== 'materials';
+  if (v === 'layouts' || v === 'materials') {
     $('block-tip').hidden = true;
     blockView.clearPick();
     manualView.setActive(false);
@@ -1357,10 +1345,15 @@ function setView(v) {
     blockView.controls.enabled = false;
     tc.enabled = false;
     tc.detach();
-    requestAnimationFrame(() => layoutBrowser && layoutBrowser.refresh());
+    if (v === 'layouts') {
+      requestAnimationFrame(() => layoutBrowser && layoutBrowser.refresh());
+    } else {
+      if (!voxels || !settings.auto) convert();
+      materialsView.refresh();
+    }
     return;
   }
-  if (wasLayouts) resize();
+  if (wasFullTab) resize();
   $('layer-wrap').hidden = v !== 'layers';
   $('gizmo-bar').hidden = v !== 'design';
   $('blocks-bar').hidden = v !== 'blocks';
@@ -1383,6 +1376,7 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true }
     shapes = [];
     nextId = 1;
     built = new Set();
+    gathered = new Set();
     soloGroup = null;
     selectedGroup = null;
     selectedId = null;
@@ -1545,7 +1539,7 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const json = JSON.stringify({ version: 3, shapes, settings, stamps, palettes, profiles, built: [...built] });
+    const json = JSON.stringify({ version: 3, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] });
     idbSet('project', json);
     try { if (json.length < 2_000_000) localStorage.setItem(STORAGE_KEY, json); else localStorage.removeItem(STORAGE_KEY); } catch { /* storage full or unavailable */ }
   }, 300);
@@ -1556,6 +1550,7 @@ function loadProject(d) {
   shapes = d.shapes.map((s) => ({ visible: true, mode: 'add', material: 'stone', rotation: [0, 0, 0], repeat: defaultRepeat(), ...s, params: { ...defaultParams(s.type), ...(s.params || {}) } }));
   settings = { ...defaultSettings(), ...(d.settings || {}) };
   built = new Set(d.built || []);
+  gathered = new Set(d.gathered || []);
   stamps = Array.isArray(d.stamps) ? d.stamps : [];
   palettes = Array.isArray(d.palettes) ? d.palettes : clonePresets();
   profiles = Array.isArray(d.profiles) ? d.profiles : [];
@@ -1569,10 +1564,10 @@ function loadProject(d) {
 function initFile() {
   $('btn-new').onclick = () => {
     if (!confirm('Start a new project? Unsaved changes in this one will be replaced.')) return;
-    shapes = []; settings = defaultSettings(); built = new Set(); selectedId = null; nextId = 1; lastDims = null;
+    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); selectedId = null; nextId = 1; lastDims = null;
     rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps(); setVoxels(null); commit();
   };
-  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, shapes, settings, stamps, palettes, profiles, built: [...built] }, null, 2), 'application/json');
+  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
   $('btn-open').onclick = () => $('file-input').click();
   $('file-input').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -1601,7 +1596,7 @@ async function doExport(kind) {
   const v = voxels, base = `shape-layers-${v.W}x${v.H}x${v.D}`;
   if (kind === 'mcfunction') download(base + '.mcfunction', toMcfunction(v), 'text/plain');
   if (kind === 'schem') download(base + '.schem', await toSchem(v));
-  if (kind === 'materials') download(base + '-materials.csv', materialList(summary), 'text/csv');
+  if (kind === 'materials') materialsView.exportCSV();
   if (kind === 'layer-png') {
     const m = manualView.mode2D;
     if (m === 'top') renderLayerImage(layer).toBlob((b) => download(`${base}-layer-${layer + 1}.png`, b));
@@ -2315,7 +2310,7 @@ function updateGuidance() {
 }
 
 function loadFresh(withExample) {
-  shapes = []; settings = defaultSettings(); built = new Set(); selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
+  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
   if (withExample) defaultProject();
   rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps();
   if (!withExample) setVoxels(null);
@@ -2412,6 +2407,7 @@ function initKeys() {
     else if (k === '1') setView('design');
     else if (k === '2') setView('blocks');
     else if (k === '3') setView('layers');
+    else if (k === '4' || k === 'm') setView('materials');
     else if (view === 'design' && k === 'w') setGizmo('translate');
     else if (view === 'design' && k === 'e') setGizmo('rotate');
     else if (view === 'design' && k === 'r') setGizmo('scale');
@@ -2425,8 +2421,8 @@ function initKeys() {
     }
     else if (view === 'layers' && (e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'PageUp')) { e.preventDefault(); manualView.stepBy(1); }
     else if (view === 'layers' && (e.key === 'ArrowLeft' || e.key === 'ArrowDown' || e.key === 'PageDown')) { e.preventDefault(); manualView.stepBy(-1); }
-    else if (view !== 'layouts' && e.key === 'PageUp') { e.preventDefault(); setLayer(layer + 1, true); }
-    else if (view !== 'layouts' && e.key === 'PageDown') { e.preventDefault(); setLayer(layer - 1, true); }
+    else if (view !== 'layouts' && view !== 'materials' && e.key === 'PageUp') { e.preventDefault(); setLayer(layer + 1, true); }
+    else if (view !== 'layouts' && view !== 'materials' && e.key === 'PageDown') { e.preventDefault(); setLayer(layer - 1, true); }
   });
 }
 

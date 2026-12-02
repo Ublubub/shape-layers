@@ -9,6 +9,7 @@ import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
 import { computePartStats, buildManualSteps } from './manual.js';
+import { blockTextureInfo, mcIconHTML } from './materials.js';
 import { stacks } from './exporters.js';
 
 const $ = (id) => document.getElementById(id);
@@ -532,7 +533,8 @@ export class ManualView {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'pal-chip' + (this.highlightKey === item.key ? ' active' : '');
-        b.innerHTML = `<i style="background:${item.color}"></i><span>${escHtml(item.label)}</span><b>×${item.count}</b>`;
+        const icon = mcIconHTML(blockTextureInfo(item.blockId || item.label), 16);
+        b.innerHTML = `${icon}<span>${escHtml(item.label)}</span><b>×${item.count}</b>`;
         b.title = `Click to spotlight only ${item.label} on this step` + (st.count > 1 ? ` (${item.perLayer} per layer × ${st.count} layers)` : '');
         b.onclick = () => this.toggleHighlight(item.key);
         palEl.appendChild(b);
@@ -626,7 +628,7 @@ export class ManualView {
       const layerRange = st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1}` : `Layer ${st.yStart + 1}`;
       const repeatBadge = st.count > 1 ? `<span class="sc-repeat">×${st.count} tall</span>` : '';
       const palHtml = st.palette.slice(0, 8).map((p) =>
-        `<span class="sc-part"><i style="background:${p.color}"></i>${escHtml(p.label)} <b>×${p.count}</b></span>`
+        `<span class="sc-part">${mcIconHTML(blockTextureInfo(p.blockId || p.label), 15)}${escHtml(p.label)} <b>×${p.count}</b></span>`
       ).join('') + (st.palette.length > 8 ? `<span class="sc-part muted">+${st.palette.length - 8} more</span>` : '');
 
       card.innerHTML = `
