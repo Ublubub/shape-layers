@@ -93,6 +93,12 @@ export function stateMask(state) {
 
 // Colors: exact palette match first, then keywords, then a stable hash.
 const KEYWORDS = [
+  ['soul_lantern', '#46c6d4'], ['soul_torch', '#46c6d4'],
+  ['purple_stained_glass', '#7c2fb8'], ['magenta_stained_glass', '#b93fb5'], ['red_stained_glass', '#a82624'],
+  ['blue_stained_glass', '#3248b5'], ['light_blue_stained_glass', '#4da6e0'], ['cyan_stained_glass', '#188f99'],
+  ['yellow_stained_glass', '#e8c435'], ['orange_stained_glass', '#df7822'], ['green_stained_glass', '#4e7c2b'],
+  ['black_stained_glass', '#23242b'], ['gray_stained_glass', '#4c515c'], ['light_gray_stained_glass', '#8c929c'],
+  ['tinted_glass', '#2f2936'], ['white_stained_glass', '#dce4eb'],
   ['crimson', '#6a344b'], ['warped', '#2b6963'], ['dark_oak', '#432b1a'], ['spruce', '#735532'], ['birch', '#c4b27c'],
   ['jungle', '#a07351'], ['acacia', '#a85a32'], ['mangrove', '#763631'], ['cherry', '#e2b3ac'], ['bamboo', '#c3ad53'],
   ['pale_oak', '#e3dcd8'], ['oak', '#a2834f'], ['deepslate', '#4a4a4d'], ['blackstone', '#2b2429'], ['tuff', '#62675f'],

@@ -1,6 +1,8 @@
-// Architectural Layouts browser view (grouped by style, size-adjustable, palette-selectable).
-import { STYLES, LAYOUTS, getStyle, getLayout, getPalette, buildLayout } from './layouts.js';
+// Architectural Layouts browser view (grouped by style, size-adjustable, palette-selectable, with Gothic manor generator).
+import { STYLES, LAYOUTS, MANOR_PLANS, getStyle, getLayout, buildLayout } from './layouts.js';
+import { gothicFramePalette } from './gothicDetails.js';
 import { BLOCKS, blockIndex } from './blocks.js';
+import { stateColor } from './blockstates.js';
 import { vaultProfile } from './voxelizer.js';
 
 const $ = (id) => document.getElementById(id);
@@ -65,20 +67,194 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
   ctx.beginPath(); ctx.moveTo(8, toY(bounds.min[1]) + 0.5); ctx.lineTo((showFloorPlan ? cw * 0.66 : cw - 8), toY(bounds.min[1]) + 0.5); ctx.stroke();
 
   const items = expandInstances(shapes);
-  // Painter's order: draw back (-Z) to front (+Z); solids before front openings
-  const solids = items.filter((s) => s.mode !== 'sub').sort((a, b) => a.position[2] - b.position[2]);
+  const isDetailOverlay = (s) => s.type === 'gothic_frame' && (s.gothic?.kind === 'portal' || s.gothic?.kind === 'rose_window');
+  // Painter's order: draw back (-Z) to front (+Z); solids before front openings & sculpted portals/rose windows
+  const solids = items.filter((s) => s.mode !== 'sub' && !isDetailOverlay(s)).sort((a, b) => a.position[2] - b.position[2]);
   const openings = items.filter((s) => s.mode === 'sub' && (s.type === 'vault' || s.type === 'cylinder'));
+  const overlays = items.filter(isDetailOverlay).sort((a, b) => a.position[2] - b.position[2]);
 
   const strokeCol = light ? 'rgba(0,0,0,0.38)' : 'rgba(255,255,255,0.22)';
+  const darkVoid = light ? '#232732' : '#0b0d12';
+  const gPal = gothicFramePalette(built.palette.id);
+  const glassMainCol = stateColor(`minecraft:${gPal.glassPrimary}`);
+  const glassAccCol = stateColor(`minecraft:${gPal.glassAccent}`);
+  const glassCenterCol = stateColor(`minecraft:${gPal.glassCenter}`);
+
+  const drawPointedArch = (ax, ay, aw, ah, fillStyle, borderStyle) => {
+    const springY = ay + ah * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(toX(ax - aw / 2), toY(ay));
+    ctx.lineTo(toX(ax - aw / 2), toY(springY));
+    ctx.quadraticCurveTo(toX(ax - aw * 0.42), toY(ay + ah * 0.88), toX(ax), toY(ay + ah));
+    ctx.quadraticCurveTo(toX(ax + aw * 0.42), toY(ay + ah * 0.88), toX(ax + aw / 2), toY(springY));
+    ctx.lineTo(toX(ax + aw / 2), toY(ay));
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (borderStyle) {
+      ctx.strokeStyle = borderStyle;
+      ctx.lineWidth = Math.max(0.9, sc * 0.35);
+      ctx.stroke();
+    }
+  };
+
   const drawGothicFrameElev = (s) => {
     const g = s.gothic || {};
-    const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
+    const kind = g.kind || 'roof';
+    const rotDeg = ((Math.round(((s.rotation && s.rotation[1]) || 0) / 90) * 90) % 360 + 360) % 360;
+    const rotY = rotDeg === 90 || rotDeg === 270;
     const x0 = s.position[0], y0 = s.position[1];
+    const fill = blockColor(built.palette.mats.trim || 'polished_blackstone_bricks');
+
+    if (kind === 'rose_window') {
+      // Only draw front-facing (+Z) rose windows in front elevation
+      if (rotDeg !== 0) return;
+      const diam = Math.max(5, Math.round(g.diameter || 7));
+      const r = (diam / 2) * sc;
+      const cy = y0 + (diam - 1) / 2 + 1;
+      const px = toX(x0), py = toY(cy);
+      // Outer stone sculpted ring
+      ctx.beginPath(); ctx.arc(px, py, Math.max(2.6, r + sc * 0.65), 0, Math.PI * 2);
+      ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = strokeCol; ctx.lineWidth = 0.8; ctx.stroke();
+      // Outer stained-glass ring
+      ctx.beginPath(); ctx.arc(px, py, Math.max(1.8, r), 0, Math.PI * 2);
+      ctx.fillStyle = glassMainCol; ctx.fill();
+      // Accent inner petal ring + golden center oculus
+      ctx.beginPath(); ctx.arc(px, py, Math.max(1.1, r * 0.52), 0, Math.PI * 2);
+      ctx.fillStyle = glassAccCol; ctx.fill();
+      ctx.beginPath(); ctx.arc(px, py, Math.max(0.8, r * 0.24), 0, Math.PI * 2);
+      ctx.fillStyle = glassCenterCol; ctx.fill();
+      // Radial stone/iron tracery spokes
+      ctx.strokeStyle = fill; ctx.lineWidth = Math.max(0.7, sc * 0.25);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(px - Math.cos(a) * r, py - Math.sin(a) * r);
+        ctx.lineTo(px + Math.cos(a) * r, py + Math.sin(a) * r);
+        ctx.stroke();
+      }
+      return;
+    }
+
+    if (kind === 'portal') {
+      if (rotDeg !== 0) return;
+      const style = g.portalStyle || 'pointed_gable';
+      const pw = Math.max(3, g.portalWidth || 3);
+      const ph = Math.max(4, g.portalHeight || 5);
+      // Wimperg triangular gable hood
+      const hoodW = style === 'cathedral_triple' ? pw + 4 : pw + 3;
+      ctx.beginPath();
+      ctx.moveTo(toX(x0 - hoodW / 2), toY(y0 + ph * 0.55));
+      ctx.lineTo(toX(x0), toY(y0 + ph + 3));
+      ctx.lineTo(toX(x0 + hoodW / 2), toY(y0 + ph * 0.55));
+      ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = strokeCol; ctx.lineWidth = 0.7; ctx.stroke();
+      // Recessed main pointed arch
+      drawPointedArch(x0, y0, pw, ph, darkVoid, fill);
+      if (style === 'cathedral_triple') {
+        // Flanking side portals + triforium band
+        const span = Math.max(11, g.span || 15);
+        if (span >= 15) {
+          const off = Math.floor(pw / 2) + 4;
+          drawPointedArch(x0 - off, y0, 2.4, Math.max(3, ph - 2), darkVoid, fill);
+          drawPointedArch(x0 + off, y0, 2.4, Math.max(3, ph - 2), darkVoid, fill);
+        }
+        if (g.triforium) {
+          const ty = y0 + ph + 3;
+          ctx.fillStyle = fill;
+          ctx.fillRect(toX(x0 - span / 2 + 1), toY(ty + 1.6), (span - 2) * sc, 1.4 * sc);
+        }
+      } else if (style === 'portcullis') {
+        // Iron-bar portcullis grille + machicolation brow
+        ctx.strokeStyle = light ? '#4a5260' : '#8a94a8';
+        ctx.lineWidth = Math.max(0.7, sc * 0.25);
+        for (let dx = -pw / 2 + 0.6; dx <= pw / 2 - 0.5; dx += 0.9) {
+          ctx.beginPath();
+          ctx.moveTo(toX(x0 + dx), toY(y0 + ph * 0.48));
+          ctx.lineTo(toX(x0 + dx), toY(y0 + ph * 0.92));
+          ctx.stroke();
+        }
+        ctx.fillStyle = fill;
+        ctx.fillRect(toX(x0 - (pw + 4) / 2), toY(y0 + ph + 3.2), (pw + 4) * sc, 1.4 * sc);
+      } else if (style === 'manor_porch') {
+        // Projecting portico columns & warm lantern dot
+        ctx.fillStyle = '#f5c26b';
+        ctx.beginPath(); ctx.arc(toX(x0), toY(y0 + ph - 0.8), Math.max(1.2, sc * 0.4), 0, Math.PI * 2); ctx.fill();
+      }
+      return;
+    }
+
+    if (kind === 'tower_details') {
+      const tw = g.span || 5, th = g.wallHeight || 12;
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 0.7;
+      // Corner buttress strips & tall corner pinnacle spirelets
+      for (const side of [-1, 1]) {
+        const px = x0 + side * (tw / 2 + 0.4);
+        ctx.fillRect(toX(px - 0.45), toY(y0 + th + 0.4), Math.max(1.2, 0.9 * sc), (th + 0.4) * sc);
+        // Corner pinnacle needle
+        ctx.beginPath();
+        ctx.moveTo(toX(px - 0.5), toY(y0 + th + 0.4));
+        ctx.lineTo(toX(px), toY(y0 + th + 3.4));
+        ctx.lineTo(toX(px + 0.5), toY(y0 + th + 0.4));
+        ctx.closePath(); ctx.fill();
+      }
+      // Horizontal stringcourses + dark belfry louvre arch
+      for (const frac of [0.35, 0.6]) {
+        ctx.fillRect(toX(x0 - tw / 2 - 0.5), toY(y0 + th * frac), (tw + 1) * sc, Math.max(1, 0.65 * sc));
+      }
+      const belfryH = Math.min(4.5, Math.max(2.5, th * 0.25));
+      drawPointedArch(x0, y0 + th - belfryH - 1.5, Math.max(1.6, tw * 0.36), belfryH, darkVoid, fill);
+      return;
+    }
+
+    if (kind === 'wall_volume') {
+      const sides = { front: true, back: true, left: true, right: true, ...(g.sides || {}) };
+      if (!sides.front) return;
+      const bw = g.span || 10, bh = g.wallHeight || 8;
+      const stories = g.stories || (bh >= 9 ? 2 : 1);
+      const baySp = Math.max(4, g.baySpacing || 5);
+      ctx.fillStyle = fill;
+      // Molded horizontal stringcourse
+      if (stories >= 2) {
+        ctx.fillRect(toX(x0 - bw / 2 - 0.4), toY(y0 + bh * 0.5 + 0.4), (bw + 0.8) * sc, Math.max(1, 0.7 * sc));
+      }
+      // Castle machicolation merlons along wall top
+      if (g.machicolations) {
+        for (let u = -bw / 2; u <= bw / 2; u += 2) {
+          ctx.fillRect(toX(x0 + u - 0.5), toY(y0 + bh + 2), Math.max(1.2, sc), Math.max(1.5, 1.8 * sc));
+        }
+      }
+      // Rhythmic vertical pilasters & recessed stained-glass lancets
+      const bays = Math.max(1, Math.round(bw / baySp));
+      for (let i = 0; i <= bays; i++) {
+        const px = x0 - bw / 2 + (bw * i) / bays;
+        if (g.skipCenterFront && Math.abs(px - x0) <= 2.5) continue;
+        ctx.fillStyle = fill;
+        ctx.fillRect(toX(px - 0.35), toY(y0 + bh), Math.max(1, 0.7 * sc), bh * sc);
+      }
+      if ((g.windowStyle || 'lancet') !== 'none') {
+        const winCol = g.windowStyle === 'arrow_slit' ? darkVoid : glassMainCol;
+        const tiers = stories >= 2 ? [[y0 + 1.6, bh * 0.3], [y0 + bh * 0.54, bh * 0.32]] : [[y0 + 1.8, bh * 0.54]];
+        for (let i = 0; i < bays; i++) {
+          const wx = x0 - bw / 2 + (bw * (i + 0.5)) / bays;
+          if (g.skipCenterFront && Math.abs(wx - x0) <= 3.2) continue;
+          const ww = g.windowStyle === 'arrow_slit' ? 0.9 : Math.min(2.2, (bw / bays) * 0.38);
+          for (const [wy, wh] of tiers) {
+            if (wh < 1.5) continue;
+            drawPointedArch(wx, wy, ww, wh, winCol, null);
+          }
+        }
+      }
+      return;
+    }
+
+    // Default: kind === 'roof'
     const span = g.span || 12, rise = g.rise || 10, wallH = g.wallHeight || 0, len = g.length || 16;
     const wallHalf = (g.wallSpan ?? (span - 2)) / 2;
     const mode = wallH >= 3 ? (g.buttresses || 'none') : 'none';
     const gap = Math.max(2, g.buttressGap || 2);
-    const fill = blockColor(built.palette.mats.trim || 'polished_blackstone_bricks');
     ctx.fillStyle = fill;
     ctx.strokeStyle = strokeCol;
     ctx.lineWidth = 0.7;
@@ -91,13 +267,11 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
           const pierTop = y0 + wallH + 1;
           ctx.fillRect(toX(pxL), toY(pierTop), Math.max(1.5, pxW * sc), (pierTop - y0) * sc);
           ctx.strokeRect(toX(pxL), toY(pierTop), Math.max(1.5, pxW * sc), (pierTop - y0) * sc);
-          // Pinnacle on outer pier
           ctx.beginPath();
           ctx.moveTo(toX(pxL), toY(pierTop));
           ctx.lineTo(toX(pxL + pxW / 2), toY(pierTop + 3));
           ctx.lineTo(toX(pxL + pxW), toY(pierTop));
           ctx.closePath(); ctx.fill(); ctx.stroke();
-          // Flying arch strut from outer pier to nave wall/roof springing
           ctx.beginPath();
           ctx.moveTo(toX(pierIn), toY(y0 + wallH * 0.65));
           ctx.lineTo(toX(x0 + side * wallHalf), toY(y0 + wallH + Math.min(2, rise * 0.2)));
@@ -135,12 +309,12 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
       ctx.stroke();
     }
   };
+
   const drawShape = (s, isOpening) => {
     if (s.type === 'gothic_frame') { drawGothicFrameElev(s); return; }
     const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
     const rotX = Math.round(((s.rotation && s.rotation[0]) || 0) / 90) % 2 !== 0;
     const rotZ = Math.round(((s.rotation && s.rotation[2]) || 0) / 90) % 2 !== 0;
-    // Skip side-facing openings in front view
     if (isOpening && (rotY || rotZ)) return;
     const sx = rotY ? Math.abs(s.scale[2]) : Math.abs(s.scale[0]);
     const sy = Math.abs(s.scale[1]);
@@ -188,7 +362,7 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
     } else {
       ctx.rect(toX(x0 - sx / 2), toY(y0 + sy / 2), sx * sc, sy * sc);
     }
-    ctx.fillStyle = isOpening ? (light ? '#282d38' : '#0b0d12') : blockColor(s.material);
+    ctx.fillStyle = isOpening ? darkVoid : blockColor(s.material);
     ctx.fill();
     ctx.strokeStyle = isOpening ? (light ? 'rgba(0,0,0,0.45)' : 'rgba(255,255,255,0.35)') : strokeCol;
     ctx.lineWidth = isOpening ? 0.9 : 0.7;
@@ -197,6 +371,7 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
 
   for (const s of solids) drawShape(s, false);
   for (const s of openings) drawShape(s, true);
+  for (const s of overlays) drawGothicFrameElev(s);
 
   // Optional top-down floor plan inset on the right 32% of the canvas
   if (showFloorPlan) {
@@ -234,11 +409,21 @@ function drawPlanInto(ctx, built, x0, y0, w, h, light) {
   const tz = (z) => cy + (z - midZ) * sc;
 
   const items = expandInstances(shapes).filter((s) => s.mode !== 'sub');
-  // Draw lower structural footprint first, roofs/spires on top slightly translucent
   items.sort((a, b) => (a.position[1] - a.scale[1] / 2) - (b.position[1] - b.scale[1] / 2));
+  const trimCol = blockColor(built.palette.mats.trim || 'polished_blackstone_bricks');
+
   for (const s of items) {
     if (s.type === 'gothic_frame') {
       const g = s.gothic || {};
+      const kind = g.kind || 'roof';
+      if (kind === 'portal') {
+        const pw = Math.max(5, (g.portalWidth || 3) + 2);
+        const pd = g.portalStyle === 'manor_porch' ? 4 : 3;
+        ctx.fillStyle = trimCol;
+        ctx.fillRect(tx(s.position[0] - pw / 2), tz(s.position[2]), pw * sc, pd * sc);
+        continue;
+      }
+      if (kind !== 'roof') continue;
       const mode = (g.wallHeight || 0) >= 3 ? (g.buttresses || 'none') : 'none';
       if (mode === 'none') continue;
       const rotY = Math.round(((s.rotation && s.rotation[1]) || 0) / 90) % 2 !== 0;
@@ -247,7 +432,7 @@ function drawPlanInto(ctx, built, x0, y0, w, h, light) {
       const off = wallHalf + (mode === 'flying' ? (g.buttressGap || 2) + 1 : 1);
       const usable = Math.max(2, len - 4);
       const n = Math.max(1, Math.round(usable / baySp));
-      ctx.fillStyle = blockColor(built.palette.mats.trim || 'polished_blackstone_bricks');
+      ctx.fillStyle = trimCol;
       for (let i = 0; i <= n; i++) {
         const u = -usable / 2 + (usable * i) / n;
         for (const side of [-1, 1]) {
@@ -284,6 +469,7 @@ export class LayoutBrowser {
     this.layoutId = 'gothic-cathedral';
     this.paletteId = getStyle('gothic').defaultPalette;
     this.sizes = new Map(); // layoutId -> { width, length, wallHeight, roofRise }
+    this.genOpts = new Map(); // layoutId -> { seed, plan }
     this.init();
   }
 
@@ -293,6 +479,15 @@ export class LayoutBrowser {
     return this.sizes.get(id);
   }
 
+  currentOpts(id = this.layoutId) {
+    const l = getLayout(id);
+    if (!l.randomizable) return {};
+    if (!this.genOpts.has(id)) {
+      this.genOpts.set(id, { seed: l.defaultSeed || 1042, plan: l.defaultPlan || 'random' });
+    }
+    return this.genOpts.get(id);
+  }
+
   init() {
     this.renderStyles();
     this.renderCategories();
@@ -300,13 +495,33 @@ export class LayoutBrowser {
     this.renderInspector();
 
     const load = (targetView) => {
-      const built = buildLayout(this.layoutId, this.currentSize(), this.paletteId);
+      const built = buildLayout(this.layoutId, this.currentSize(), this.paletteId, this.currentOpts());
       const replace = $('lb-replace').checked;
       this.onLoad(built, { targetView, replace });
     };
     $('lb-build-layers').onclick = () => load('layers');
     $('lb-build-blocks').onclick = () => load('blocks');
     $('lb-build-design').onclick = () => load('design');
+
+    const randBtn = $('lb-rand-btn');
+    if (randBtn) {
+      randBtn.onclick = () => {
+        const opts = this.currentOpts();
+        opts.seed = Math.floor(1000 + Math.random() * 899999);
+        this.renderInspector();
+        this.renderGrid();
+      };
+    }
+    const seedIn = $('lb-seed');
+    if (seedIn) {
+      seedIn.addEventListener('change', () => {
+        const v = Math.round(parseFloat(seedIn.value));
+        if (!Number.isFinite(v) || v < 1) return;
+        this.currentOpts().seed = Math.max(1, Math.min(999999, v));
+        this.renderInspector();
+        this.renderGrid();
+      });
+    }
   }
 
   refresh() {
@@ -392,15 +607,16 @@ export class LayoutBrowser {
     insp.hidden = false;
     const catLabels = { church: 'Church', house: 'House', castle: 'Castle' };
     for (const l of this.visibleLayouts()) {
-      const built = buildLayout(l.id, this.currentSize(l.id), this.paletteId);
+      const built = buildLayout(l.id, this.currentSize(l.id), this.paletteId, this.currentOpts(l.id));
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'lb-card' + (l.id === this.layoutId ? ' sel' : '');
+      const sub = l.randomizable && built.meta ? `${built.meta.planLabel} · Seed #${built.meta.seed}` : l.subtitle;
       card.innerHTML = `
         <canvas class="lb-card-cv" width="280" height="128"></canvas>
         <div class="lb-card-body">
-          <div class="lb-card-head"><b>${l.name}</b><span class="lb-cat">${catLabels[l.category] || l.category}</span></div>
-          <small class="muted">${l.subtitle}</small>
+          <div class="lb-card-head"><b>${l.name}</b><span class="lb-cat">${l.randomizable ? '🎲 ' : ''}${catLabels[l.category] || l.category}</span></div>
+          <small class="muted">${sub}</small>
           <div class="lb-dims">${built.bounds.size[0]} × ${built.bounds.size[1]} × ${built.bounds.size[2]} blocks</div>
         </div>`;
       card.onclick = () => {
@@ -418,10 +634,38 @@ export class LayoutBrowser {
     if (st.comingSoon) return;
     const l = getLayout(this.layoutId);
     const sz = this.currentSize(l.id);
-    const built = buildLayout(l.id, sz, this.paletteId);
+    const opts = this.currentOpts(l.id);
+    const built = buildLayout(l.id, sz, this.paletteId, opts);
 
     $('lb-name').textContent = l.name;
     $('lb-desc').textContent = l.desc;
+
+    // Randomizable Manor Plan & Seed Generator section
+    const randSec = $('lb-random-sec');
+    if (randSec) {
+      randSec.hidden = !l.randomizable;
+      if (l.randomizable) {
+        $('lb-seed').value = opts.seed;
+        $('lb-rand-plan-name').textContent = built.meta ? built.meta.planLabel : '';
+        const planWrap = $('lb-plan-btns');
+        planWrap.innerHTML = '';
+        for (const p of MANOR_PLANS) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = p.label;
+          b.title = p.title;
+          b.className = opts.plan === p.id ? 'active' : '';
+          b.onclick = () => {
+            opts.plan = p.id;
+            this.renderInspector();
+            this.renderGrid();
+          };
+          planWrap.appendChild(b);
+        }
+        const featWrap = $('lb-features');
+        featWrap.innerHTML = (built.meta?.features || []).map((f) => `<span>${f}</span>`).join('');
+      }
+    }
 
     // Quick scale presets
     const scaleWrap = $('lb-scale-presets');
@@ -487,7 +731,7 @@ export class LayoutBrowser {
   }
 
   updateInspectorPreview(built = null) {
-    const b = built || buildLayout(this.layoutId, this.currentSize(), this.paletteId);
+    const b = built || buildLayout(this.layoutId, this.currentSize(), this.paletteId, this.currentOpts());
     const [W, H, D] = b.bounds.size;
     const cells = W * H * D;
     $('lb-total-dims').innerHTML = `<b>${W} × ${H} × ${D}</b> blocks` +

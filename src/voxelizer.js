@@ -254,7 +254,13 @@ export function voxelize(job, onProgress) {
   for (let n = 0; n + 1 < cells.length; n += 2) {
     const idx = cells[n];
     if (idx < 0 || idx >= total) continue;
-    kind[idx] = CUSTOM; meta[idx] = cells[n + 1]; mat[idx] = 0;
+    const pi = cells[n + 1];
+    const st = custom[pi];
+    if (st === 'minecraft:air' || st === 'minecraft:cave_air') {
+      kind[idx] = AIR; meta[idx] = 0; mat[idx] = 0;
+    } else {
+      kind[idx] = CUSTOM; meta[idx] = pi; mat[idx] = 0;
+    }
   }
   return { W, H, D, kind, mat, meta, custom };
 }

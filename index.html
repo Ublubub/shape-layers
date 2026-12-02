@@ -280,6 +280,15 @@
         <figure><canvas id="lb-preview-plan" width="160" height="144"></canvas><figcaption>Floor plan</figcaption></figure>
       </div>
       <div class="lb-total" id="lb-total-dims"></div>
+      <section class="lb-sec lb-random" id="lb-random-sec" hidden>
+        <div class="lb-rand-head">
+          <h3>Manor layout <span class="hint" id="lb-rand-plan-name"></span></h3>
+          <label class="lb-seed-wrap" title="Deterministic manor seed"><span>Seed</span><input id="lb-seed" type="number" min="1" max="999999" step="1" value="1042" /></label>
+        </div>
+        <div class="lb-plan-btns" id="lb-plan-btns"></div>
+        <button type="button" id="lb-rand-btn" class="primary wide">🎲 Generate random Gothic manor</button>
+        <div class="lb-features" id="lb-features"></div>
+      </section>
       <section class="lb-sec">
         <h3>Adjust size <span class="hint">in blocks</span></h3>
         <div class="lb-scale-presets" id="lb-scale-presets"></div>

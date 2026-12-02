@@ -1,8 +1,9 @@
 // Run with: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STYLES, LAYOUTS, GOTHIC_PALETTES, buildLayout } from '../src/layouts.js';
+import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, buildLayout } from '../src/layouts.js';
 import { BLOCKS, blockIndex, AIR } from '../src/blocks.js';
+import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
 import { buildGothicFraming, defaultGothicFrame } from '../src/gothicDetails.js';
 import { stampCells } from '../src/stampData.js';
@@ -285,3 +286,117 @@ test('Gothic layouts voxelize with hollow interiors, dual-layer roofs, fences, b
     assert.equal(v.kind[(cy * v.D + cz) * v.W + cx], AIR, `${id} interior chamber should be hollow`);
   }
 });
+
+test('stained glass colors resolve to distinct jewel tones rather than plain glass cyan', () => {
+  const plain = stateColor('minecraft:glass');
+  const purple = stateColor('minecraft:purple_stained_glass');
+  const red = stateColor('minecraft:red_stained_glass');
+  const blue = stateColor('minecraft:blue_stained_glass');
+  const yellow = stateColor('minecraft:yellow_stained_glass');
+  assert.notEqual(purple, plain);
+  assert.notEqual(red, plain);
+  assert.notEqual(blue, plain);
+  assert.notEqual(yellow, plain);
+  assert.equal(new Set([plain, purple, red, blue, yellow]).size, 5);
+});
+
+test('Gothic exterior modules generate multi-layer wall volume, 4 portal styles, rose windows, and tower details', () => {
+  // 1. Wall volume with recessed stained-glass lancets, corner quoins, stringcourse & gargoyles
+  const wv = buildGothicFraming(defaultGothicFrame({
+    kind: 'wall_volume', span: 13, length: 19, wallHeight: 12,
+    stories: 2, baySpacing: 5, recessDepth: 2, windowStyle: 'lancet', gargoyles: true,
+  }));
+  const wvStates = Object.values(wv.blocks);
+  assert.ok(wvStates.some((s) => s.includes('stained_glass_pane')), 'wall_volume should glaze lancets with stained-glass panes');
+  assert.ok(wvStates.some((s) => s === 'minecraft:air'), 'wall_volume should carve recessed window shadow reveals');
+  assert.ok(wvStates.some((s) => s.includes('chiseled_')), 'wall_volume should include chiseled quoin accents');
+  assert.ok(wvStates.some((s) => s.includes('_wall[')), 'wall_volume should include connected pilaster stone walls');
+
+  // Castle machicolation & arrow-slit mode
+  const castleWv = buildGothicFraming(defaultGothicFrame({
+    kind: 'wall_volume', span: 15, length: 15, wallHeight: 9,
+    windowStyle: 'arrow_slit', machicolations: true,
+  }));
+  assert.ok(Object.values(castleWv.blocks).some((s) => s.includes('iron_bars')), 'castle wall_volume should include iron-bar arrow slits');
+
+  // 2. All 4 portal styles
+  for (const style of ['cathedral_triple', 'pointed_gable', 'manor_porch', 'portcullis']) {
+    const p = buildGothicFraming(defaultGothicFrame({
+      kind: 'portal', portalStyle: style, span: 15, wallHeight: 14,
+      portalWidth: style === 'cathedral_triple' ? 5 : 3, portalHeight: 6, triforium: true,
+    }));
+    const pStates = Object.values(p.blocks);
+    assert.ok(pStates.includes('minecraft:air'), `${style} portal should carve walkable arch passage`);
+    assert.ok(pStates.some((s) => s.includes('lantern')), `${style} portal should include lanterns`);
+    if (style === 'cathedral_triple') {
+      assert.ok(pStates.some((s) => s.includes('stained_glass')), 'cathedral_triple should include stained-glass tympanum');
+    }
+    if (style === 'manor_porch') {
+      assert.ok(pStates.some((s) => s.includes('_fence')), 'manor_porch should include fence balustrades');
+    }
+    if (style === 'portcullis') {
+      assert.ok(pStates.some((s) => s.includes('iron_bars')), 'portcullis should include iron-bar grille teeth');
+    }
+  }
+
+  // 3. Circular stained-glass rose window with radial tracery
+  const rw = buildGothicFraming(defaultGothicFrame({ kind: 'rose_window', diameter: 9 }));
+  const rwStates = Object.values(rw.blocks);
+  assert.ok(rwStates.includes('minecraft:air'), 'rose_window should carve circular opening through wall');
+  assert.ok(rwStates.some((s) => s.includes('purple_stained_glass')), 'rose_window should include primary stained glass');
+  assert.ok(rwStates.some((s) => s.includes('blue_stained_glass')), 'rose_window should include accent stained glass');
+  assert.ok(rwStates.some((s) => s.includes('yellow_stained_glass')), 'rose_window should include center stained glass');
+  assert.ok(rwStates.some((s) => s.includes('iron_bars')), 'rose_window should include radial iron-bar tracery');
+
+  // 4. Bell tower details (belfry louvre trapdoors + corner pinnacles)
+  const td = buildGothicFraming(defaultGothicFrame({ kind: 'tower_details', span: 7, wallHeight: 14 }));
+  const tdStates = Object.values(td.blocks);
+  assert.ok(tdStates.some((s) => s.includes('trapdoor')), 'tower_details should include belfry louvre trapdoors');
+  assert.ok(tdStates.some((s) => s.includes('iron_bars')), 'tower_details should include corner pinnacle finials');
+});
+
+test('procedural Gothic Manor Generator builds all 5 floorplans deterministically and diversely', () => {
+  const validIds = new Set(BLOCKS.map((b) => b.id));
+  const footprints = new Set();
+
+  for (const planObj of MANOR_PLANS.filter((p) => p.id !== 'random')) {
+    const a = buildLayout('gothic-manor', { width: 13, length: 19, wallHeight: 9, roofRise: 8 }, 'dark-gothic', { seed: 4242, plan: planObj.id });
+    const b = buildLayout('gothic-manor', { width: 13, length: 19, wallHeight: 9, roofRise: 8 }, 'dark-gothic', { seed: 4242, plan: planObj.id });
+    assert.equal(a.meta.plan, planObj.id);
+    assert.deepEqual(a.bounds, b.bounds, `${planObj.id} should be deterministic for the same seed`);
+    assert.equal(a.shapes.length, b.shapes.length);
+    assert.ok(a.shapes.some((s) => s.type === 'gothic_frame' && s.gothic.kind === 'wall_volume'), `${planObj.id} should include wall_volume`);
+    assert.ok(a.shapes.some((s) => s.type === 'gothic_frame' && s.gothic.kind === 'portal'), `${planObj.id} should include a Gothic portal`);
+    for (const s of a.shapes) {
+      assert.ok(validIds.has(s.material), `${planObj.id} shape "${s.name}" invalid material ${s.material}`);
+    }
+    footprints.add(a.bounds.size.join('x'));
+  }
+  assert.ok(footprints.size >= 3, 'different manor floorplans should produce distinct footprints');
+
+  // Random mode across multiple seeds should produce varied Gothic manors
+  const randomPlans = new Set();
+  for (const seed of [101, 202, 303, 404, 505, 606, 707, 808, 909, 1010]) {
+    const r = buildLayout('gothic-manor', {}, 'dark-gothic', { seed, plan: 'random' });
+    randomPlans.add(r.meta.plan);
+  }
+  assert.ok(randomPlans.size >= 3, 'random mode across seeds should cover multiple manor floorplans');
+
+  // Voxelize a compact cathedral & U-courtyard manor to confirm stained glass, portals & wall volume paste cleanly
+  const cath = buildLayout('gothic-cathedral', { width: 11, length: 23, wallHeight: 10, roofRise: 9 }, 'dark-gothic');
+  const vc = voxelizeLayout(cath);
+  const sc = summarize(vc, BLOCKS.length);
+  const cKeys = [...sc.perCustom.keys()];
+  assert.ok(cKeys.some((k) => k.includes('stained_glass')), 'Cathedral should voxelize circular stained-glass rose windows');
+  assert.ok(cKeys.some((k) => k.includes('stained_glass_pane')), 'Cathedral should voxelize recessed stained-glass lancets');
+  assert.ok(cKeys.some((k) => k.includes('trapdoor')), 'Cathedral should voxelize belfry louvres & timber corbels');
+  assert.ok(cKeys.some((k) => k.includes('fence')), 'Cathedral should voxelize interior fence trusses');
+
+  const manor = buildLayout('gothic-courtyard-manor', { width: 11, length: 17, wallHeight: 9, roofRise: 7 }, 'blackstone-blood');
+  const vm = voxelizeLayout(manor);
+  const sm = summarize(vm, BLOCKS.length);
+  const mKeys = [...sm.perCustom.keys()];
+  assert.ok(mKeys.some((k) => k.includes('red_stained_glass')), 'Blackstone & Crimson manor should use crimson stained glass');
+  assert.ok(mKeys.some((k) => k.includes('soul_lantern')), 'Blackstone & Crimson manor should use soul lanterns');
+});
+

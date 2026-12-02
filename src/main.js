@@ -713,7 +713,7 @@ function select(id) {
   if (s) requestAnimationFrame(() => $('props').scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 }
 
-const paramsKey = (s) => (s ? `${s.id}|${s.type}|${s.type === 'vault' ? (s.params && s.params.arch) || 'rounded' : ''}` : '');
+const paramsKey = (s) => (s ? `${s.id}|${s.type}|${s.type === 'vault' ? (s.params && s.params.arch) || 'rounded' : s.type === 'gothic_frame' ? (s.gothic && s.gothic.kind) || 'roof' : ''}` : '');
 
 // Per-shape parameter controls (thickness, roundness, pointiness, gothic framing, ...)
 function renderParams() {
@@ -761,9 +761,10 @@ function renderParams() {
   }
 }
 
-// Live controls for parametric Gothic interior beams/fences/ribs & exterior buttresses/gable trim.
+// Live controls for parametric Gothic modules (roof framing, wall volume, portals, rose windows, tower details).
 function gothicFrameControls(s) {
   const g = (s.gothic = defaultGothicFrame(s.gothic || {}));
+  const kind = g.kind || 'roof';
   const palNames = {
     'dark-gothic': 'Dark Gothic Stone',
     'blackstone-blood': 'Blackstone & Crimson',
@@ -773,28 +774,77 @@ function gothicFrameControls(s) {
   const palOpts = Object.keys(GOTHIC_FRAME_PALETTES).map((id) => `<option value="${id}">${palNames[id] || id}</option>`).join('');
   const box = document.createElement('div');
   box.className = 'vault-box';
-  box.innerHTML = `
-    <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
-    <label class="row"><span>Buttresses</span>
-      <select data-gf="buttresses">
-        <option value="flying">Flying buttresses (open arch)</option>
-        <option value="stepped">Stepped buttresses</option>
-        <option value="none">None</option>
-      </select>
-    </label>
-    <div class="param" data-gf-gap-row><div class="top"><span>Flying arch span</span><input type="number" min="2" max="10" step="1" data-gf="buttressGap" /></div></div>
-    <div class="param"><div class="top"><span>Bay spacing <small>(blocks)</small></span><input type="number" min="4" max="12" step="1" data-gf="baySpacing" /></div></div>
-    <div class="sub-h">Inside the roof arch</div>
-    <label class="chk"><input type="checkbox" data-gf="interiorBeams" /> Timber tie-beams &amp; fence trusses</label>
-    <label class="chk"><input type="checkbox" data-gf="interiorRibs" /> Interior stone arch ribs</label>
-    <label class="chk"><input type="checkbox" data-gf="lanterns" /> Hanging chains &amp; lanterns</label>
-    <div class="sub-h">Outside the roof arch</div>
-    <label class="chk"><input type="checkbox" data-gf="exteriorTrim" /> Stepped gable trim &amp; ridge cresting</label>
-    <small>Inside beams, fence king-posts and stone ribs stay recessed under the roof, while buttresses and gable trim sit outside.</small>`;
-  const update = (key, val) => {
-    s.gothic = { ...defaultGothicFrame(s.gothic), [key]: val };
+
+  if (kind === 'rose_window') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <div class="param"><div class="top"><span>Diameter <small>(odd blocks)</small></span><input type="number" min="5" max="13" step="2" data-gf="diameter" /></div></div>
+      <small>3-block-deep circular stained-glass rose window with carved stone bevel rim and radial tracery.</small>`;
+  } else if (kind === 'portal') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <label class="row"><span>Doorway style</span>
+        <select data-gf="portalStyle">
+          <option value="cathedral_triple">Cathedral triple portal</option>
+          <option value="pointed_gable">Pointed gable hood</option>
+          <option value="manor_porch">Manor portico porch</option>
+          <option value="portcullis">Fortified iron portcullis</option>
+        </select>
+      </label>
+      <div class="param"><div class="top"><span>Arch width</span><input type="number" min="3" max="9" step="2" data-gf="portalWidth" /></div></div>
+      <div class="param"><div class="top"><span>Arch height</span><input type="number" min="4" max="12" step="1" data-gf="portalHeight" /></div></div>
+      <label class="chk" data-gf-trif-row><input type="checkbox" data-gf="triforium" /> Triforium blind arcade gallery</label>
+      <small>Deeply recessed Gothic doorway with stepped archivolts, wimperg gable hood &amp; lanterns.</small>`;
+  } else if (kind === 'wall_volume') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <label class="row"><span>Windows</span>
+        <select data-gf="windowStyle">
+          <option value="lancet">Stained-glass lancets</option>
+          <option value="arrow_slit">Iron-bar arrow slits</option>
+          <option value="none">None (solid masonry)</option>
+        </select>
+      </label>
+      <div class="param"><div class="top"><span>Stories</span><input type="number" min="1" max="2" step="1" data-gf="stories" /></div></div>
+      <div class="param"><div class="top"><span>Bay spacing</span><input type="number" min="4" max="10" step="1" data-gf="baySpacing" /></div></div>
+      <label class="chk"><input type="checkbox" data-gf="plinth" /> Stepped foundation plinth</label>
+      <label class="chk"><input type="checkbox" data-gf="machicolations" /> Castle machicolations &amp; merlons</label>
+      <label class="chk"><input type="checkbox" data-gf="gargoyles" /> Corner gargoyles</label>
+      <small>Adds 3D exterior depth: corner quoins, rhythmic pilasters, stringcourses &amp; deeply recessed windows.</small>`;
+  } else if (kind === 'tower_details') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <small>Adds corner buttress piers, horizontal stringcourses, recessed belfry louvre arches &amp; 4 corner pinnacle spirelets.</small>`;
+  } else {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <label class="row"><span>Buttresses</span>
+        <select data-gf="buttresses">
+          <option value="flying">Flying buttresses (open arch)</option>
+          <option value="stepped">Stepped buttresses</option>
+          <option value="none">None</option>
+        </select>
+      </label>
+      <div class="param" data-gf-gap-row><div class="top"><span>Flying arch span</span><input type="number" min="2" max="10" step="1" data-gf="buttressGap" /></div></div>
+      <div class="param"><div class="top"><span>Bay spacing <small>(blocks)</small></span><input type="number" min="4" max="12" step="1" data-gf="baySpacing" /></div></div>
+      <div class="sub-h">Inside the roof arch</div>
+      <label class="chk"><input type="checkbox" data-gf="interiorBeams" /> Timber tie-beams &amp; fence trusses</label>
+      <label class="chk"><input type="checkbox" data-gf="interiorRibs" /> Interior stone arch ribs</label>
+      <label class="chk"><input type="checkbox" data-gf="lanterns" /> Hanging chains &amp; lanterns</label>
+      <div class="sub-h">Outside the roof arch</div>
+      <label class="chk"><input type="checkbox" data-gf="exteriorTrim" /> Stepped gable trim &amp; ridge cresting</label>
+      <small>Inside beams, fence king-posts and stone ribs stay recessed under the roof, while buttresses and gable trim sit outside.</small>`;
+  }
+
+  const syncCond = () => {
     const gapRow = box.querySelector('[data-gf-gap-row]');
     if (gapRow) gapRow.hidden = s.gothic.buttresses !== 'flying';
+    const trifRow = box.querySelector('[data-gf-trif-row]');
+    if (trifRow) trifRow.hidden = s.gothic.portalStyle !== 'cathedral_triple';
+  };
+  const update = (key, val) => {
+    s.gothic = { ...defaultGothicFrame(s.gothic), [key]: val };
+    syncCond();
     syncMesh(s); fillProps(); updateDims(); commit();
   };
   box.querySelectorAll('[data-gf]').forEach((el) => {
@@ -805,16 +855,19 @@ function gothicFrameControls(s) {
     } else if (el.type === 'number') {
       el.value = g[k];
       el.onchange = () => {
-        const v = Math.round(parseFloat(el.value));
-        if (Number.isFinite(v)) update(k, Math.max(+el.min, Math.min(+el.max, v)));
+        let v = Math.round(parseFloat(el.value));
+        if (!Number.isFinite(v)) return;
+        v = Math.max(+el.min, Math.min(+el.max, v));
+        if ((k === 'diameter' || k === 'portalWidth') && v % 2 === 0) v = Math.min(+el.max, v + 1);
+        el.value = v;
+        update(k, v);
       };
     } else {
       el.value = g[k];
       el.onchange = () => update(k, el.value);
     }
   });
-  const gapRow = box.querySelector('[data-gf-gap-row]');
-  if (gapRow) gapRow.hidden = g.buttresses !== 'flying';
+  syncCond();
   return box;
 }
 
@@ -1021,11 +1074,19 @@ function fillProps() {
   $('props').classList.toggle('is-stamp', isExact(s));
   if (isExact(s)) {
     const st = exactStamp(s);
+    const gfKindNames = {
+      roof: 'Beams & buttresses',
+      wall_volume: 'Wall volume & lancets',
+      portal: 'Gothic portal',
+      rose_window: 'Rose window',
+      tower_details: 'Tower details',
+    };
+    const gfLabel = s.type === 'gothic_frame' ? (gfKindNames[(s.gothic && s.gothic.kind) || 'roof'] || 'Gothic detail') : '';
     $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? 'Gothic' : 'Stamp';
     $('p-stamp-name').textContent = s.type === 'wall'
       ? `${s.wall.length} long × ${s.wall.height} high × ${s.wall.profile.depth} deep`
       : s.type === 'gothic_frame'
-        ? (st ? `Beams & buttresses (${st.size.join(' × ')})` : 'Gothic framing')
+        ? (st ? `${gfLabel} (${st.size.join(' × ')})` : gfLabel)
         : st ? `${st.name} (${st.size.join(' × ')})` : 'missing stamp';
     $('p-edit-stamp').hidden = s.type === 'gothic_frame';
   }
