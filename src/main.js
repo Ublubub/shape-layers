@@ -864,6 +864,27 @@ function gothicFrameControls(s) {
     box.innerHTML = `
       <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
       <small>Adds corner buttress piers, horizontal stringcourses, recessed belfry louvre arches &amp; 4 corner pinnacle spirelets.</small>`;
+  } else if (kind === 'fortified_wall') {
+    box.innerHTML = `
+      <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
+      <label class="row"><span>Wall shape</span>
+        <select data-gf="wallPlan">
+          <option value="straight">Flat Curtain Wall</option>
+          <option value="l-corner">L-Corner Bastion</option>
+          <option value="t-junction">T-Junction Hub</option>
+          <option value="diagonal">45° Diagonal Wall</option>
+          <option value="s-curve">S-Curve Chicane</option>
+          <option value="u-bastion">U-Salient Bastion</option>
+          <option value="gate-wall">Portcullis Gate Wall</option>
+          <option value="stepped">Terraced Hillside Wall</option>
+        </select>
+      </label>
+      <div class="param"><div class="top"><span>Thickness <small>(odd)</small></span><input type="number" min="5" max="11" step="2" data-gf="thickness" /></div></div>
+      <div class="param"><div class="top"><span>Segment span <small>(odd)</small></span><input type="number" min="11" max="35" step="2" data-gf="length" /></div></div>
+      <div class="param"><div class="top"><span>Wall height</span><input type="number" min="6" max="34" step="1" data-gf="wallHeight" /></div></div>
+      <div class="param"><div class="top"><span>Parapet height</span><input type="number" min="2" max="10" step="1" data-gf="parapetHeight" /></div></div>
+      <div class="param"><div class="top"><span>Gradient seed</span><input type="number" min="1" max="999999" step="1" data-gf="seed" /></div></div>
+      <small>Thick modular fortified wall with organic vertical stone gradient &amp; height-adaptive blind arches, machicolations and vaulted patrol galleries.</small>`;
   } else {
     box.innerHTML = `
       <label class="row"><span>Palette</span><select data-gf="paletteId">${palOpts}</select></label>
@@ -907,7 +928,9 @@ function gothicFrameControls(s) {
         let v = Math.round(parseFloat(el.value));
         if (!Number.isFinite(v)) return;
         v = Math.max(+el.min, Math.min(+el.max, v));
-        if ((k === 'diameter' || k === 'portalWidth') && v % 2 === 0) v = Math.min(+el.max, v + 1);
+        if ((k === 'diameter' || k === 'portalWidth' || k === 'thickness' || (kind === 'fortified_wall' && k === 'length')) && v % 2 === 0) {
+          v = Math.min(+el.max, v + 1);
+        }
         el.value = v;
         update(k, v);
       };
@@ -1129,6 +1152,7 @@ function fillProps() {
       portal: 'Gothic portal',
       rose_window: 'Rose window',
       tower_details: 'Tower details',
+      fortified_wall: 'Fortified wall',
     };
     const gfLabel = s.type === 'gothic_frame' ? (gfKindNames[(s.gothic && s.gothic.kind) || 'roof'] || 'Gothic detail') : '';
     $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? 'Gothic' : 'Stamp';
@@ -1384,6 +1408,8 @@ function setView(v) {
 
 function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, openLitematica = false } = {}) {
   let offsetX = 0;
+  const isWallLayout = plan.layout?.category === 'wall';
+  let wallSuffix = '';
   if (replace) {
     shapes = [];
     nextId = 1;
@@ -1395,13 +1421,21 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, 
     selectedId = null;
   } else {
     const existing = computeBounds();
-    if (!existing.isEmpty()) offsetX = Math.round(existing.max.x + 6 - plan.bounds.min[0]);
+    if (!existing.isEmpty()) {
+      const gap = isWallLayout ? 0 : 6;
+      offsetX = Math.round(existing.max.x + gap - plan.bounds.min[0]);
+    }
+    if (isWallLayout) {
+      const existingWallCount = shapes.filter((s) => s.type === 'gothic_frame' && s.gothic?.kind === 'fortified_wall').length;
+      wallSuffix = ` #${existingWallCount + 1}`;
+    }
   }
   for (const spec of plan.shapes) {
+    const baseGroup = spec.group || plan.layout.name;
     const item = {
       id: nextId++,
       type: spec.type,
-      name: spec.name,
+      name: wallSuffix ? `${spec.name}${wallSuffix}` : spec.name,
       mode: spec.mode || 'add',
       material: spec.material || 'stone',
       visible: spec.visible !== false,
@@ -1410,7 +1444,7 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, 
       scale: [...spec.scale],
       params: { ...defaultParams(spec.type), ...(spec.params || {}) },
       repeat: { ...defaultRepeat(), ...(spec.repeat || {}) },
-      group: spec.group || plan.layout.name,
+      group: wallSuffix ? `${baseGroup}${wallSuffix}` : baseGroup,
     };
     if (spec.gothic) item.gothic = { ...spec.gothic };
     shapes.push(item);

@@ -1,6 +1,8 @@
 // Parametric architectural layouts grouped by style.
 // Pure JS (no Three.js dependency) so layouts can be tested in Node and previewed in 2D canvases.
 import { defaultGothicFrame, gothicFrameSize } from './gothicDetails.js';
+import { WALL_PLANS, fortifiedWallSpec, wallHeightTier } from './fortifiedWalls.js';
+export { WALL_PLANS };
 
 export const GOTHIC_PALETTES = [
   {
@@ -64,10 +66,14 @@ export const STYLES = [
     palettes: GOTHIC_PALETTES,
     categories: [
       { id: 'all', label: 'All' },
+      { id: 'wall', label: 'Fortified Walls' },
       { id: 'fusion', label: 'Fusions & Hybrids' },
       { id: 'church', label: 'Churches' },
       { id: 'house', label: 'Houses' },
       { id: 'castle', label: 'Castles' },
+      { id: 'inn', label: 'Inns & Taprooms' },
+      { id: 'observatory', label: 'Astrology & Towers' },
+      { id: 'guild', label: 'Guilds & Civic' },
     ],
   },
   { id: 'east-asian',     name: 'East Asian',     icon: '⛩', tagline: 'Sweeping curved eaves, tiered pagodas, courtyards & timber brackets', comingSoon: true },
@@ -1710,7 +1716,581 @@ function buildProceduralGothicFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   };
 }
 
+// ---------------------------------------------------------------- Modular Fortified Wall Segments (connectable thick walls with vertical block gradients & height-adaptive detail!)
+function buildFortifiedWallLayout(sz, m, palId = 'dark-gothic', opts = {}) {
+  const seed = Math.max(1, Math.floor(Number(opts?.seed) || 4011));
+  const requestedPlan = opts?.plan || 'straight';
+  const wallCfg = {
+    kind: 'fortified_wall',
+    wallPlan: requestedPlan,
+    thickness: odd(clamp(sz.width ?? 7, 5, 11), 5),
+    length: odd(clamp(sz.length ?? 19, 11, 35), 11),
+    wallHeight: clamp(Math.round(sz.wallHeight ?? 15), 6, 34),
+    parapetHeight: clamp(Math.round(sz.roofRise ?? 4), 2, 10),
+    seed,
+    paletteId: palId,
+  };
+  const sp = fortifiedWallSpec(wallCfg);
+  const planMeta = WALL_PLANS.find((p) => p.id === sp.plan) || WALL_PLANS[1];
+  const tier = wallHeightTier(sp.H, sp.T);
+  const groupName = planMeta.title;
+  const shape = gothicFrame(planMeta.title, [0, 0, 0], {
+    ...wallCfg,
+    wallPlan: sp.plan,
+    name: planMeta.title,
+  }, groupName);
+
+  const features = [
+    tier.label,
+    `${sp.T}-block thick volume`,
+    'Vertical block gradient',
+  ];
+  if (tier.galleries >= 1) features.push(tier.galleries >= 2 ? '2 vaulted patrol galleries' : 'Vaulted patrol gallery');
+  if (tier.blindArches) features.push('Recessed blind arches');
+  if (tier.pinnacles) features.push('Buttress spire pinnacles');
+  if (sp.bastions.length) features.push(`${sp.bastions.length} flanking bastion${sp.bastions.length > 1 ? 's' : ''}`);
+  if (sp.gate) features.push('Iron-bar portcullis gate');
+  if (sp.plan === 'stepped') features.push('Terraced hillside stairs');
+  features.push(`${sp.connectors.length} flush connectors`);
+
+  return {
+    shapes: [shape],
+    meta: { plan: sp.plan, planLabel: planMeta.title, seed: sp.seed, features },
+  };
+}
+
+// ---------------------------------------------------------------- Standalone Inn 1: Gothic Roadside Taproom
+function buildGothicTaproom(sz, m, palId = 'dark-gothic') {
+  const W = odd(sz.width, 11);
+  const L = odd(sz.length, 15);
+  const H = Math.max(8, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  const gH = Math.max(4, Math.round(H * 0.5));
+  const uH = Math.max(4, H - gH);
+  const upperW = W + 2;
+  const upperL = L + 2;
+  const cellarW = odd(Math.max(5, Math.round(W * 0.52)), 5);
+  const cellarL = odd(Math.max(7, Math.round(L * 0.46)), 7);
+  const cellarH = Math.max(5, gH + 1);
+  const cellarR = Math.max(4, Math.round(R * 0.62));
+  const cellarX = -(W / 2 + cellarL / 2 - 1);
+  const cellarZ = Math.round(-L * 0.16);
+  const out = [];
+
+  // 1. Foundation Plinths
+  out.push(box('Taproom foundation', m.trim, [0, 0.5, 0], [W + 2, 1, L + 2], 'Foundation'));
+  out.push(box('Cellar annex foundation', m.trim, [cellarX, 0.5, cellarZ], [cellarL + 2, 1, cellarW + 2], 'Foundation'));
+
+  // 2. Dark Stone Ground Taproom + Timber-Collared Jettied Upper Loft
+  out.push(box('Taproom stone ground walls', m.wall, [0, 1 + gH / 2, 0], [W, gH, L], 'Taproom Hall'));
+  out.push(carve('box', 'Taproom tavern hall interior', [0, 1 + gH / 2, 0], [W - 2 * t, gH + 0.5, L - 2 * t], 'Taproom Hall'));
+  out.push(box('Jettied oak timber collar', m.wood, [0, 1 + gH + 0.4, 0], [upperW + 0.6, 0.8, upperL + 0.6], 'Taproom Hall'));
+  out.push(box('Upper inn guest loft', m.infill, [0, 1 + gH + uH / 2, 0], [upperW, uH, upperL], 'Taproom Hall'));
+  out.push(carve('box', 'Upper guest loft interior', [0, 1 + gH + uH / 2, 0], [upperW - 2 * t, uH + 0.5, upperL - 2 * t], 'Taproom Hall'));
+  out.push(wallVolume('Taproom lower lancet windows', [0, 1, 0], {
+    span: W, length: L, wallHeight: gH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: true, right: true },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Taproom Hall'));
+  out.push(wallVolume('Upper loft timbered windows', [0, 1 + gH, 0], {
+    span: upperW, length: upperL, wallHeight: uH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: true, right: true },
+    paletteId: palId,
+  }, 'Taproom Hall'));
+
+  // 3. Side Cask-Cellar Annex
+  out.push(box('Cask cellar walls', m.wall, [cellarX, 1 + cellarH / 2, cellarZ], [cellarL, cellarH, cellarW], 'Cellar Annex'));
+  out.push(carve('box', 'Cask cellar interior', [cellarX, 1 + cellarH / 2, cellarZ], [Math.max(3, cellarL - 2 * t), cellarH + 0.5, Math.max(3, cellarW - 2 * t)], 'Cellar Annex'));
+  out.push(carve('box', 'Taproom-to-cellar doorway', [-(W / 2), 1 + gH / 2, cellarZ], [4, Math.max(3, gH - 1), Math.max(3, cellarW - 3)], 'Cellar Annex'));
+  out.push(gothicRoof('Cellar annex roof', m.roof, [cellarX, 1 + cellarH + cellarR / 2, cellarZ], [cellarW + 2, cellarR, cellarL + 2], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.15, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Cellar annex gable & trusses', [cellarX, 1, cellarZ], {
+    span: cellarW + 2, rise: cellarR, length: cellarL + 2, wallHeight: cellarH, wallSpan: cellarW,
+    thickness: 2, point: 1.15, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'back',
+    buttresses: 'stepped', lanterns: false,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+
+  // 4. Steep Pointed Taproom Roof, Enclosed Gables, Attic Dormer & Hearth Chimney
+  out.push(gothicRoof('Taproom main roof', m.roof, [0, 1 + H + R / 2, 0], [upperW + 2, R, upperL + 2], 'Roof',
+    { params: { point: 1.22, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Taproom interior beams, gables & buttresses', [0, 1, 0], {
+    span: upperW + 2, rise: R, length: upperL + 2, wallHeight: H, wallSpan: upperW,
+    thickness: 2, point: 1.22, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicRoof('Taproom attic dormer', m.roof, [upperW * 0.28, 1 + H + R * 0.26, L * 0.14], [3, Math.max(3, Math.round(R * 0.48)), upperW * 0.6], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.25, thickness: 0, join: true } }));
+
+  // Tall tavern hearth chimney + projecting tavern porch & crest oculus
+  const chimH = H + R + 4;
+  out.push(box('Tavern hearth chimney', m.trim, [W / 2 - 0.5, 1 + chimH / 2, -L * 0.2], [3, chimH, 3], 'Details'));
+  out.push(box('Chimney stone cap', m.wall, [W / 2 - 0.5, 1 + chimH + 0.6, -L * 0.2], [4, 1.2, 4], 'Details'));
+  out.push(gothicPortal('Taproom porch entrance', [0, 1, L / 2], '+z', {
+    portalStyle: 'manor_porch', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, gH)), paletteId: palId,
+  }, 'Openings'));
+  const roseD = odd(Math.min(5, Math.max(5, W - 4)), 5);
+  out.push(roseWindow('Taproom gable crest oculus', [0, 1 + H + Math.round(R * 0.30), upperL / 2], '+z', roseD, palId, 'Openings'));
+
+  return out;
+}
+
+// ---------------------------------------------------------------- Standalone Inn 2: Grand Coaching Inn & Stables
+function buildGothicCoachingInn(sz, m, palId = 'dark-gothic') {
+  const W = odd(sz.width, 19); // total width across twin wings + central carriage arch
+  const L = odd(sz.length, 15);
+  const H = Math.max(8, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  const gH = Math.max(4, Math.round(H * 0.48));
+  const uH = Math.max(4, H - gH);
+  const wingW = odd(Math.max(7, Math.round(W * 0.34)), 7);
+  const bridgeW = odd(Math.max(5, W - 2 * wingW + 2), 5);
+  const wingX = bridgeW / 2 + wingW / 2 - 1;
+  const archW = odd(Math.max(3, Math.min(5, bridgeW - 2)), 3);
+  const oastD = odd(Math.max(5, Math.round(wingW * 0.55)), 5);
+  const oastH = Math.round(H + R * 0.4);
+  const out = [];
+
+  // 1. Courtyard Foundation Plinth
+  out.push(box('Coaching inn plinth', m.trim, [0, 0.5, 0], [W + 2, 1, L + 2], 'Foundation'));
+
+  // 2. Central Drive-Through Vaulted Carriage Archway & Upper Bridge Gallery
+  const bridgeL = odd(Math.max(9, Math.round(L * 0.72)), 9);
+  out.push(box('Carriage archway piers', m.wall, [0, 1 + gH / 2, 0], [bridgeW, gH, bridgeL], 'Carriage Arch'));
+  out.push(box('Upper inn bridge gallery', m.infill, [0, 1 + gH + uH / 2, 0], [bridgeW + 2, uH, bridgeL + 2], 'Carriage Arch'));
+  out.push(carve('box', 'Upper bridge interior', [0, 1 + gH + uH / 2, 0], [bridgeW + 1, uH + 0.5, Math.max(3, bridgeL - 1)], 'Carriage Arch'));
+  out.push(carve('vault', 'Vaulted coach passage', [0, 1 + gH / 2, 0], [archW, gH, bridgeL + 6], 'Carriage Arch',
+    { params: { arch: 'gothic', thickness: 0, point: 1.05, flatten: 0, join: false } }));
+  out.push(wallVolume('Bridge gallery windows', [0, 1 + gH, 0], {
+    span: bridgeW + 2, length: bridgeL + 2, wallHeight: uH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', sides: { front: true, back: true, left: false, right: false }, paletteId: palId,
+  }, 'Carriage Arch'));
+  out.push(gothicRoof('Bridge gallery roof', m.roof, [0, 1 + H + (R - 1) / 2, 0], [bridgeL + 4, Math.max(5, R - 1), bridgeW + 4], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.18, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Bridge roof trusses', [0, 1, 0], {
+    span: bridgeL + 4, rise: Math.max(5, R - 1), length: bridgeW + 4, wallHeight: H, wallSpan: bridgeL + 2,
+    thickness: 2, point: 1.18, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'none',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+
+  // 3. Twin Flanking Wings: West Guest-Hall Wing + East Stables & Brewhouse Wing
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'Guest Hall' : 'Stables Wing';
+    out.push(box(`${lbl} ground floor`, m.wall, [s * wingX, 1 + gH / 2, 0], [wingW, gH, L], lbl));
+    out.push(carve('box', `${lbl} ground interior`, [s * wingX, 1 + gH / 2, 0], [Math.max(3, wingW - 2 * t), gH + 0.5, L - 2 * t], lbl));
+    out.push(box(`${lbl} timber collar`, m.wood, [s * wingX, 1 + gH + 0.4, 0], [wingW + 2.4, 0.8, L + 2.4], lbl));
+    out.push(box(`${lbl} jettied upper floor`, m.infill, [s * wingX, 1 + gH + uH / 2, 0], [wingW + 2, uH, L + 2], lbl));
+    out.push(carve('box', `${lbl} upper interior`, [s * wingX, 1 + gH + uH / 2, 0], [Math.max(3, wingW + 2 - 2 * t), uH + 0.5, L + 2 - 2 * t], lbl));
+    out.push(wallVolume(`${lbl} windows`, [s * wingX, 1, 0], {
+      span: wingW, length: L, wallHeight: gH, stories: 1, baySpacing: 4, recessDepth: 1,
+      windowStyle: 'lancet', sides: { front: true, back: true, left: s < 0, right: s > 0 },
+      skipCenterFront: s < 0, paletteId: palId,
+    }, lbl));
+    out.push(wallVolume(`${lbl} upper gallery windows`, [s * wingX, 1 + gH, 0], {
+      span: wingW + 2, length: L + 2, wallHeight: uH, stories: 1, baySpacing: 4, recessDepth: 1,
+      windowStyle: 'lancet', sides: { front: true, back: true, left: s < 0, right: s > 0 },
+      paletteId: palId,
+    }, lbl));
+    out.push(gothicRoof(`${lbl} roof`, m.roof, [s * wingX, 1 + H + R / 2, 0], [wingW + 4, R, L + 4], 'Roof',
+      { params: { point: 1.22, thickness: 2, join: true, innerMat: m.wood } }));
+    out.push(gothicFrame(`${lbl} gables & trusses`, [s * wingX, 1, 0], {
+      span: wingW + 4, rise: R, length: L + 4, wallHeight: H, wallSpan: wingW + 2,
+      thickness: 2, point: 1.22, baySpacing: 4, paletteId: palId,
+      interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+      buttresses: 'stepped', lanterns: true,
+    }, 'Gothic Framing'));
+  }
+
+  // 4. Conical Oast Brewhouse Turret, Guest Portal, Bridge Crest Rose & Hearth Chimney
+  const oastX = wingX + wingW / 2 + 0.5;
+  const oastZ = -L / 2 + 2;
+  out.push(tube('Inn oast turret', m.wall, [oastX, 1 + oastH / 2, oastZ], [oastD, oastH, oastD], 1.2, 'Oast Turret'));
+  out.push(cyl('Oast collar', m.trim, [oastX, 1 + oastH, oastZ], [oastD + 1.2, 1.2, oastD + 1.2], 'Oast Turret'));
+  out.push(cone('Oast conical roof', m.roof, [oastX, 1 + oastH + 0.6 + R * 0.55, oastZ], [oastD + 1.5, R * 1.1, oastD + 1.5], 'Oast Turret'));
+  out.push(box('Guest wing hearth chimney', m.trim, [-(wingX + wingW / 2), 1 + (H + R + 4) / 2, -L * 0.18], [3, H + R + 4, 3], 'Details'));
+  out.push(gothicPortal('Inn main entrance porch', [-wingX, 1, L / 2], '+z', {
+    portalStyle: 'manor_porch', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, gH)), paletteId: palId,
+  }, 'Openings'));
+  out.push(roseWindow('Coaching inn crest rose', [0, 1 + gH + Math.max(2, Math.round(uH * 0.55)), (bridgeL + 2) / 2], '+z', 5, palId, 'Openings'));
+
+  return out;
+}
+
+// ---------------------------------------------------------------- Standalone Tower 1: Grand Astrology Observatory Tower
+function buildGothicAstrologyTower(sz, m, palId = 'dark-gothic') {
+  const drumD = odd(sz.width, 11);
+  const deckSpan = odd(Math.max(drumD + 4, Math.round(sz.length)), drumD + 4);
+  const drumH = Math.max(14, Math.round(sz.wallHeight));
+  const domeH = Math.max(6, Math.round(sz.roofRise));
+  const baseH = Math.max(3, Math.round(drumH * 0.18));
+  const stD = odd(Math.max(5, Math.round(drumD * 0.44)), 5);
+  const stH = Math.round(drumH * 0.88);
+  const stX = drumD / 2 + stD / 2 - 1.5;
+  const stZ = -Math.round(drumD * 0.22);
+  const vestW = odd(Math.max(5, Math.round(drumD * 0.56)), 5);
+  const vestL = odd(Math.max(5, Math.round((deckSpan - drumD) * 0.72 + 3)), 5);
+  const vestH = Math.max(6, Math.round(drumH * 0.36));
+  const vestR = Math.max(4, Math.round(domeH * 0.62));
+  const vestZ = drumD / 2 + vestL / 2 - 1.5;
+  const out = [];
+
+  // 1. Tiered Circular Stone Base Terrace & Battered Plinth
+  out.push(cyl('Astrology terrace plinth', m.trim, [0, baseH / 2, 0], [drumD + 4, baseH, drumD + 4], 'Foundation'));
+  out.push(cyl('Upper battered base ring', m.wall, [0, baseH + 1, 0], [drumD + 2, 2, drumD + 2], 'Foundation'));
+
+  // 2. Soaring Cylindrical Observatory Drum with Belt Stringcourses & Stargazing Windows
+  out.push(tube('Observatory main drum', m.wall, [0, baseH + (drumH - baseH) / 2, 0], [drumD, drumH - baseH, drumD], 1.6, 'Observatory Tower'));
+  out.push(cyl('Lower astral belt ring', m.trim, [0, Math.round(drumH * 0.42), 0], [drumD + 1.4, 1, drumD + 1.4], 'Observatory Tower'));
+  out.push(cyl('Upper astral belt ring', m.trim, [0, Math.round(drumH * 0.72), 0], [drumD + 1.4, 1, drumD + 1.4], 'Observatory Tower'));
+  // Carve cardinal arched star-viewing windows in upper drum
+  const winH = Math.max(4, Math.round(drumH * 0.22));
+  const winY = Math.round(drumH * 0.78);
+  out.push(carve('vault', 'South viewing lancet', [0, winY, drumD / 2], [3, winH, 4], 'Observatory Tower'));
+  out.push(carve('vault', 'North viewing lancet', [0, winY, -drumD / 2], [3, winH, 4], 'Observatory Tower'));
+  out.push(carve('vault', 'West viewing lancet', [-drumD / 2, winY, 0], [3, winH, 4], 'Observatory Tower', { rotation: [0, 90, 0] }));
+
+  // 3. Corbelled Wide Star-Gazing Observation Deck, Parapet & Hollow Hemispherical Dome
+  out.push(cyl('Corbelled deck bracket', m.trim, [0, drumH - 0.5, 0], [drumD + 2, 1.2, drumD + 2], 'Observation Deck'));
+  out.push(cyl('Star-gazing deck platform', m.trim, [0, drumH + 0.6, 0], [drumD + 3.6, 1.2, drumD + 3.6], 'Observation Deck'));
+  out.push(tube('Star-deck parapet wall', m.trim, [0, drumH + 2.0, 0], [drumD + 3.6, 1.8, drumD + 3.6], 1, 'Observation Deck'));
+  out.push(dome('Celestial observatory dome', m.roof, [0, drumH + 1.2 + domeH / 2, 0], [drumD + 1, domeH, drumD + 1], 1.5, 'Dome'));
+  out.push(cyl('Zenith astrolabe lantern', m.trim, [0, drumH + 1.2 + domeH + 0.8, 0], [3, 2, 3], 'Dome'));
+  out.push(cone('Astrolabe zenith finial', m.trim, [0, drumH + 1.2 + domeH + 3.8, 0], [2.4, 4.4, 2.4], 'Dome'));
+
+  // 4. Attached Slender Spiral Stair Turret (+X)
+  out.push(tube('Spiral stair turret', m.infill, [stX, baseH + (stH - baseH) / 2, stZ], [stD, stH - baseH, stD], 1.1, 'Stair Turret'));
+  out.push(cyl('Stair turret cornice', m.trim, [stX, stH, stZ], [stD + 1.2, 1.2, stD + 1.2], 'Stair Turret'));
+  out.push(cone('Stair turret spire', m.roof, [stX, stH + 0.6 + domeH * 0.52, stZ], [stD + 1.4, domeH * 1.04, stD + 1.4], 'Stair Turret'));
+  out.push(carve('box', 'Tower-to-stair passage', [drumD / 2 - 0.5, baseH + 3, stZ], [4, 5, Math.max(2, stD - 2)], 'Stair Turret'));
+
+  // 5. Projecting Entrance Vestibule (+Z) with Pointed Portal & Celestial Rose Window
+  out.push(box('Observatory entrance vestibule', m.infill, [0, baseH + vestH / 2, vestZ], [vestW, vestH, vestL], 'Entrance'));
+  out.push(carve('box', 'Vestibule interior', [0, baseH + vestH / 2, vestZ - 1], [Math.max(3, vestW - 2.4), vestH + 0.5, vestL + 1], 'Entrance'));
+  out.push(gothicRoof('Vestibule gable roof', m.roof, [0, baseH + vestH + vestR / 2, vestZ], [vestW + 2, vestR, vestL + 2], 'Roof',
+    { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Vestibule gable framing', [0, baseH, vestZ], {
+    span: vestW + 2, rise: vestR, length: vestL + 2, wallHeight: vestH, wallSpan: vestW,
+    thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
+    interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'front',
+    buttresses: 'stepped', lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(gothicPortal('Observatory star portal', [0, baseH, vestZ + vestL / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, vestH - 1)), paletteId: palId,
+  }, 'Openings'));
+  out.push(roseWindow('Celestial rose oculus', [0, Math.round(drumH * 0.54), drumD / 2], '+z', odd(Math.min(7, Math.max(5, drumD - 4)), 5), palId, 'Openings'));
+
+  return out;
+}
+
+// ---------------------------------------------------------------- Standalone Tower 2: Grand Gothic Clocktower Belfry
+function buildGothicClocktower(sz, m, palId = 'dark-gothic') {
+  const baseW = odd(sz.width, 9);
+  const baseL = odd(sz.length, 9);
+  const towerW = odd(Math.max(7, Math.min(baseW, baseL) - 2), 7);
+  const H = Math.max(16, Math.round(sz.wallHeight));
+  const spireH = Math.max(8, Math.round(sz.roofRise));
+  const baseH = Math.max(4, Math.round(H * 0.24));
+  const lantW = odd(Math.max(5, towerW - 2), 5);
+  const lantH = Math.max(4, Math.round(H * 0.16));
+  const out = [];
+
+  // 1. Battered Civic Plinth & Lower Porch Base
+  out.push(box('Clocktower terrace plinth', m.trim, [0, 1, 0], [baseW + 2, 2, baseL + 2], 'Base'));
+  out.push(box('Clocktower lower base hall', m.wall, [0, 2 + baseH / 2, 0], [baseW, baseH, baseL], 'Base'));
+  out.push(carve('box', 'Clocktower lower foyer', [0, 2 + baseH / 2, 0], [baseW - 3, baseH, baseL - 3], 'Base'));
+  out.push(wallVolume('Base buttresses & lancets', [0, 2, 0], {
+    span: baseW, length: baseL, wallHeight: baseH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', skipCenterFront: true, paletteId: palId,
+  }, 'Base'));
+
+  // 2. Soaring Square Belfry & Clock Shaft with Corner Buttresses & Pinnacles
+  out.push(box('Clocktower main shaft', m.wall, [0, 2 + H / 2, 0], [towerW, H, towerW], 'Clock Shaft'));
+  out.push(carve('box', 'Clocktower stair core', [0, 2 + H / 2, 0], [Math.max(3, towerW - 2.8), H - 1, Math.max(3, towerW - 2.8)], 'Clock Shaft'));
+  out.push(towerDetails('Clocktower corner buttresses & pinnacles', [0, 2, 0], {
+    span: towerW, wallHeight: H, paletteId: palId,
+  }, 'Clock Shaft'));
+
+  // 3. Four-Sided Stained-Glass Clock-Face Rose Windows (+Z, -Z, +X, -X)
+  const clockDiam = odd(Math.min(7, Math.max(5, towerW - 2)), 5);
+  const clockY = 2 + Math.round(H * 0.66);
+  out.push(roseWindow('South clock face', [0, clockY, towerW / 2], '+z', clockDiam, palId, 'Clock Faces'));
+  out.push(roseWindow('North clock face', [0, clockY, -towerW / 2], '-z', clockDiam, palId, 'Clock Faces'));
+  out.push(roseWindow('East clock face', [towerW / 2, clockY, 0], '+x', clockDiam, palId, 'Clock Faces'));
+  out.push(roseWindow('West clock face', [-towerW / 2, clockY, 0], '-x', clockDiam, palId, 'Clock Faces'));
+
+  // 4. Overhanging Corbelled Belfry Collar, Tiered Lantern & Soaring Needle Spire
+  out.push(box('Belfry overhang gallery', m.trim, [0, 2 + H + 0.8, 0], [towerW + 2, 1.6, towerW + 2], 'Spire'));
+  out.push(box('Belfry lantern stage', m.infill, [0, 2 + H + 1.6 + lantH / 2, 0], [lantW, lantH, lantW], 'Spire'));
+  out.push(carve('vault', 'Lantern bell arch NS', [0, 2 + H + 1.6 + lantH / 2, 0], [Math.max(2, lantW - 2), Math.max(3, lantH - 1), lantW + 2], 'Spire'));
+  out.push(carve('vault', 'Lantern bell arch EW', [0, 2 + H + 1.6 + lantH / 2, 0], [Math.max(2, lantW - 2), Math.max(3, lantH - 1), lantW + 2], 'Spire', { rotation: [0, 90, 0] }));
+  out.push(pyr('Clocktower main needle spire', m.roof, [0, 2 + H + 1.6 + lantH + spireH / 2, 0], [lantW + 1.2, spireH, lantW + 1.2], 'Spire'));
+
+  // 5. Pointed Entrance Portal
+  out.push(gothicPortal('Clocktower entrance portal', [0, 2, baseL / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, baseH)), paletteId: palId,
+  }, 'Openings'));
+
+  return out;
+}
+
+// ---------------------------------------------------------------- Standalone Guild 1: Gothic Merchant Guildhall
+function buildGothicGuildhall(sz, m, palId = 'dark-gothic') {
+  const W = odd(sz.width, 19);
+  const L = odd(sz.length, 13);
+  const H = Math.max(9, Math.round(sz.wallHeight));
+  const R = Math.max(6, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  const loggiaH = Math.max(4, Math.round(H * 0.44));
+  const pavW = odd(Math.max(7, Math.round(W * 0.28)), 7);
+  const pavL = odd(Math.max(L + 2, Math.round(L * 1.18)), L + 2);
+  const pavX = W / 2 - pavW / 2 + 1;
+  const out = [];
+
+  // 1. Civic Plinth
+  out.push(box('Guildhall terrace plinth', m.trim, [0, 0.5, 0], [W + 4, 1, pavL + 2], 'Foundation'));
+
+  // 2. Central Symmetrical Guildhall with Open Vaulted Market Loggia
+  out.push(box('Guildhall main hall', m.wall, [0, 1 + H / 2, 0], [W, H, L], 'Guildhall'));
+  out.push(carve('box', 'Guildhall grand hall interior', [0, 1 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Guildhall'));
+  const arcadeW = Math.max(2.5, Math.min(3.5, Math.round((W - 2 * pavW) / 4)));
+  for (const s of [-1, 1]) {
+    const ax = s * Math.max(4, Math.round((W - pavW) * 0.22));
+    out.push(carve('vault', s < 0 ? 'West front loggia arch' : 'East front loggia arch', [ax, 1 + loggiaH / 2, L / 2], [arcadeW, loggiaH, 5], 'Market Loggia'));
+    out.push(carve('vault', s < 0 ? 'West rear loggia arch' : 'East rear loggia arch', [ax, 1 + loggiaH / 2, -L / 2], [arcadeW, loggiaH, 5], 'Market Loggia'));
+  }
+  out.push(wallVolume('Guildhall council lancet facade', [0, 1 + loggiaH, 0], {
+    span: W, length: L, wallHeight: H - loggiaH, stories: 1, baySpacing: 4, recessDepth: 1,
+    windowStyle: 'lancet', gargoyles: true,
+    sides: { front: true, back: true, left: false, right: false },
+    skipCenterFront: true, paletteId: palId,
+  }, 'Guildhall'));
+
+  // 3. Twin Projecting Gabled Corner Guild Pavilions
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'West' : 'East';
+    out.push(box(`${lbl} guild pavilion`, m.infill, [s * pavX, 1 + (H + 1) / 2, 0], [pavW, H + 1, pavL], 'Pavilions'));
+    out.push(carve('box', `${lbl} pavilion interior`, [s * pavX, 1 + (H + 1) / 2, 0], [Math.max(3, pavW - 2 * t), H + 1.5, Math.max(3, pavL - 2 * t)], 'Pavilions'));
+    out.push(carve('box', `${lbl} pavilion archway`, [s * (pavX - pavW / 2), 1 + H / 2, 0], [4, H - 1, Math.max(3, L - 4)], 'Pavilions'));
+    out.push(wallVolume(`${lbl} pavilion lancets`, [s * pavX, 1, 0], {
+      span: pavW, length: pavL, wallHeight: H + 1, stories: 2, baySpacing: 4, recessDepth: 1,
+      windowStyle: 'lancet', sides: { front: true, back: true, left: s < 0, right: s > 0 }, paletteId: palId,
+    }, 'Pavilions'));
+    out.push(gothicRoof(`${lbl} pavilion roof`, m.roof, [s * pavX, 1 + H + 1 + R / 2, 0], [pavW + 2, R, pavL + 2], 'Roof',
+      { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
+    out.push(gothicFrame(`${lbl} pavilion gables & trusses`, [s * pavX, 1, 0], {
+      span: pavW + 2, rise: R, length: pavL + 2, wallHeight: H + 1, wallSpan: pavW,
+      thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
+      interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
+      buttresses: 'stepped', lanterns: false,
+    }, 'Gothic Framing'));
+  }
+
+  // 4. Main Guildhall Vaulted Roof, Interior Timber Trusses & Slender Civic Flèche
+  const mainRoofLen = Math.max(5, Math.round(2 * pavX));
+  out.push(gothicRoof('Guildhall vaulted roof', m.roof, [0, 1 + H + R / 2, 0], [L + 2, R, mainRoofLen], 'Roof',
+    { rotation: [0, 90, 0], params: { point: 1.22, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Guildhall interior trusses', [0, 1, 0], {
+    span: L + 2, rise: R, length: mainRoofLen, wallHeight: H, wallSpan: L,
+    thickness: 2, point: 1.22, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'none',
+    buttresses: 'none', lanterns: true,
+  }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+  out.push(pyr('Guildhall civic flèche', m.trim, [0, 1 + H + R * 0.78 + R * 0.52, 0], [3, R * 1.05, 3], 'Roof'));
+
+  // 5. Grand Central Civic Portal & Heraldic Guild Rose Window
+  out.push(gothicPortal('Guildhall civic portal', [0, 1, L / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(6, loggiaH + 1)), paletteId: palId,
+  }, 'Openings'));
+  out.push(roseWindow('Guild heraldic rose', [0, 1 + Math.round(loggiaH + (H - loggiaH) * 0.55), L / 2], '+z', 5, palId, 'Openings'));
+
+  return out;
+}
+
+// ---------------------------------------------------------------- Standalone Guild 2: Gothic Vaulted Scriptorium Library
+function buildGothicScriptorium(sz, m, palId = 'dark-gothic') {
+  const W = odd(sz.width, 13);
+  const L = odd(sz.length, 21);
+  const H = Math.max(10, Math.round(sz.wallHeight));
+  const R = Math.max(7, Math.round(sz.roofRise));
+  const t = 1.5;
+
+  const alcoveW = odd(Math.max(5, Math.round(L * 0.34)), 5);
+  const alcoveD = odd(Math.max(5, Math.round(W * 0.38)), 5);
+  const alcoveH = Math.max(6, Math.round(H * 0.68));
+  const alcoveR = Math.max(5, Math.round(R * 0.56));
+  const alcoveX = W / 2 + alcoveD / 2 - 1;
+  const out = [];
+
+  // 1. Elevated Scholars' Terrace Plinth
+  out.push(box('Scriptorium terrace plinth', m.trim, [0, 1, 0], [W + 6, 2, L + 4], 'Foundation'));
+
+  // 2. Tall Double-Story Vaulted Reading Hall Nave
+  out.push(box('Scriptorium reading hall walls', m.wall, [0, 2 + H / 2, 0], [W, H, L], 'Reading Hall'));
+  out.push(carve('box', 'Scriptorium reading interior', [0, 2 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Reading Hall'));
+  out.push(wallVolume('Scriptorium 2-tier lancets', [0, 2, 0], {
+    span: W, length: L, wallHeight: H, stories: 2, baySpacing: 4, recessDepth: 2,
+    windowStyle: 'lancet', gargoyles: true,
+    sides: { front: true, back: true, left: true, right: true },
+    skipCenterFront: true, skipCenterBack: true, paletteId: palId,
+  }, 'Reading Hall'));
+
+  // 3. Twin Flanking Archive Study Alcoves (East & West)
+  for (const s of [-1, 1]) {
+    const lbl = s < 0 ? 'West' : 'East';
+    out.push(box(`${lbl} archive alcove`, m.infill, [s * alcoveX, 2 + alcoveH / 2, 0], [alcoveD, alcoveH, alcoveW], 'Archive Alcoves'));
+    out.push(carve('box', `${lbl} archive interior`, [s * alcoveX, 2 + alcoveH / 2, 0], [Math.max(2.5, alcoveD - 2), alcoveH + 0.5, Math.max(3, alcoveW - 2.5)], 'Archive Alcoves'));
+    out.push(carve('box', `${lbl} archive doorway`, [s * (W / 2), 2 + alcoveH / 2, 0], [4, alcoveH - 1, Math.max(3, alcoveW - 3)], 'Archive Alcoves'));
+    out.push(gothicRoof(`${lbl} archive roof`, m.roof, [s * alcoveX, 2 + alcoveH + alcoveR / 2, 0], [alcoveW + 2, alcoveR, alcoveD + 2], 'Roof',
+      { rotation: [0, 90, 0], params: { point: 1.2, thickness: 2, join: true, innerMat: m.wood } }));
+    out.push(gothicFrame(`${lbl} archive gable & trusses`, [s * alcoveX, 2, 0], {
+      span: alcoveW + 2, rise: alcoveR, length: alcoveD + 2, wallHeight: alcoveH, wallSpan: alcoveW,
+      thickness: 2, point: 1.2, baySpacing: 4, paletteId: palId,
+      interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: s < 0 ? 'back' : 'front',
+      buttresses: 'stepped', lanterns: false,
+    }, 'Gothic Framing', { rotation: [0, 90, 0] }));
+  }
+
+  // 4. Soaring Dual-Layer Vaulted Roof, Flying Buttresses & Central Scholars' Flèche
+  out.push(gothicRoof('Scriptorium vaulted roof', m.roof, [0, 2 + H + R / 2, 0], [W + 2, R, L + 2], 'Roof',
+    { params: { point: 1.28, thickness: 2, join: true, innerMat: m.wood } }));
+  out.push(gothicFrame('Scriptorium trusses & flying buttresses', [0, 2, 0], {
+    span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
+    thickness: 2, point: 1.28, baySpacing: 5, paletteId: palId,
+    interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
+    buttresses: 'flying', buttressGap: 2, lanterns: true,
+  }, 'Gothic Framing'));
+  out.push(pyr('Scriptorium lantern flèche', m.trim, [0, 2 + H + R * 0.78 + R * 0.55, 0], [3, R * 1.1, 3], 'Roof'));
+
+  // 5. Cloister Entrance Portal & Twin Reading-Hall Rose Windows (Front + Rear)
+  out.push(gothicPortal('Scriptorium grand portal', [0, 2, L / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(6, Math.round(H * 0.5))), paletteId: palId,
+  }, 'Openings'));
+  const roseD = odd(Math.min(7, Math.max(5, W - 4)), 5);
+  out.push(roseWindow('Front reading hall rose', [0, 2 + Math.round(H * 0.68), L / 2], '+z', roseD, palId, 'Openings'));
+  out.push(roseWindow('Rear archive rose', [0, 2 + Math.round(H * 0.64), -L / 2], '-z', roseD, palId, 'Openings'));
+
+  return out;
+}
+
+const WALL_SLIDERS = {
+  defaults: { width: 7, length: 19, wallHeight: 15, roofRise: 4 },
+  limits: { width: [5, 11], length: [11, 35], wallHeight: [6, 34], roofRise: [2, 10] },
+  labels: { width: 'Wall thickness', length: 'Segment span', wallHeight: 'Wall height', roofRise: 'Parapet / bastion height' },
+};
+
 export const LAYOUTS = [
+  {
+    id: 'gothic-wall-kit',
+    style: 'gothic',
+    category: 'wall',
+    name: 'Fortified Wall Generator',
+    subtitle: 'Connectable Flat, L, T, 45° Diag, S-Chicane, U-Bastion, Gate & Stepped walls',
+    desc: 'Modular thick fortified wall kit with organic vertical stone gradients, battered plinths, recessed blind arches, machicolations, walkable wall-walks and height-adaptive vaulted patrol galleries. Uncheck "Replace current build" to snap segments flush together.',
+    ...WALL_SLIDERS,
+    randomizable: true,
+    defaultSeed: 4011,
+    defaultPlan: 'random',
+    plans: WALL_PLANS,
+    randomTitle: 'Wall segment shape',
+    build: (sz, m, palId, opts) => buildFortifiedWallLayout(sz, m, palId, {
+      seed: opts?.seed ?? 4011,
+      plan: opts?.plan ?? 'random',
+    }),
+  },
+  {
+    id: 'gothic-wall-straight',
+    style: 'gothic',
+    category: 'wall',
+    name: 'Flat Curtain Wall',
+    subtitle: 'Thick straight rampart · battered plinth, blind arches & vertical gradient',
+    desc: 'Thick straight fortified curtain wall with smooth bottom-to-top weathered stone gradient, rhythmic stepped buttresses, deep Gothic blind arches, inner relieving arches and flush open connectors on both ends.',
+    ...WALL_SLIDERS,
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4101, plan: 'straight' }),
+  },
+  {
+    id: 'gothic-wall-l-corner',
+    style: 'gothic',
+    category: 'wall',
+    name: 'L-Corner Bastion Wall',
+    subtitle: '90° fortified corner · projecting round drum bastion & open walk',
+    desc: 'Right-angle fortified wall corner anchored by a projecting cylindrical corner bastion drum, wrap-around machicolations, vertical stone gradient and open West & South connectors.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 19, wallHeight: 16, roofRise: 4 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4111, plan: 'l-corner' }),
+  },
+  {
+    id: 'gothic-wall-t-junction',
+    style: 'gothic',
+    category: 'wall',
+    name: 'T-Junction Fortified Hub',
+    subtitle: '3-way curtain wall junction · forward bastion drum & intersecting walks',
+    desc: 'Three-way fortified wall hub linking East–West outer curtain walls with a perpendicular inner bailey divider wall, crowned by a forward bastion drum and 3 flush open connectors.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 21, wallHeight: 16, roofRise: 4 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4127, plan: 't-junction' }),
+  },
+  {
+    id: 'gothic-wall-diagonal',
+    style: 'gothic',
+    category: 'wall',
+    name: '45° Angled Curtain Wall',
+    subtitle: 'Diagonal chamfered curtain · mitered battlements & flush axis stubs',
+    desc: '45-degree angled curtain wall segment with short orthogonal end stubs so diagonal castle perimeters still snap cleanly onto straight, corner, or gatehouse wall runs.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 21, wallHeight: 15, roofRise: 4 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4139, plan: 'diagonal' }),
+  },
+  {
+    id: 'gothic-wall-chicane',
+    style: 'gothic',
+    category: 'wall',
+    name: 'S-Curve Chicane Wall',
+    subtitle: 'Offset S-jog defensive wall · flanking shoulder bastion & enfilade fire',
+    desc: 'Dynamic S-shaped chicane curtain wall that jogs laterally across uneven terrain with a projecting shoulder bastion to cover the angled flank with arrow slits and machicolations.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 21, wallHeight: 16, roofRise: 4 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4153, plan: 's-curve' }),
+  },
+  {
+    id: 'gothic-wall-bastion',
+    style: 'gothic',
+    category: 'wall',
+    name: 'U-Salient Artillery Bastion',
+    subtitle: 'Projecting trapezoid bastion · twin corner drums & crossfire flanks',
+    desc: 'Bold forward-projecting U-salient wall bastion with beveled enfilade flanks, twin corner turret drums and an extra-deep defensive wall-walk — connects cleanly inline with flat curtain walls.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 23, wallHeight: 18, roofRise: 5 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4177, plan: 'u-bastion' }),
+  },
+  {
+    id: 'gothic-wall-gate',
+    style: 'gothic',
+    category: 'wall',
+    name: 'Portcullis Gate Wall',
+    subtitle: 'Inline vaulted road arch · iron-bar portcullis & projecting cheek piers',
+    desc: 'Thick curtain wall pierced by a vaulted Gothic archway, iron-bar portcullis grille, chiseled archivolts and heavy projecting gate cheek-piers — snaps seamlessly into any wall perimeter.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 21, wallHeight: 16, roofRise: 4 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4201, plan: 'gate-wall' }),
+  },
+  {
+    id: 'gothic-wall-stepped',
+    style: 'gothic',
+    category: 'wall',
+    name: 'Terraced Hillside Wall',
+    subtitle: '3-tier ascending rampart · walkable wall-walk stairs & height gradient',
+    desc: 'Stepped mountain-ridge curtain wall rising cleanly across three fortified terraces with built-in stone wall-walk staircases, weathered vertical block gradient and height-adaptive masonry.',
+    ...WALL_SLIDERS,
+    defaults: { width: 7, length: 23, wallHeight: 14, roofRise: 5 },
+    build: (sz, m, palId) => buildFortifiedWallLayout(sz, m, palId, { seed: 4219, plan: 'stepped' }),
+  },
   {
     id: 'gothic-fusion-generator',
     style: 'gothic',
@@ -1906,6 +2486,78 @@ export const LAYOUTS = [
     limits: { width: [13, 45], length: [15, 51], wallHeight: [12, 40], roofRise: [8, 30] },
     labels: { width: 'Base width', length: 'Base depth', wallHeight: 'Keep height', roofRise: 'Roof arch rise' },
     build: buildGothicCitadel,
+  },
+  {
+    id: 'gothic-taproom',
+    style: 'gothic',
+    category: 'inn',
+    name: 'Gothic Roadside Taproom',
+    subtitle: 'Stone tavern · jettied timber loft, cask cellar annex & hearth chimney',
+    desc: 'Standalone atmospheric medieval Gothic taproom and tavern with a dark stone ground floor, timber-collared jettied upper guest loft, projecting entrance porch, side cask-cellar annex, attic dormer & tall fireplace chimney.',
+    defaults: { width: 13, length: 17, wallHeight: 9, roofRise: 8 },
+    limits: { width: [11, 25], length: [15, 35], wallHeight: [8, 18], roofRise: [6, 18] },
+    labels: { width: 'Taproom width', length: 'Taproom length', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
+    build: buildGothicTaproom,
+  },
+  {
+    id: 'gothic-coaching-inn',
+    style: 'gothic',
+    category: 'inn',
+    name: 'Grand Coaching Inn & Stables',
+    subtitle: 'Vaulted carriage arch · twin jettied guest & stable wings + oast turret',
+    desc: 'Standalone roadside travelers’ coaching inn spanning a drive-through Gothic vaulted carriage breezeway, flanked by twin jettied guest-room and stable wings, a conical brewhouse oast turret & massive hearth chimney.',
+    defaults: { width: 23, length: 17, wallHeight: 10, roofRise: 8 },
+    limits: { width: [19, 43], length: [15, 33], wallHeight: [8, 20], roofRise: [6, 18] },
+    labels: { width: 'Inn total width', length: 'Wing depth', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
+    build: buildGothicCoachingInn,
+  },
+  {
+    id: 'gothic-astrology-tower',
+    style: 'gothic',
+    category: 'observatory',
+    name: 'Grand Astrology Tower',
+    subtitle: 'Cylindrical observatory · star-gazing deck, hollow dome & stair turret',
+    desc: 'Standalone stargazer’s Gothic observatory tower rising from a battered circular terrace to a wide corbelled observation deck and hollow hemispherical celestial dome, complete with astrolabe zenith finial, spiral stair turret & rose oculus.',
+    defaults: { width: 13, length: 19, wallHeight: 20, roofRise: 9 },
+    limits: { width: [11, 27], length: [15, 35], wallHeight: [14, 40], roofRise: [6, 20] },
+    labels: { width: 'Drum diameter', length: 'Total depth', wallHeight: 'Tower height', roofRise: 'Dome rise' },
+    build: buildGothicAstrologyTower,
+  },
+  {
+    id: 'gothic-clocktower',
+    style: 'gothic',
+    category: 'observatory',
+    name: 'Grand Gothic Clocktower',
+    subtitle: 'Standalone belfry · 4 stained-glass clock roses, lantern & needle spire',
+    desc: 'Standalone soaring medieval square belfry clocktower featuring a battered stone entrance foyer, corner buttresses & pinnacles, four circular stained-glass clock-face rose windows, open arched bell lantern & needle spire.',
+    defaults: { width: 11, length: 11, wallHeight: 24, roofRise: 14 },
+    limits: { width: [9, 23], length: [9, 23], wallHeight: [16, 46], roofRise: [8, 28] },
+    labels: { width: 'Base width', length: 'Base depth', wallHeight: 'Shaft height', roofRise: 'Spire height' },
+    build: buildGothicClocktower,
+  },
+  {
+    id: 'gothic-guildhall',
+    style: 'gothic',
+    category: 'guild',
+    name: 'Gothic Merchant Guildhall',
+    subtitle: 'Open vaulted market loggia · twin gabled pavilions & heraldic rose',
+    desc: 'Standalone medieval Flemish-Gothic merchant guildhall featuring vaulted ground-floor market arcade bays, a grand upper council hall with stained-glass lancets, twin gabled corner pavilions, central civic portal & slender flèche.',
+    defaults: { width: 25, length: 15, wallHeight: 11, roofRise: 9 },
+    limits: { width: [19, 49], length: [13, 31], wallHeight: [9, 22], roofRise: [6, 20] },
+    labels: { width: 'Guildhall span', length: 'Hall depth', wallHeight: 'Hall height', roofRise: 'Roof arch rise' },
+    build: buildGothicGuildhall,
+  },
+  {
+    id: 'gothic-scriptorium',
+    style: 'gothic',
+    category: 'guild',
+    name: 'Gothic Vaulted Scriptorium',
+    subtitle: 'Scholars’ library hall · flying buttresses, twin rose windows & alcoves',
+    desc: 'Standalone grand vaulted scholars’ scriptorium and archive hall with double-story stained-glass lancets, flanking flying buttresses, twin side archive study alcoves, front & rear circular rose windows and interior timber roof trusses.',
+    defaults: { width: 13, length: 23, wallHeight: 12, roofRise: 10 },
+    limits: { width: [11, 25], length: [19, 49], wallHeight: [10, 26], roofRise: [7, 22] },
+    labels: { width: 'Reading hall width', length: 'Library length', wallHeight: 'Wall height', roofRise: 'Roof arch rise' },
+    build: buildGothicScriptorium,
   },
 ];
 

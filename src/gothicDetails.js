@@ -8,6 +8,7 @@
 
 import { vaultProfile } from './voxelizer.js';
 import { newStamp, key } from './stampData.js';
+import { buildFortifiedWall, fortifiedWallSize } from './fortifiedWalls.js';
 
 export const GOTHIC_FRAME_PALETTES = {
   'dark-gothic': {
@@ -157,6 +158,10 @@ export function defaultGothicFrame(over = {}) {
     triforium: false,
     // Rose window options
     diameter: 7,
+    // Modular fortified wall options
+    wallPlan: 'straight',
+    parapetHeight: 4,
+    seed: 4011,
     ...over,
   };
 }
@@ -213,6 +218,7 @@ export function gothicStampPriority(shape) {
   if (!shape || shape.type !== 'gothic_frame') return 30;
   const k = shape.gothic?.kind || 'roof';
   if (k === 'wall_volume') return 0;
+  if (k === 'fortified_wall') return 4;
   if (k === 'tower_details') return 5;
   if (k === 'roof') return 10;
   if (k === 'portal') return 20;
@@ -224,6 +230,9 @@ export function gothicFrameSize(rawCfg = {}) {
   const cfg = defaultGothicFrame(rawCfg);
   const kind = cfg.kind || 'roof';
 
+  if (kind === 'fortified_wall') {
+    return fortifiedWallSize(cfg);
+  }
   if (kind === 'wall_volume') {
     const W = Math.max(5, Math.round(cfg.span)) + 2;
     const D = Math.max(5, Math.round(cfg.length)) + 2;
@@ -1333,6 +1342,7 @@ export function buildGothicFraming(rawCfg = {}) {
   const cfg = defaultGothicFrame(rawCfg);
   const pal = gothicFramePalette(cfg.paletteId);
   switch (cfg.kind || 'roof') {
+    case 'fortified_wall': return buildFortifiedWall(cfg, pal);
     case 'wall_volume': return buildWallVolume(cfg, pal);
     case 'portal': return buildPortal(cfg, pal);
     case 'rose_window': return buildRoseWindow(cfg, pal);

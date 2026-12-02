@@ -1,7 +1,8 @@
 // Run with: node --test tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, getLayout, buildLayout } from '../src/layouts.js';
+import { STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, WALL_PLANS, getLayout, buildLayout } from '../src/layouts.js';
+import { fortifiedWallSpec, wallHeightTier } from '../src/fortifiedWalls.js';
 import { BLOCKS, blockIndex, AIR, CUSTOM } from '../src/blocks.js';
 import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
@@ -239,8 +240,9 @@ test('every Gothic layout builds cleanly across compact, standard, and grand sca
     });
     assert.equal(std.palette.id, 'dark-gothic');
     assert.ok(std.shapes.some((s) => s.type === 'gothic_frame'), `${l.id} should include Gothic interior framing & buttresses`);
+    const minParts = l.category === 'wall' ? 1 : 8;
     for (const plan of [small, std, big]) {
-      assert.ok(plan.shapes.length >= 8, `${l.id} should contain multiple architectural parts`);
+      assert.ok(plan.shapes.length >= minParts, `${l.id} should contain at least ${minParts} architectural part(s)`);
       for (const dim of plan.bounds.size) assert.ok(Number.isFinite(dim) && dim > 0, `${l.id} bounds must be positive`);
       for (const s of plan.shapes) {
         assert.ok(validIds.has(s.material), `${l.id} shape "${s.name}" uses invalid material "${s.material}"`);
@@ -619,5 +621,164 @@ test('Interior Gothic beams, queen posts, and king posts connect solidly to the 
     assert.ok(beamRunsChecked >= 1, `${id} should have at least one interior collar beam checked`);
   }
 });
+
+test('Fortified Walls category provides all 8 connectable wall shapes, vertical block gradients, and height-adaptive architecture', () => {
+  const gothic = STYLES.find((s) => s.id === 'gothic');
+  assert.ok(gothic.categories.some((c) => c.id === 'wall'), 'Gothic style should expose Fortified Walls category');
+  const wallLayouts = LAYOUTS.filter((l) => l.style === 'gothic' && l.category === 'wall');
+  assert.equal(wallLayouts.length, 9, 'Expected 1 generator + 8 standalone modular wall layouts');
+
+  const kit = getLayout('gothic-wall-kit');
+  assert.equal(kit.randomizable, true);
+  assert.equal(kit.defaultPlan, 'random');
+  assert.equal(WALL_PLANS.length, 9, 'WALL_PLANS should include random + 8 wall shapes');
+
+  // Every wall shape builds cleanly with positive stamp blocks and expected connector counts
+  const shapePlans = WALL_PLANS.filter((p) => p.id !== 'random').map((p) => p.id);
+  for (const planId of shapePlans) {
+    const built = buildLayout('gothic-wall-kit', { width: 7, length: 19, wallHeight: 16, roofRise: 4 }, 'dark-gothic', { plan: planId, seed: 4201 });
+    assert.equal(built.meta.plan, planId);
+    const g = built.shapes[0].gothic;
+    const sp = fortifiedWallSpec(g);
+    const st = buildGothicFraming(g);
+    const count = Object.keys(st.blocks).length;
+    assert.ok(count > 800, `Fortified wall ${planId} should generate substantial thick 3D masonry (got ${count})`);
+    assert.equal(sp.connectors.length, planId === 't-junction' ? 3 : 2, `${planId} connector count`);
+  }
+
+  // Random mode across multiple seeds hits diverse wall shapes
+  const hitPlans = new Set();
+  for (let seed = 4001; seed < 4045; seed++) {
+    const b = buildLayout('gothic-wall-kit', {}, 'dark-gothic', { plan: 'random', seed });
+    hitPlans.add(b.meta.plan);
+  }
+  assert.ok(hitPlans.size >= 5, `Random wall generator should hit diverse shapes (got ${[...hitPlans].join(', ')})`);
+
+  // Vertical block gradient shifts organically from darker base blocks to lighter upper stone across all 4 palettes
+  for (const pal of GOTHIC_PALETTES) {
+    const b = buildLayout('gothic-wall-straight', { width: 7, length: 19, wallHeight: 18, roofRise: 4 }, pal.id);
+    const st = buildGothicFraming(b.shapes[0].gothic);
+    const uniqueMats = new Set(Object.values(st.blocks).map((s) => s.split('[')[0]));
+    assert.ok(uniqueMats.size >= 8, `${pal.id} fortified wall should blend rich vertical gradient blocks (got ${uniqueMats.size})`);
+  }
+
+  // Dark-gothic specific vertical gradient direction check: blackstone/cobbled at bottom, tuff at top
+  const darkWall = buildGothicFraming(buildLayout('gothic-wall-straight', { width: 7, length: 21, wallHeight: 20, roofRise: 4 }, 'dark-gothic').shapes[0].gothic);
+  let botDark = 0, botLight = 0, topDark = 0, topLight = 0;
+  for (const [k, st] of Object.entries(darkWall.blocks)) {
+    const y = Number(k.split(',')[1]);
+    if (y <= 2) {
+      if (st.includes('blackstone') || st.includes('cobbled_deepslate')) botDark++;
+      if (st.includes('tuff')) botLight++;
+    } else if (y >= 16 && y <= 19) {
+      if (st.includes('blackstone') || st.includes('cobbled_deepslate')) topDark++;
+      if (st.includes('tuff')) topLight++;
+    }
+  }
+  assert.ok(botDark > botLight * 3, `Base layers should favor darker stone (dark=${botDark}, light=${botLight})`);
+  assert.ok(topLight > topDark * 2, `Upper layers should transition toward lighter tuff stone (light=${topLight}, dark=${topDark})`);
+
+  // Height-adaptive tiers evolve across H=7, 14, 20, 28
+  assert.equal(wallHeightTier(7, 7).tier, 1);
+  assert.equal(wallHeightTier(14, 7).tier, 2);
+  assert.equal(wallHeightTier(20, 7).tier, 3);
+  assert.equal(wallHeightTier(28, 7).tier, 4);
+
+  // Tier 3 (H=20, T=7) carves a vaulted internal patrol gallery with hanging lanterns
+  const midX = Math.floor(darkWall.size[0] / 2);
+  const centerZ = 4; // halfT (3) + outerPad (1)
+  let galleryAir = 0;
+  for (let y = 8; y <= 12; y++) {
+    if (!darkWall.blocks[`${midX},${y},${centerZ}`]) galleryAir++;
+  }
+  assert.ok(galleryAir >= 2, `Tall thick wall (H=20, T=7) should carve an open vaulted internal patrol gallery (got ${galleryAir} air cells)`);
+
+  // Monumental Tier 4 (H=28, T=7) carves TWO stacked vaulted patrol galleries and crowns buttresses with iron pinnacles
+  const tallWall = buildGothicFraming(buildLayout('gothic-wall-straight', { width: 7, length: 19, wallHeight: 28, roofRise: 4 }, 'dark-gothic').shapes[0].gothic);
+  let lowGalAir = 0, highGalAir = 0, highPinnacleIron = 0;
+  for (let y = 12; y <= 16; y++) if (!tallWall.blocks[`${midX},${y},${centerZ}`]) lowGalAir++;
+  for (let y = 20; y <= 24; y++) if (!tallWall.blocks[`${midX},${y},${centerZ}`]) highGalAir++;
+  for (const [k, st] of Object.entries(tallWall.blocks)) {
+    if (Number(k.split(',')[1]) >= 32 && st.includes('iron_bars')) highPinnacleIron++;
+  }
+  assert.ok(lowGalAir >= 2 && highGalAir >= 2, `Monumental wall should carve dual stacked patrol galleries (low=${lowGalAir}, high=${highGalAir})`);
+  assert.ok(highPinnacleIron >= 2, `Monumental wall should crown buttresses with high pinnacle spires (got ${highPinnacleIron})`);
+
+  // Flush open connectors: x=0 and x=W-1 must have open walkable wall-walk above y=H
+  const [dW, , dD] = darkWall.size;
+  for (const endX of [0, dW - 1]) {
+    assert.ok(darkWall.blocks[`${endX},19,${centerZ}`], `Connector x=${endX} must have solid wall-walk paving at y=19`);
+    assert.equal(darkWall.blocks[`${endX},20,${centerZ}`], undefined, `Connector x=${endX} must stay open at y=20 for seamless walking`);
+    assert.equal(darkWall.blocks[`${endX},21,${centerZ}`], undefined, `Connector x=${endX} must stay open at y=21 for seamless walking`);
+  }
+
+  // Gate Wall archway must be completely open through entire wall depth from ground y=0..5 with overhead portcullis bars
+  const gateWall = buildGothicFraming(buildLayout('gothic-wall-gate', { width: 7, length: 21, wallHeight: 16, roofRise: 4 }, 'dark-gothic').shapes[0].gothic);
+  const gCx = Math.floor(gateWall.size[0] / 2);
+  for (let z = 0; z < gateWall.size[2]; z++) {
+    for (let y = 0; y <= 5; y++) {
+      assert.equal(gateWall.blocks[`${gCx},${y},${z}`], undefined, `Gate archway must be clear air at (${gCx},${y},${z})`);
+    }
+  }
+  const hasPortcullis = Object.values(gateWall.blocks).some((s) => s.includes('iron_bars'));
+  assert.ok(hasPortcullis, 'Portcullis Gate Wall should include overhead iron-bar portcullis teeth');
+});
+
+test('Independent categories expose standalone Inns & Taprooms, Astrology & Towers, and Guilds & Civic buildings', () => {
+  const gothic = STYLES.find((s) => s.id === 'gothic');
+  const catIds = new Set(gothic.categories.map((c) => c.id));
+  for (const required of ['wall', 'fusion', 'church', 'house', 'castle', 'inn', 'observatory', 'guild']) {
+    assert.ok(catIds.has(required), `Gothic style should expose independent category "${required}"`);
+  }
+
+  for (const [cat, expectedIds] of [
+    ['inn', ['gothic-taproom', 'gothic-coaching-inn']],
+    ['observatory', ['gothic-astrology-tower', 'gothic-clocktower']],
+    ['guild', ['gothic-guildhall', 'gothic-scriptorium']],
+  ]) {
+    const items = LAYOUTS.filter((l) => l.style === 'gothic' && l.category === cat);
+    assert.ok(items.length >= 2, `Category "${cat}" should have at least 2 standalone layouts`);
+    for (const id of expectedIds) {
+      assert.ok(items.some((l) => l.id === id), `Category "${cat}" should contain ${id}`);
+    }
+  }
+
+  // Voxelize a representative standalone building from each new category and verify architecture & Litematica groups
+  const checks = [
+    ['gothic-taproom', { width: 11, length: 15, wallHeight: 8, roofRise: 7 }, ['stained_glass', 'fence']],
+    ['gothic-coaching-inn', { width: 19, length: 15, wallHeight: 9, roofRise: 7 }, ['stained_glass', 'fence']],
+    ['gothic-astrology-tower', { width: 11, length: 15, wallHeight: 16, roofRise: 7 }, ['stained_glass', 'deepslate_tiles']],
+    ['gothic-clocktower', { width: 9, length: 9, wallHeight: 18, roofRise: 10 }, ['stained_glass', 'stairs']],
+    ['gothic-guildhall', { width: 19, length: 13, wallHeight: 9, roofRise: 7 }, ['stained_glass', 'fence']],
+    ['gothic-scriptorium', { width: 11, length: 19, wallHeight: 10, roofRise: 8 }, ['stained_glass', 'fence']],
+  ];
+  for (const [id, over, tokens] of checks) {
+    const plan = buildLayout(id, over, 'dark-gothic');
+    const groups = new Set(plan.shapes.map((s) => s.group));
+    assert.ok(groups.size >= 4, `${id} should organize into >= 4 Litematica groups (got ${groups.size})`);
+    const v = voxelizeLayout(plan);
+    const s = summarize(v, BLOCKS.length);
+    assert.ok(s.full + s.slab + s.stair + s.custom > 1500, `${id} should voxelize into a substantial structure`);
+    const allBlockKeys = [
+      ...s.perCustom.keys(),
+      ...BLOCKS.filter((_, i) => s.perMat[i].full + s.perMat[i].slab + s.perMat[i].stair > 0).map((b) => b.id),
+    ];
+    for (const tok of tokens) {
+      assert.ok(allBlockKeys.some((k) => k.includes(tok)), `${id} should include "${tok}" details`);
+    }
+  }
+
+  // Coaching Inn drive-through carriage arch must be open air at ground level
+  const innPlan = buildLayout('gothic-coaching-inn', { width: 19, length: 15, wallHeight: 9, roofRise: 7 }, 'dark-gothic');
+  const vInn = voxelizeLayout(innPlan);
+  const cx = Math.floor(vInn.W / 2), cz = Math.floor(vInn.D / 2);
+  assert.equal(vInn.kind[(2 * vInn.D + cz) * vInn.W + cx], AIR, 'Coaching Inn central vaulted carriage archway should be open air');
+
+  // Clocktower must have 4-sided clock-face rose windows (+Z, -Z, +X, -X)
+  const clkPlan = buildLayout('gothic-clocktower', {}, 'dark-gothic');
+  const roses = clkPlan.shapes.filter((s) => s.type === 'gothic_frame' && s.gothic?.kind === 'rose_window');
+  assert.equal(roses.length, 4, 'Standalone Clocktower should have 4 circular clock-face rose windows');
+});
+
 
 

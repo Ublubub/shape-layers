@@ -1,6 +1,7 @@
 // Architectural Layouts browser view (grouped by style, size-adjustable, palette-selectable, with Gothic manor generator).
 import { STYLES, LAYOUTS, MANOR_PLANS, getStyle, getLayout, buildLayout } from './layouts.js';
 import { gothicFramePalette } from './gothicDetails.js';
+import { fortifiedWallSpec, WALL_GRADIENTS } from './fortifiedWalls.js';
 import { BLOCKS, blockIndex } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { vaultProfile } from './voxelizer.js';
@@ -250,6 +251,152 @@ export function drawElevation(cv, built, { showFloorPlan = false } = {}) {
       return;
     }
 
+    if (kind === 'fortified_wall') {
+      const sp = fortifiedWallSpec(g);
+      const xMin = x0 - sp.W / 2;
+      const yBase = y0;
+      const bands = WALL_GRADIENTS[sp.paletteId] || WALL_GRADIENTS['dark-gothic'];
+      const makeGrad = (topY) => {
+        const gr = ctx.createLinearGradient(0, toY(yBase), 0, toY(topY));
+        for (const [stop, entries] of bands) {
+          gr.addColorStop(stop, stateColor(`minecraft:${entries[0][0]}`));
+        }
+        return gr;
+      };
+      const drawWallSpan = (sx0, sw, wallH) => {
+        const wallTop = yBase + wallH;
+        const grad = makeGrad(wallTop + sp.parapetH);
+        // Main wall body with vertical block gradient
+        ctx.fillStyle = grad;
+        ctx.fillRect(toX(sx0), toY(wallTop), sw * sc, wallH * sc);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(toX(sx0), toY(wallTop), sw * sc, wallH * sc);
+
+        // Battered dark plinth base
+        ctx.fillStyle = fill;
+        ctx.fillRect(toX(sx0), toY(yBase + sp.tier.plinthH), sw * sc, sp.tier.plinthH * sc);
+
+        // Horizontal stringcourses on multi-story walls
+        if (sp.tier.stories >= 2) {
+          const fracs = sp.tier.stories >= 3 ? [0.34, 0.66] : [0.5];
+          for (const fr of fracs) {
+            ctx.fillStyle = fill;
+            ctx.fillRect(toX(sx0), toY(yBase + wallH * fr + 0.5), sw * sc, Math.max(1, 0.7 * sc));
+          }
+        }
+
+        // Rhythmic buttress piers, blind Gothic arches & arrow slits
+        const bay = sp.baySpacing || 5;
+        const nBays = Math.max(1, Math.round(sw / bay));
+        for (let i = 0; i <= nBays; i++) {
+          const bx = sx0 + (sw * i) / nBays;
+          if (sp.gate && Math.abs(bx - (xMin + sp.gate.cx)) <= sp.gate.archW / 2 + 1) continue;
+          ctx.fillStyle = fill;
+          ctx.fillRect(toX(bx - 0.45), toY(wallTop), Math.max(1.2, 0.9 * sc), wallH * sc);
+          // Monumental Tier 4 buttress pinnacle needles
+          if (sp.tier.pinnacles) {
+            const pTop = wallTop + sp.parapetH;
+            ctx.beginPath();
+            ctx.moveTo(toX(bx - 0.55), toY(pTop));
+            ctx.lineTo(toX(bx), toY(pTop + 3.4));
+            ctx.lineTo(toX(bx + 0.55), toY(pTop));
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+        if (sp.tier.blindArches) {
+          const tiers = sp.tier.stories >= 3
+            ? [[sp.tier.plinthH, wallH * 0.32], [wallH * 0.36, wallH * 0.64], [wallH * 0.68, wallH - 2]]
+            : sp.tier.stories === 2
+              ? [[sp.tier.plinthH, wallH * 0.48], [wallH * 0.52, wallH - 2]]
+              : [[sp.tier.plinthH, wallH - 2]];
+          for (let i = 0; i < nBays; i++) {
+            const ax = sx0 + (sw * (i + 0.5)) / nBays;
+            if (sp.gate && Math.abs(ax - (xMin + sp.gate.cx)) <= sp.gate.archW / 2 + 2) continue;
+            const aw = Math.min(2.6, (sw / nBays) * 0.52);
+            for (const [y0t, y1t] of tiers) {
+              const ah = y1t - y0t;
+              if (ah < 2.2) continue;
+              drawPointedArch(ax, yBase + y0t, aw, ah, light ? 'rgba(0,0,0,0.22)' : 'rgba(0,0,0,0.42)', fill);
+              // Inner narrow arrow slit
+              ctx.fillStyle = darkVoid;
+              ctx.fillRect(toX(ax - 0.28), toY(yBase + y1t - 0.8), Math.max(1, 0.56 * sc), Math.max(1.5, (ah - 1.4) * sc));
+            }
+          }
+        }
+
+        // Overhanging machicolation band & crenellated merlons
+        if (sp.tier.machicolations) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(toX(sx0 - 0.3), toY(wallTop + 0.6), (sw + 0.6) * sc, Math.max(1.5, 1.8 * sc));
+        }
+        const mW = sp.merlonWidth || 1;
+        const period = mW + 1;
+        const mH = Math.max(1.4, sp.parapetH - 0.5);
+        ctx.fillStyle = grad;
+        for (let u = 0; u < sw; u += period) {
+          const wDraw = Math.min(mW, sw - u);
+          ctx.fillRect(toX(sx0 + u), toY(wallTop + mH), Math.max(1.2, wDraw * sc), mH * sc);
+          ctx.strokeStyle = strokeCol;
+          ctx.lineWidth = 0.55;
+          ctx.strokeRect(toX(sx0 + u), toY(wallTop + mH), Math.max(1.2, wDraw * sc), mH * sc);
+        }
+      };
+
+      if (sp.plan === 'stepped') {
+        const stages = 3;
+        const stageW = sp.W / stages;
+        for (let i = 0; i < stages; i++) {
+          const sh = sp.H + Math.round((sp.stepRise * i) / (stages - 1));
+          drawWallSpan(xMin + i * stageW, stageW, sh);
+        }
+      } else {
+        drawWallSpan(xMin, sp.W, sp.H);
+      }
+
+      // Projecting bastion drums in elevation
+      for (const bn of sp.bastions) {
+        const bx = xMin + bn.cx;
+        const bW = bn.radius * 2;
+        const bTop = yBase + sp.H + sp.parapetH + (bn.crownBonus || 0);
+        const grad = makeGrad(bTop);
+        ctx.fillStyle = grad;
+        ctx.fillRect(toX(bx - bW / 2), toY(bTop - 1.5), bW * sc, (bTop - 1.5 - yBase) * sc);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(toX(bx - bW / 2), toY(bTop - 1.5), bW * sc, (bTop - 1.5 - yBase) * sc);
+        ctx.fillStyle = fill;
+        ctx.fillRect(toX(bx - bW / 2 - 0.3), toY(yBase + sp.tier.plinthH), (bW + 0.6) * sc, sp.tier.plinthH * sc);
+        for (let u = -bW / 2; u < bW / 2; u += 2) {
+          ctx.fillStyle = grad;
+          ctx.fillRect(toX(bx + u), toY(bTop), Math.max(1.2, sc), 1.8 * sc);
+        }
+      }
+
+      // Portcullis archway cutout & iron bars for 'gate-wall'
+      if (sp.gate) {
+        const gx = xMin + sp.gate.cx;
+        const aw = sp.gate.archW;
+        const ah = sp.gate.archH;
+        // Heavy flanking cheek-piers
+        ctx.fillStyle = fill;
+        for (const side of [-1, 1]) {
+          ctx.fillRect(toX(gx + side * (aw / 2 + 1) - 0.8), toY(yBase + sp.H), Math.max(1.8, 1.6 * sc), sp.H * sc);
+        }
+        drawPointedArch(gx, yBase, aw, ah, darkVoid, fill);
+        ctx.strokeStyle = light ? '#4a5260' : '#8a94a8';
+        ctx.lineWidth = Math.max(0.7, sc * 0.25);
+        for (let dx = -aw / 2 + 0.6; dx <= aw / 2 - 0.5; dx += 0.9) {
+          ctx.beginPath();
+          ctx.moveTo(toX(gx + dx), toY(yBase + ah * 0.52));
+          ctx.lineTo(toX(gx + dx), toY(yBase + ah * 0.92));
+          ctx.stroke();
+        }
+      }
+      return;
+    }
+
     // Default: kind === 'roof'
     const span = g.span || 12, rise = g.rise || 10, wallH = g.wallHeight || 0, len = g.length || 16;
     const wallHalf = (g.wallSpan ?? (span - 2)) / 2;
@@ -424,6 +571,77 @@ function drawPlanInto(ctx, built, x0, y0, w, h, light) {
         const pd = g.portalStyle === 'manor_porch' ? 4 : 3;
         ctx.fillStyle = trimCol;
         ctx.fillRect(tx(s.position[0] - pw / 2), tz(s.position[2]), pw * sc, pd * sc);
+        continue;
+      }
+      if (kind === 'fortified_wall') {
+        const sp = fortifiedWallSpec(g);
+        const ox = s.position[0] - sp.W / 2;
+        const oz = s.position[2] - sp.D / 2;
+        const wallCol = blockColor(built.palette.mats.wall || 'deepslate_bricks');
+        const walkCol = blockColor(built.palette.mats.infill || 'tuff_bricks');
+        ctx.save();
+        ctx.lineCap = 'butt';
+        ctx.lineJoin = 'round';
+        // Outer battered & machicolated envelope
+        for (const e of sp.edges) {
+          ctx.strokeStyle = trimCol;
+          ctx.lineWidth = Math.max(4, (sp.T + 1.4) * sc);
+          ctx.beginPath();
+          ctx.moveTo(tx(ox + e.ax), tz(oz + e.az));
+          ctx.lineTo(tx(ox + e.bx), tz(oz + e.bz));
+          ctx.stroke();
+        }
+        // Main thick masonry body
+        for (const e of sp.edges) {
+          ctx.strokeStyle = wallCol;
+          ctx.lineWidth = Math.max(3, sp.T * sc);
+          ctx.beginPath();
+          ctx.moveTo(tx(ox + e.ax), tz(oz + e.az));
+          ctx.lineTo(tx(ox + e.bx), tz(oz + e.bz));
+          ctx.stroke();
+        }
+        // Projecting bastion drums
+        for (const bn of sp.bastions) {
+          ctx.beginPath();
+          ctx.arc(tx(ox + bn.cx), tz(oz + bn.cz), Math.max(2.5, (bn.radius + 0.6) * sc), 0, Math.PI * 2);
+          ctx.fillStyle = trimCol;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(tx(ox + bn.cx), tz(oz + bn.cz), Math.max(2, bn.radius * sc), 0, Math.PI * 2);
+          ctx.fillStyle = wallCol;
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(tx(ox + bn.cx), tz(oz + bn.cz), Math.max(1.2, Math.max(1, bn.radius - 1.5) * sc), 0, Math.PI * 2);
+          ctx.fillStyle = walkCol;
+          ctx.fill();
+        }
+        // Walkable central wall-walk allure strip
+        for (const e of sp.edges) {
+          ctx.strokeStyle = walkCol;
+          ctx.lineWidth = Math.max(1.5, Math.max(1.4, sp.T - 3) * sc);
+          ctx.beginPath();
+          ctx.moveTo(tx(ox + e.ax), tz(oz + e.az));
+          ctx.lineTo(tx(ox + e.bx), tz(oz + e.bz));
+          ctx.stroke();
+        }
+        // Gate archway passage cutout marker
+        if (sp.gate) {
+          const gx = ox + sp.gate.cx;
+          const gz = oz + sp.gate.cz;
+          ctx.fillStyle = light ? '#232732' : '#0b0d12';
+          ctx.fillRect(tx(gx - sp.gate.archW / 2), tz(gz - sp.halfT - 1.2), sp.gate.archW * sc, (sp.T + 2.4) * sc);
+        }
+        // Flush open connector ticks (show where segments snap together)
+        ctx.fillStyle = '#53c8ff';
+        for (const c of sp.connectors) {
+          const cxp = tx(ox + c.x);
+          const czp = tz(oz + c.z);
+          const horiz = c.edge === 'west' || c.edge === 'east';
+          const cw = horiz ? Math.max(2, 1.1 * sc) : Math.max(4, (sp.T - 1) * sc);
+          const ch = horiz ? Math.max(4, (sp.T - 1) * sc) : Math.max(2, 1.1 * sc);
+          ctx.fillRect(cxp - cw / 2, czp - ch / 2, cw, ch);
+        }
+        ctx.restore();
         continue;
       }
       if (kind !== 'roof') continue;
@@ -664,7 +882,16 @@ export class LayoutBrowser {
       return;
     }
     insp.hidden = false;
-    const catLabels = { fusion: 'Fusion', church: 'Church', house: 'House', castle: 'Castle' };
+    const catLabels = {
+      wall: 'Walls',
+      fusion: 'Fusion',
+      church: 'Church',
+      house: 'House',
+      castle: 'Castle',
+      inn: 'Inn',
+      observatory: 'Tower',
+      guild: 'Guild',
+    };
     for (const l of this.visibleLayouts()) {
       const built = buildLayout(l.id, this.currentSize(l.id), this.paletteId, this.currentOpts(l.id));
       const card = document.createElement('button');
@@ -699,7 +926,7 @@ export class LayoutBrowser {
     $('lb-name').textContent = l.name;
     $('lb-desc').textContent = l.desc;
 
-    // Randomizable Plan & Seed Generator section (works for Manor Generator & Fusion Generator!)
+    // Randomizable Plan & Seed Generator section (works for Walls, Manor & Fusion Generators!)
     const randSec = $('lb-random-sec');
     if (randSec) {
       randSec.hidden = !l.randomizable;
@@ -729,9 +956,11 @@ export class LayoutBrowser {
         if (randBtn) {
           const activePlan = plans.find((p) => p.id === opts.plan);
           if (opts.plan === 'random') {
-            randBtn.textContent = l.category === 'fusion'
-              ? '🎲 Generate random Gothic fusion'
-              : '🎲 Generate random Gothic manor';
+            randBtn.textContent = l.category === 'wall'
+              ? '🎲 Generate random wall segment'
+              : l.category === 'fusion'
+                ? '🎲 Generate random Gothic fusion'
+                : '🎲 Generate random Gothic manor';
           } else {
             randBtn.textContent = `🎲 Shuffle ${activePlan ? activePlan.title : 'layout'} variations`;
           }
