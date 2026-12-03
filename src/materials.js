@@ -122,6 +122,188 @@ export function blockTextureInfo(rawId) {
   };
 }
 
+// Multi-face vanilla 1.21.4 block textures (side / top / bottom) for 3D rendering.
+const MULTI_FACE_3D = {
+  quartz_block: { side: 'block/quartz_block_side', top: 'block/quartz_block_top', bottom: 'block/quartz_block_bottom' },
+  quartz_pillar: { side: 'block/quartz_pillar', top: 'block/quartz_pillar_top', bottom: 'block/quartz_pillar_top' },
+  chiseled_quartz_block: { side: 'block/chiseled_quartz_block', top: 'block/chiseled_quartz_block_top', bottom: 'block/chiseled_quartz_block_top' },
+  purpur_pillar: { side: 'block/purpur_pillar', top: 'block/purpur_pillar_top', bottom: 'block/purpur_pillar_top' },
+  sandstone: { side: 'block/sandstone', top: 'block/sandstone_top', bottom: 'block/sandstone_bottom' },
+  cut_sandstone: { side: 'block/cut_sandstone', top: 'block/sandstone_top', bottom: 'block/sandstone_top' },
+  chiseled_sandstone: { side: 'block/chiseled_sandstone', top: 'block/sandstone_top', bottom: 'block/sandstone_top' },
+  red_sandstone: { side: 'block/red_sandstone', top: 'block/red_sandstone_top', bottom: 'block/red_sandstone_bottom' },
+  cut_red_sandstone: { side: 'block/cut_red_sandstone', top: 'block/red_sandstone_top', bottom: 'block/red_sandstone_top' },
+  chiseled_red_sandstone: { side: 'block/chiseled_red_sandstone', top: 'block/red_sandstone_top', bottom: 'block/red_sandstone_top' },
+  blackstone: { side: 'block/blackstone', top: 'block/blackstone_top', bottom: 'block/blackstone_top' },
+  deepslate: { side: 'block/deepslate', top: 'block/deepslate_top', bottom: 'block/deepslate_top' },
+  basalt: { side: 'block/basalt_side', top: 'block/basalt_top', bottom: 'block/basalt_top' },
+  polished_basalt: { side: 'block/polished_basalt_side', top: 'block/polished_basalt_top', bottom: 'block/polished_basalt_top' },
+  chiseled_tuff: { side: 'block/chiseled_tuff', top: 'block/chiseled_tuff_top', bottom: 'block/chiseled_tuff_top' },
+  chiseled_tuff_bricks: { side: 'block/chiseled_tuff_bricks', top: 'block/chiseled_tuff_bricks_top', bottom: 'block/chiseled_tuff_bricks_top' },
+  bookshelf: { side: 'block/bookshelf', top: 'block/oak_planks', bottom: 'block/oak_planks' },
+  barrel: { side: 'block/barrel_side', top: 'block/barrel_top', bottom: 'block/barrel_bottom' },
+  hay_block: { side: 'block/hay_block_side', top: 'block/hay_block_top', bottom: 'block/hay_block_top' },
+  bone_block: { side: 'block/bone_block_side', top: 'block/bone_block_top', bottom: 'block/bone_block_top' },
+  grass_block: { side: 'block/grass_block_side', top: 'block/grass_block_top', bottom: 'block/dirt', topTint: '#7cbd6b' },
+  podzol: { side: 'block/podzol_side', top: 'block/podzol_top', bottom: 'block/dirt' },
+  mycelium: { side: 'block/mycelium_side', top: 'block/mycelium_top', bottom: 'block/dirt' },
+  muddy_mangrove_roots: { side: 'block/muddy_mangrove_roots_side', top: 'block/muddy_mangrove_roots_top', bottom: 'block/muddy_mangrove_roots_top' },
+  ochre_froglight: { side: 'block/ochre_froglight_side', top: 'block/ochre_froglight_top', bottom: 'block/ochre_froglight_top' },
+  verdant_froglight: { side: 'block/verdant_froglight_side', top: 'block/verdant_froglight_top', bottom: 'block/verdant_froglight_top' },
+  pearlescent_froglight: { side: 'block/pearlescent_froglight_side', top: 'block/pearlescent_froglight_top', bottom: 'block/pearlescent_froglight_top' },
+};
+
+const SINGLE_FACE_3D = {
+  smooth_quartz: 'block/quartz_block_bottom',
+  smooth_sandstone: 'block/sandstone_top',
+  smooth_red_sandstone: 'block/red_sandstone_top',
+  snow_block: 'block/snow',
+  moss_carpet: 'block/moss_block',
+  pale_moss_carpet: 'block/pale_moss_block',
+  bell: 'block/gold_block',
+  wall_torch: 'block/torch',
+  soul_wall_torch: 'block/soul_torch',
+  iron_chain: 'block/chain',
+};
+
+const UNTINTED_LEAVES = new Set([
+  'cherry_leaves', 'azalea_leaves', 'flowering_azalea_leaves', 'pale_oak_leaves',
+]);
+
+/**
+ * Pure 3D texture descriptor for any Minecraft block state or ID.
+ * Returns URLs into vanilla 1.21.4 block textures (side/top/bottom when multi-face),
+ * alpha transparency mode ('opaque' | 'cutout' | 'translucent'), optional biome tint,
+ * and fallback hex color for instant rendering while textures stream in.
+ */
+export function block3DTextureSpec(rawState) {
+  const id = cleanBlockId(rawState);
+  const name = id.split(':')[1] || 'stone';
+  const fallbackColor = stateColor(id);
+
+  let stem = name.replace(/^waxed_/, '');
+  let alphaMode = 'opaque';
+  let doubleSide = false;
+  let tint = null;
+  let topTint = null;
+
+  // Determine transparency & cutout behavior from the actual block type
+  if (stem === 'tinted_glass' || stem.endsWith('_stained_glass') || stem.endsWith('_stained_glass_pane') ||
+      stem === 'ice' || stem === 'slime_block' || stem === 'honey_block') {
+    alphaMode = 'translucent';
+  } else if (
+    stem === 'glass' || stem === 'glass_pane' || stem === 'iron_bars' ||
+    stem === 'chain' || stem === 'iron_chain' ||
+    stem === 'lantern' || stem === 'soul_lantern' ||
+    stem === 'torch' || stem === 'wall_torch' || stem === 'soul_torch' || stem === 'soul_wall_torch' ||
+    stem.endsWith('_trapdoor') || stem.endsWith('_leaves') || stem.endsWith('_grate') ||
+    stem === 'vine' || stem === 'ladder' || stem === 'scaffolding' || stem === 'glow_lichen'
+  ) {
+    alphaMode = 'cutout';
+    doubleSide = true;
+  }
+
+  // Biome foliage tinting for grayscale vanilla foliage textures
+  if ((stem.endsWith('_leaves') && !UNTINTED_LEAVES.has(stem)) || stem === 'vine') {
+    tint = '#5e9d34';
+  }
+
+  // Special smooth stone slab has its own classic banded side texture
+  if (stem === 'smooth_stone_slab') {
+    const faces = {
+      side: `${MC_TEXTURE_BASE}/block/smooth_stone_slab_side.png`,
+      top: `${MC_TEXTURE_BASE}/block/smooth_stone.png`,
+      bottom: `${MC_TEXTURE_BASE}/block/smooth_stone.png`,
+    };
+    return {
+      key: 'multi:smooth_stone_slab|opaque',
+      faces,
+      alphaMode: 'opaque',
+      doubleSide: false,
+      tint: null,
+      topTint: null,
+      fallbackColor,
+    };
+  }
+
+  // Resolve derived block families (stairs, slabs, walls, fences, panes, carpets, banners, wood)
+  if (stem.endsWith('_stairs')) {
+    stem = baseStemFromDerived(stem.slice(0, -'_stairs'.length));
+  } else if (stem.endsWith('_slab')) {
+    stem = baseStemFromDerived(stem.slice(0, -'_slab'.length));
+  } else if (stem.endsWith('_wall')) {
+    stem = baseStemFromDerived(stem.slice(0, -'_wall'.length));
+  } else if (stem.endsWith('_fence_gate')) {
+    stem = baseStemFromDerived(stem.slice(0, -'_fence_gate'.length));
+  } else if (stem.endsWith('_fence')) {
+    stem = baseStemFromDerived(stem.slice(0, -'_fence'.length));
+  } else if (stem.endsWith('_pane')) {
+    stem = stem.slice(0, -'_pane'.length);
+  } else if (stem.endsWith('_wood')) {
+    stem = stem.slice(0, -'_wood'.length) + '_log';
+  } else if (stem.endsWith('_hyphae')) {
+    stem = stem.slice(0, -'_hyphae'.length) + '_stem';
+  } else if (stem.endsWith('_wall_banner')) {
+    stem = stem.slice(0, -'_wall_banner'.length) + '_wool';
+  } else if (stem.endsWith('_banner')) {
+    stem = stem.slice(0, -'_banner'.length) + '_wool';
+  } else if (stem.endsWith('_carpet') && !SINGLE_FACE_3D[stem]) {
+    stem = stem.slice(0, -'_carpet'.length) + '_wool';
+  }
+
+  // Logs, stems, and bamboo blocks (except _wood/_hyphae which have bark on all 6 faces)
+  const isAllBark = name.endsWith('_wood') || name.endsWith('_hyphae');
+  if (!isAllBark && (stem.endsWith('_log') || stem.endsWith('_stem') || stem === 'bamboo_block' || stem === 'stripped_bamboo_block')) {
+    const faces = {
+      side: `${MC_TEXTURE_BASE}/block/${stem}.png`,
+      top: `${MC_TEXTURE_BASE}/block/${stem}_top.png`,
+      bottom: `${MC_TEXTURE_BASE}/block/${stem}_top.png`,
+    };
+    return {
+      key: `multi:${stem}|${alphaMode}`,
+      faces,
+      alphaMode,
+      doubleSide,
+      tint,
+      topTint: null,
+      fallbackColor,
+    };
+  }
+
+  // Multi-face table (sandstone, quartz, blackstone, deepslate, pillars, bookshelf, barrel, etc.)
+  const multi = MULTI_FACE_3D[stem];
+  if (multi) {
+    topTint = multi.topTint || null;
+    const faces = {
+      side: `${MC_TEXTURE_BASE}/${multi.side}.png`,
+      top: `${MC_TEXTURE_BASE}/${multi.top}.png`,
+      bottom: `${MC_TEXTURE_BASE}/${multi.bottom}.png`,
+    };
+    return {
+      key: `multi:${stem}|${alphaMode}|${topTint || ''}`,
+      faces,
+      alphaMode,
+      doubleSide,
+      tint,
+      topTint,
+      fallbackColor,
+    };
+  }
+
+  const singlePath = SINGLE_FACE_3D[stem] || TEXTURE_OVERRIDES[stem] || `block/${stem}`;
+  const url = `${MC_TEXTURE_BASE}/${singlePath}.png`;
+  return {
+    key: `${singlePath}|${alphaMode}|${doubleSide ? 1 : 0}|${tint || ''}`,
+    faces: url,
+    alphaMode,
+    doubleSide,
+    tint,
+    topTint: null,
+    fallbackColor,
+  };
+}
+
+
 export function blockCategory(rawId) {
   const name = cleanBlockId(rawId).split(':')[1] || '';
   if (/(glass|pane|lantern|torch|candle|lamp|glowstone|sea_lantern)/.test(name)) return 'Glass & Lighting';

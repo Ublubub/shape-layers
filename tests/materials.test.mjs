@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BLOCKS, blockIndex } from '../src/blocks.js';
-import { blockTextureInfo, computeMaterials, mcIconHTML, MC_TEXTURE_BASE } from '../src/materials.js';
+import { blockTextureInfo, block3DTextureSpec, computeMaterials, mcIconHTML, MC_TEXTURE_BASE } from '../src/materials.js';
 import { materialList, survivalMaterialList } from '../src/exporters.js';
 
 function makeSummary({ perMatMap = {}, perCustom = [] } = {}) {
@@ -185,3 +185,76 @@ test('survivalMaterialList and legacy materialList CSV exporters produce valid C
   assert.match(legacyCsv, /Deepslate Bricks,10,/);
   assert.match(legacyCsv, /Deepslate Bricks Stairs,8,/);
 });
+
+test('block3DTextureSpec resolves multi-face, cutout, translucent, and derived vanilla block textures', () => {
+  // Every entry in BLOCKS (full, slab, stairs) resolves cleanly to block/ PNGs
+  for (const b of BLOCKS) {
+    for (const id of [b.full, b.slab, b.stairs].filter(Boolean)) {
+      const spec = block3DTextureSpec(id);
+      assert.ok(spec.key.length > 0, `missing key for ${id}`);
+      assert.ok(spec.fallbackColor.startsWith('#'), `missing fallback color for ${id}`);
+      const urls = typeof spec.faces === 'string' ? [spec.faces] : [spec.faces.side, spec.faces.top, spec.faces.bottom];
+      for (const u of urls) {
+        assert.ok(u.startsWith(`${MC_TEXTURE_BASE}/block/`), `expected block texture URL for ${id}, got ${u}`);
+        assert.ok(u.endsWith('.png'), `expected .png for ${id}, got ${u}`);
+      }
+    }
+  }
+
+  // Smooth stone slab gets its authentic banded side + smooth top
+  const sss = block3DTextureSpec('minecraft:smooth_stone_slab[type=bottom]');
+  assert.equal(typeof sss.faces, 'object');
+  assert.equal(sss.faces.side, `${MC_TEXTURE_BASE}/block/smooth_stone_slab_side.png`);
+  assert.equal(sss.faces.top, `${MC_TEXTURE_BASE}/block/smooth_stone.png`);
+
+  // Logs & stripped logs get side + top rings, whereas _wood uses bark on all 6 faces
+  const log = block3DTextureSpec('minecraft:stripped_spruce_log[axis=x]');
+  assert.equal(typeof log.faces, 'object');
+  assert.equal(log.faces.side, `${MC_TEXTURE_BASE}/block/stripped_spruce_log.png`);
+  assert.equal(log.faces.top, `${MC_TEXTURE_BASE}/block/stripped_spruce_log_top.png`);
+
+  const wood = block3DTextureSpec('minecraft:stripped_spruce_wood');
+  assert.equal(wood.faces, `${MC_TEXTURE_BASE}/block/stripped_spruce_log.png`);
+
+  // Multi-face masonry (quartz, sandstone, blackstone)
+  const quartz = block3DTextureSpec('minecraft:quartz_stairs[facing=east]');
+  assert.equal(quartz.faces.side, `${MC_TEXTURE_BASE}/block/quartz_block_side.png`);
+  assert.equal(quartz.faces.top, `${MC_TEXTURE_BASE}/block/quartz_block_top.png`);
+  assert.equal(quartz.faces.bottom, `${MC_TEXTURE_BASE}/block/quartz_block_bottom.png`);
+
+  const sandstone = block3DTextureSpec('minecraft:sandstone_slab');
+  assert.equal(sandstone.faces.side, `${MC_TEXTURE_BASE}/block/sandstone.png`);
+  assert.equal(sandstone.faces.top, `${MC_TEXTURE_BASE}/block/sandstone_top.png`);
+  assert.equal(sandstone.faces.bottom, `${MC_TEXTURE_BASE}/block/sandstone_bottom.png`);
+
+  // Cutout 3D blocks use block/ textures (never item/ icons) with DoubleSide cutout
+  for (const [state, expectedPath] of [
+    ['minecraft:lantern[hanging=true]', 'block/lantern.png'],
+    ['minecraft:soul_lantern', 'block/soul_lantern.png'],
+    ['minecraft:chain[axis=y]', 'block/chain.png'],
+    ['minecraft:iron_chain[axis=x]', 'block/chain.png'],
+    ['minecraft:iron_bars[north=true]', 'block/iron_bars.png'],
+    ['minecraft:glass', 'block/glass.png'],
+    ['minecraft:glass_pane', 'block/glass.png'],
+    ['minecraft:oak_trapdoor[open=true]', 'block/oak_trapdoor.png'],
+  ]) {
+    const spec = block3DTextureSpec(state);
+    assert.equal(spec.faces, `${MC_TEXTURE_BASE}/${expectedPath}`);
+    assert.equal(spec.alphaMode, 'cutout');
+    assert.equal(spec.doubleSide, true);
+  }
+
+  // Translucent stained glass & panes
+  const pane = block3DTextureSpec('minecraft:purple_stained_glass_pane[north=true,south=true]');
+  assert.equal(pane.faces, `${MC_TEXTURE_BASE}/block/purple_stained_glass.png`);
+  assert.equal(pane.alphaMode, 'translucent');
+
+  // Foliage tinting: oak leaves tinted green, cherry leaves untinted
+  assert.equal(block3DTextureSpec('minecraft:oak_leaves').tint, '#5e9d34');
+  assert.equal(block3DTextureSpec('minecraft:cherry_leaves').tint, null);
+
+  // Banners & carpets map to wool
+  assert.equal(block3DTextureSpec('minecraft:white_wall_banner[facing=north]').faces, `${MC_TEXTURE_BASE}/block/white_wool.png`);
+  assert.equal(block3DTextureSpec('minecraft:red_carpet').faces, `${MC_TEXTURE_BASE}/block/red_wool.png`);
+});
+

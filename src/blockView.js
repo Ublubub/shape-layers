@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
-import { stateColor, stateLabel, stateMask, parseState } from './blockstates.js';
+import { stateColor, stateLabel, shapeFamily, parseState } from './blockstates.js';
 import { cellRole, cellBlockKey } from './manual.js';
+import { fallbackTexture, getBlockMaterial } from './blockTextures.js';
 
 // "Color by shape" palette: each kind of piece gets its own clearly different color.
 export const SHAPE_COLORS = {
@@ -20,26 +21,7 @@ export function cellLabel(v, i) {
   return blockLabel(v.mat[i], k, v.meta[i]);
 }
 
-function blockTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 16;
-  const g = c.getContext('2d');
-  g.fillStyle = '#ffffff'; g.fillRect(0, 0, 16, 16);
-  // subtle noise so it reads as "blocky"
-  for (let i = 0; i < 40; i++) {
-    const v = 225 + Math.floor(Math.random() * 30);
-    g.fillStyle = `rgb(${v},${v},${v})`;
-    g.fillRect(Math.floor(Math.random() * 16), Math.floor(Math.random() * 16), 1, 1);
-  }
-  g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1;
-  g.strokeRect(0.5, 0.5, 15, 15);
-  const t = new THREE.CanvasTexture(c);
-  t.magFilter = THREE.NearestFilter;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-export const blockMaterial = new THREE.MeshLambertMaterial({ map: blockTexture() });
+export const blockMaterial = new THREE.MeshLambertMaterial({ map: fallbackTexture });
 export const ghostMaterial = new THREE.MeshLambertMaterial({
   color: 0x9aa4b8,
   transparent: true,
@@ -52,6 +34,7 @@ export const ghostMaterial = new THREE.MeshLambertMaterial({
  * in the returned group's space. Layers above `maxLayer` are skipped; layers below `dimBelow`
  * (or outside `[activeYMin..activeYMax]`) are darkened so the active build step pops clearly.
  * Optional `partFilter` supports whole/phase/isolate building instructions with ghost context.
+ * `colorMode`: 'material' (vanilla Minecraft textures), 'flat' (solid material colors), or 'shape'.
  */
 export function buildBlockGroup(v, {
   maxLayer = v.H - 1,
@@ -69,10 +52,16 @@ export function buildBlockGroup(v, {
   const useStepRange = activeYMin >= 0;
   const effDimBelow = useStepRange ? activeYMin : dimBelow;
   const isIsolate = !!(partFilter && partFilter.mode === 'isolate');
+  const useTextures = colorMode === 'material' && material === blockMaterial;
 
-  // cube-shaped, non-see-through stamp blocks hide what is behind them, like full blocks
+  // Only true full-cube, non-see-through custom blocks hide what is behind them.
   const seeThrough = /glass|leaves|ice|bars|_pane|scaffolding|grate|slime|honey/;
-  const solidCustom = (v.custom || []).map((st) => stateMask(st) === 0xff && !seeThrough.test(parseState(st).name));
+  const solidCustom = (v.custom || []).map((st) => {
+    const p = parseState(st);
+    const fam = shapeFamily(p.name);
+    const isDoubleSlab = fam === 'slab' && p.props.type === 'double';
+    return (fam === 'full' || isDoubleSlab) && !seeThrough.test(p.name);
+  });
   const isOpaqueSolid = (i) => {
     const k = kind[i];
     if (!k) return false;
@@ -83,11 +72,20 @@ export function buildBlockGroup(v, {
     return k === FULL || (k === CUSTOM && solidCustom[meta[i]]);
   };
 
-  const buckets = new Map(); // geometry key -> { geo, list }
+  // Pre-resolve vanilla textured materials once per palette entry (O(1) lookup inside voxel loop).
+  let fullMats = null, slabMats = null, stairMats = null, customMats = null;
+  if (useTextures) {
+    fullMats = BLOCKS.map((b) => getBlockMaterial(b.full));
+    slabMats = BLOCKS.map((b) => getBlockMaterial(b.slab || b.full));
+    stairMats = BLOCKS.map((b) => getBlockMaterial(b.stairs || b.full));
+    customMats = (v.custom || []).map((st) => getBlockMaterial(st));
+  }
+
+  const buckets = new Map(); // bucket key -> { geo, mat, translucent, list }
   const ghostBuckets = new Map();
-  const addTo = (map, key, geoFn, i) => {
+  const addTo = (map, key, geoFn, matObj, translucent, i) => {
     let b = map.get(key);
-    if (!b) { b = { geo: geoFn(), list: [] }; map.set(key, b); }
+    if (!b) { b = { geo: geoFn(), mat: matObj, translucent, list: [] }; map.set(key, b); }
     b.list.push(i);
   };
 
@@ -112,12 +110,24 @@ export function buildBlockGroup(v, {
               kind[i - 1] && kind[i + 1] && kind[i - W] && kind[i + W] && kind[i - WD] && kind[i + WD]) continue;
         }
 
-        const targetMap = isGhost ? ghostBuckets : buckets;
-        if (k === FULL) addTo(targetMap, 'full', () => maskGeometry(0xff), i);
-        else if (k === BOTTOM) addTo(targetMap, 'bottom', () => maskGeometry(0x0f), i);
-        else if (k === TOP) addTo(targetMap, 'top', () => maskGeometry(0xf0), i);
-        else if (k === STAIR) addTo(targetMap, 'm' + meta[i], () => maskGeometry(meta[i]), i);
-        else if (k === CUSTOM) { const st = v.custom[meta[i]]; addTo(targetMap, 's' + st, () => stateGeometry(st), i); }
+        let geoKey, geoFn;
+        if (k === FULL) { geoKey = 'full'; geoFn = () => maskGeometry(0xff); }
+        else if (k === BOTTOM) { geoKey = 'bottom'; geoFn = () => maskGeometry(0x0f); }
+        else if (k === TOP) { geoKey = 'top'; geoFn = () => maskGeometry(0xf0); }
+        else if (k === STAIR) { const mm = meta[i]; geoKey = 'm' + mm; geoFn = () => maskGeometry(mm); }
+        else { const st = v.custom[meta[i]]; geoKey = 's' + st; geoFn = () => stateGeometry(st); }
+
+        if (isGhost) {
+          addTo(ghostBuckets, geoKey, geoFn, ghostMaterial, true, i);
+        } else if (useTextures) {
+          const mEntry = k === FULL ? fullMats[mat[i]]
+            : (k === BOTTOM || k === TOP) ? slabMats[mat[i]]
+            : k === STAIR ? stairMats[mat[i]]
+            : customMats[meta[i]];
+          addTo(buckets, `${geoKey}|${mEntry.key}`, geoFn, mEntry.material, mEntry.translucent, i);
+        } else {
+          addTo(buckets, geoKey, geoFn, material, false, i);
+        }
       }
     }
   }
@@ -125,18 +135,24 @@ export function buildBlockGroup(v, {
   const m4 = new THREE.Matrix4();
   const col = new THREE.Color();
   const white = new THREE.Color(0xffffff);
-  const colors = BLOCKS.map((b) => new THREE.Color(b.color));
-  const customColors = (v.custom || []).map((st) => new THREE.Color(stateColor(st)));
-  const shapeColors = Object.fromEntries(Object.entries(SHAPE_COLORS).filter(([, c]) => c).map(([k, c]) => [k, new THREE.Color(c)]));
+  const colors = useTextures ? null : BLOCKS.map((b) => new THREE.Color(b.color));
+  const customColors = useTextures ? null : (v.custom || []).map((st) => new THREE.Color(stateColor(st)));
+  const shapeColors = useTextures ? null : Object.fromEntries(Object.entries(SHAPE_COLORS).filter(([, c]) => c).map(([k, c]) => [k, new THREE.Color(c)]));
 
-  for (const { geo, list } of buckets.values()) {
-    const mesh = new THREE.InstancedMesh(geo, material, list.length);
+  for (const { geo, mat: meshMat, translucent, list } of buckets.values()) {
+    const mesh = new THREE.InstancedMesh(geo, meshMat, list.length);
     list.forEach((i, n) => {
       const y = Math.floor(i / WD), r = i - y * WD, z = Math.floor(r / W), x = r - z * W;
       m4.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
       mesh.setMatrixAt(n, m4);
-      if (colorMode === 'shape' && kind[i] !== CUSTOM) col.copy(shapeColors[shapeKey(kind[i], meta[i])]);
-      else col.copy(kind[i] === CUSTOM ? customColors[meta[i]] : colors[mat[i]]);
+
+      if (useTextures) {
+        col.copy(white);
+      } else if (colorMode === 'shape' && kind[i] !== CUSTOM) {
+        col.copy(shapeColors[shapeKey(kind[i], meta[i])]);
+      } else {
+        col.copy(kind[i] === CUSTOM ? customColors[meta[i]] : colors[mat[i]]);
+      }
 
       const role = partFilter ? cellRole(v, i, partFilter) : 'active';
       const inActiveBand = role === 'active' && (!useStepRange || (y >= activeYMin && y <= (activeYMax >= 0 ? activeYMax : top)));
@@ -144,13 +160,18 @@ export function buildBlockGroup(v, {
       if (role === 'context' || y < effDimBelow) {
         col.multiplyScalar(0.46);
       } else if (highlightKey && inActiveBand) {
-        if (cellBlockKey(v, i) === highlightKey) col.lerp(white, 0.22);
-        else col.multiplyScalar(0.32);
+        if (cellBlockKey(v, i) === highlightKey) {
+          if (useTextures) col.setRGB(1.18, 1.18, 1.14);
+          else col.lerp(white, 0.22);
+        } else {
+          col.multiplyScalar(useTextures ? 0.28 : 0.32);
+        }
       }
       mesh.setColorAt(n, col);
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    if (translucent) mesh.renderOrder = 1;
     mesh.userData.cells = list; // instanceId -> grid index (for hover info)
     group.add(mesh);
   }
