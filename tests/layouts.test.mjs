@@ -7,7 +7,7 @@ import {
 } from '../src/layouts.js';
 import { fortifiedWallSpec, wallHeightTier } from '../src/fortifiedWalls.js';
 import { eastAsianWallSpec, eastAsianWallTier } from '../src/eastAsianWalls.js';
-import { BLOCKS, blockIndex, AIR, CUSTOM } from '../src/blocks.js';
+import { BLOCKS, blockIndex, AIR, BOTTOM, STAIR, CUSTOM } from '../src/blocks.js';
 import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
 import { buildGothicFraming, defaultGothicFrame, gothicStampPriority } from '../src/gothicDetails.js';
@@ -1068,6 +1068,156 @@ test('Gothic Grand Cathedral keeps nave, side aisles, transept crossing, and eas
   for (let wx = -7; wx <= 7; wx++) {
     assert.equal(scAt(wx, 4, 0), AIR, `gothic-scriptorium alcove passage must be open air at (${wx}, 4, 0)`);
   }
+});
+
+test('Universal Minecraft Survival walkability: every non-wall Gothic & Japanese layout and generator plan has zero sealed ground-floor rooms', () => {
+  const isPassable = (kd, st) => kd === AIR || (kd === CUSTOM && (st.includes('banner') || st.includes('carpet') || st.includes('torch') || st.includes('lantern') || st.includes('sign')));
+  const isStep = (kd, st) => kd === BOTTOM || kd === STAIR || (kd === CUSTOM && ((st.includes('stairs') && !st.includes('half=top')) || (st.includes('slab') && st.includes('type=bottom'))));
+  const isSolid = (kd, st) => !isPassable(kd, st);
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+  const findUnreachableGroundRooms = (plan) => {
+    const v = voxelizeLayout(plan);
+    const { W, H, D, kind, meta, custom } = v;
+    const idx = (i, j, k) => i + k * W + j * W * D;
+    const inB = (i, j, k) => i >= 0 && i < W && j >= 0 && j < H && k >= 0 && k < D;
+    const stateAt = (i, j, k) => (kind[idx(i, j, k)] === CUSTOM ? (custom[meta[idx(i, j, k)]] || '') : '');
+    const pass = (i, j, k) => !inB(i, j, k) || isPassable(kind[idx(i, j, k)], stateAt(i, j, k));
+    const step = (i, j, k) => inB(i, j, k) && isStep(kind[idx(i, j, k)], stateAt(i, j, k));
+    const solid = (i, j, k) => inB(i, j, k) && isSolid(kind[idx(i, j, k)], stateAt(i, j, k));
+
+    // A player (2 blocks tall) can stand on full floor blocks (standKind=1) or bottom slabs/stairs (standKind=2)
+    const canStand = new Uint8Array(W * H * D);
+    const standKind = new Uint8Array(W * H * D);
+    for (let j = 0; j < H - 1; j++) {
+      for (let k = 0; k < D; k++) {
+        for (let i = 0; i < W; i++) {
+          if (pass(i, j, k) && pass(i, j + 1, k)) {
+            if (j === 0 || solid(i, j - 1, k)) { canStand[idx(i, j, k)] = 1; standKind[idx(i, j, k)] = 1; }
+          } else if (step(i, j, k) && j + 2 < H && pass(i, j + 1, k) && pass(i, j + 2, k)) {
+            canStand[idx(i, j, k)] = 1; standKind[idx(i, j, k)] = 2;
+          }
+        }
+      }
+    }
+
+    // Flood-fill from outside perimeter using Minecraft Survival step rules (<=1 block up with headroom, <=3 blocks down)
+    const vis = new Uint8Array(W * H * D);
+    const queue = [];
+    for (let j = 0; j <= Math.min(4, H - 2); j++) {
+      for (let k = 0; k < D; k++) for (const i of [0, W - 1]) { const id = idx(i, j, k); if (canStand[id] && !vis[id]) { vis[id] = 1; queue.push(i, j, k); } }
+      for (let i = 0; i < W; i++) for (const k of [0, D - 1]) { const id = idx(i, j, k); if (canStand[id] && !vis[id]) { vis[id] = 1; queue.push(i, j, k); } }
+    }
+    let head = 0;
+    while (head < queue.length) {
+      const ci = queue[head++], cj = queue[head++], ck = queue[head++];
+      const cKind = standKind[idx(ci, cj, ck)];
+      const cTop = cKind === 2 ? cj + 2 : cj + 1;
+      for (const [di, dk] of dirs) {
+        const ni = ci + di, nk = ck + dk;
+        if (ni < 0 || ni >= W || nk < 0 || nk >= D) continue;
+        for (let nj = Math.min(H - 2, cj + 1); nj >= Math.max(0, cj - 3); nj--) {
+          const nid = idx(ni, nj, nk);
+          if (!canStand[nid] || vis[nid]) continue;
+          if (nj === cj + 1 && cKind === 1 && !pass(ci, cj + 2, ck)) continue;
+          if (nj < cj) {
+            let clear = true;
+            for (let y = nj + 1; y <= cTop; y++) if (!pass(ni, y, nk)) { clear = false; break; }
+            if (!clear) continue;
+          }
+          vis[nid] = 1;
+          queue.push(ni, nj, nk);
+        }
+      }
+    }
+
+    // Identify enclosed ground-floor cells (lowest enclosed floor + 2 blocks tolerance for verandas/stepped landings)
+    let minFloorJ = 999;
+    const enclosed = [];
+    for (let j = 1; j <= Math.min(7, H - 3); j++) {
+      for (let k = 1; k < D - 1; k++) {
+        for (let i = 1; i < W - 1; i++) {
+          const id = idx(i, j, k);
+          if (standKind[id] !== 1) continue;
+          let isEnc = true;
+          for (const [di, dk] of dirs) {
+            let hit = false;
+            for (let s = 1; s < Math.max(W, D); s++) {
+              const ni = i + di * s, nk = k + dk * s;
+              if (ni < 0 || ni >= W || nk < 0 || nk >= D) break;
+              if (solid(ni, j, nk) || solid(ni, j + 1, nk)) { hit = true; break; }
+            }
+            if (!hit) { isEnc = false; break; }
+          }
+          if (isEnc) {
+            if (j < minFloorJ) minFloorJ = j;
+            if (!vis[id]) enclosed.push([i, j, k]);
+          }
+        }
+      }
+    }
+
+    const maxGroundJ = minFloorJ < 999 ? minFloorJ + 2 : 4;
+    const unreachSet = new Uint8Array(W * H * D);
+    const unreach = [];
+    for (const [i, j, k] of enclosed) {
+      if (j <= maxGroundJ) { unreachSet[idx(i, j, k)] = 1; unreach.push([i, j, k]); }
+    }
+
+    // Group unreachable cells into connected room pockets (>= 9 cells and >= 2x2 interior span)
+    const seen = new Uint8Array(W * H * D);
+    const rooms = [];
+    for (const [si, sj, sk] of unreach) {
+      const sid = idx(si, sj, sk);
+      if (seen[sid]) continue;
+      const comp = [];
+      const stack = [[si, sj, sk]];
+      seen[sid] = 1;
+      while (stack.length) {
+        const [ci, cj, ck] = stack.pop();
+        comp.push([ci, cj, ck]);
+        for (const [di, dk] of dirs) {
+          const ni = ci + di, nk = ck + dk;
+          if (!inB(ni, cj, nk)) continue;
+          const nid = idx(ni, cj, nk);
+          if (unreachSet[nid] && !seen[nid]) { seen[nid] = 1; stack.push([ni, cj, nk]); }
+        }
+      }
+      let minI = 999, maxI = -999, minK = 999, maxK = -999;
+      for (const [ci, , ck] of comp) {
+        if (ci < minI) minI = ci; if (ci > maxI) maxI = ci;
+        if (ck < minK) minK = ck; if (ck > maxK) maxK = ck;
+      }
+      if (comp.length >= 9 && (maxI - minI + 1) >= 2 && (maxK - minK + 1) >= 2) {
+        rooms.push({ cells: comp.length, y: sj + plan.bounds.min[1] });
+      }
+    }
+    return rooms;
+  };
+
+  const targets = [];
+  for (const l of LAYOUTS) {
+    if (l.category === 'wall' || l.id.includes('-wall-')) continue;
+    if (l.id === 'gothic-manor') {
+      for (const p of MANOR_PLANS) if (p.id !== 'random') targets.push([`${l.id}[${p.id}]`, buildLayout(l.id, {}, null, { plan: p.id, seed: 1042 })]);
+    } else if (l.id === 'gothic-fusion-generator') {
+      for (const p of FUSION_PLANS) if (p.id !== 'random') targets.push([`${l.id}[${p.id}]`, buildLayout(l.id, {}, null, { plan: p.id, seed: 1042 })]);
+    } else if (l.id === 'ea-estate-generator') {
+      for (const p of EA_ESTATE_PLANS) if (p.id !== 'random') targets.push([`${l.id}[${p.id}]`, buildLayout(l.id, {}, null, { plan: p.id, seed: 1042 })]);
+    } else if (l.id === 'ea-fusion-generator') {
+      for (const p of EA_FUSION_PLANS) if (p.id !== 'random') targets.push([`${l.id}[${p.id}]`, buildLayout(l.id, {}, null, { plan: p.id, seed: 1042 })]);
+    } else {
+      targets.push([l.id, buildLayout(l.id)]);
+    }
+  }
+
+  assert.equal(targets.length, 58, 'Should audit all 58 non-wall Gothic and Japanese layouts & generator plans');
+  const failures = [];
+  for (const [label, plan] of targets) {
+    const rooms = findUnreachableGroundRooms(plan);
+    if (rooms.length > 0) failures.push(`${label}: ${JSON.stringify(rooms)}`);
+  }
+  assert.deepEqual(failures, [], `All ground-floor interiors must be walkable in Survival:\n${failures.join('\n')}`);
 });
 
 

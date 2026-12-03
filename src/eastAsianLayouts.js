@@ -92,8 +92,9 @@ const eaTorii = (name, pos, cfg, group, extra = {}) => eaFrame(name, pos, {
 function addHall(out, {
   name, cx, cz, baseY, w, l, h, rise, m, palId, group,
   roofStyle = 'irimoya', eave = 3, veranda = false, plinth = true,
-  rotY = 0, skipCenterFront = true, skipCenterBack = false,
-  doorFront = true, doorBack = false, sides = null, sorin = false, sorinHeight = 6,
+  rotY = 0, skipCenterFront, skipCenterBack, skipCenterLeft, skipCenterRight, skipRanges = null,
+  doorFront = true, doorBack = false, doorLeft = false, doorRight = false,
+  sides = null, sorin = false, sorinHeight = 6,
   gableEnds = 'both', wallMat = null,
 }) {
   const W = odd(w, 5);
@@ -106,34 +107,53 @@ function addHall(out, {
   const bxW = rotated ? L : W;
   const bxL = rotated ? W : L;
 
+  const skFront = skipCenterFront !== undefined ? skipCenterFront : doorFront;
+  const skBack = skipCenterBack !== undefined ? skipCenterBack : doorBack;
+  const skLeft = skipCenterLeft !== undefined ? skipCenterLeft : doorLeft;
+  const skRight = skipCenterRight !== undefined ? skipCenterRight : doorRight;
+
   // Hollow plaster walls
   out.push(box(`${name} walls`, mat, [cx, baseY + H / 2, cz], [bxW, H, bxL], group));
   out.push(carve('box', `${name} interior`, [cx, baseY + H / 2, cz], [Math.max(3, bxW - 2 * t), H + 0.5, Math.max(3, bxL - 2 * t)], group));
 
-  // Optional open doorway cutouts
+  // Optional open doorway cutouts (local front=+Z, back=-Z, left=-X, right=+X; when rotY=90: front=+X, back=-X, left=+Z, right=-Z)
+  const dw = Math.min(3, Math.max(3, odd(Math.min(W, L) * 0.25, 3)));
+  const dh = Math.max(3, Math.min(4, H - 1));
   if (doorFront) {
-    const dw = Math.min(3, Math.max(3, odd(W * 0.25, 3)));
-    const dh = Math.max(3, Math.min(4, H - 2));
     if (!rotated) {
       out.push(carve('box', `${name} front doorway`, [cx, baseY + dh / 2, cz + L / 2], [dw, dh, 4], group));
     } else {
-      out.push(carve('box', `${name} side doorway`, [cx + L / 2, baseY + dh / 2, cz], [4, dh, dw], group));
+      out.push(carve('box', `${name} east doorway`, [cx + L / 2, baseY + dh / 2, cz], [4, dh, dw], group));
     }
   }
   if (doorBack) {
-    const dw = 3;
-    const dh = Math.max(3, Math.min(4, H - 2));
     if (!rotated) {
       out.push(carve('box', `${name} rear doorway`, [cx, baseY + dh / 2, cz - L / 2], [dw, dh, 4], group));
     } else {
-      out.push(carve('box', `${name} rear doorway`, [cx - L / 2, baseY + dh / 2, cz], [4, dh, dw], group));
+      out.push(carve('box', `${name} west doorway`, [cx - L / 2, baseY + dh / 2, cz], [4, dh, dw], group));
+    }
+  }
+  if (doorLeft) {
+    if (!rotated) {
+      out.push(carve('box', `${name} west doorway`, [cx - W / 2, baseY + dh / 2, cz], [4, dh, dw], group));
+    } else {
+      out.push(carve('box', `${name} front doorway`, [cx, baseY + dh / 2, cz + W / 2], [dw, dh, 4], group));
+    }
+  }
+  if (doorRight) {
+    if (!rotated) {
+      out.push(carve('box', `${name} east doorway`, [cx + W / 2, baseY + dh / 2, cz], [4, dh, dw], group));
+    } else {
+      out.push(carve('box', `${name} rear doorway`, [cx, baseY + dh / 2, cz - W / 2], [dw, dh, 4], group));
     }
   }
 
   // Post-and-beam timber framing, shoji screens & optional engawa veranda
   out.push(eaFacade(`${name} timber facade`, [cx, baseY, cz], {
     span: W, length: L, wallHeight: H, veranda, plinth,
-    skipCenterFront, skipCenterBack, sides, paletteId: palId,
+    skipCenterFront: skFront, skipCenterBack: skBack,
+    skipCenterLeft: skLeft, skipCenterRight: skRight,
+    skipRanges, sides, paletteId: palId,
   }, group, { rotation: rot }));
 
   // Sweeping concave curved-eave roof seated flush on wall top!
@@ -142,6 +162,22 @@ function addHall(out, {
     eaveOverhang: eave, roofStyle, gableEnds, sorin, sorinHeight,
     lanterns: true, paletteId: palId,
   }, 'Roof', { rotation: rot }));
+}
+
+// Stepped stone approach staircase climbing 1 block per step from y=startY up to y=topY on a +z/-z/+x/-x face
+function addSteps(out, name, mat, cx, zFace, topY, width, dir = '+z', group = 'Foundation', startY = 0) {
+  const h = Math.round(topY);
+  const s0 = Math.round(startY);
+  if (h - s0 < 2) return;
+  const w = Math.max(3, odd(width, 3));
+  const sign = (dir === '-z' || dir === '-x') ? -1 : 1;
+  const alongX = dir === '+x' || dir === '-x';
+  for (let step = s0 + 1; step < h; step++) {
+    const dist = h - step; // step=h-1 is closest to face (dist=1), step=s0+1 is farthest
+    const pos = alongX ? [cx + sign * (dist - 0.5), step / 2, zFace] : [cx, step / 2, zFace + sign * (dist - 0.5)];
+    const scl = alongX ? [1.2, step, w] : [w, step, 1.2];
+    out.push(box(`${name} step ${step}`, mat, pos, scl, group));
+  }
 }
 
 // Helper: stepped battered ishigaki stone terrace base
@@ -377,14 +413,16 @@ function buildProceduralEastAsianEstate(sz, m, palId = 'kyoto-crimson', opts = {
     addHall(out, {
       name: 'North main hall', cx: 0, cz: -courtZ, baseY: baseH, w: mainW + 2, l: mainL, h: H + 1, rise: R,
       m, palId, group: 'Main Hall', roofStyle: 'irimoya', eave: 3, veranda: true, plinth: false,
-      rotY: 90, doorFront: false, skipCenterFront: false,
+      rotY: 90, doorFront: false, doorLeft: true, doorRight: true,
+      skipCenterFront: false, skipCenterLeft: true, skipCenterRight: true,
     });
     for (const s of [-1, 1]) {
       const lbl = s < 0 ? 'West Wing' : 'East Wing';
       addHall(out, {
         name: lbl, cx: s * sideX, cz: 0, baseY: baseH, w: wingW, l: wingL, h: wingH, rise: wingR,
         m, palId, group: lbl, roofStyle: 'gable', eave: 2, veranda: false, plinth: false,
-        doorFront: false, skipCenterFront: false,
+        doorFront: false, doorLeft: s > 0, doorRight: s < 0,
+        skipCenterFront: false, skipCenterLeft: s > 0, skipCenterRight: s < 0,
       });
     }
     // South entry gate pavilion with carved courtyard passage
@@ -398,20 +436,23 @@ function buildProceduralEastAsianEstate(sz, m, palId = 'kyoto-crimson', opts = {
     features.push('4-wing Siheyuan courtyard', 'South gate pavilion', 'North veranda main hall');
   } else if (plan === 'l-shoin') {
     // Classic Japanese L-Shoin garden villa with corner viewing pavilion
+    const wx = mirror * (mainW / 2 + wingL / 2 - 1);
+    const wz = Math.round(-L * 0.2);
     addIshigakiBase(out, 'Main wing foundation', 0, 0, mainW + 4, L + 4, baseH, m, 'Foundation');
     addHall(out, {
       name: 'Shoin main residence', cx: 0, cz: 0, baseY: baseH, w: mainW, l: L, h: H, rise: R,
       m, palId, group: 'Main Residence', roofStyle: 'irimoya', eave: 3, veranda: true, plinth: false,
       doorFront: true, skipCenterFront: true,
+      skipRanges: { [mirror > 0 ? 'right' : 'left']: [[wz - wingW / 2 - 0.5, wz + wingW / 2 + 0.5]] },
     });
-    const wx = mirror * (mainW / 2 + wingL / 2 - 1);
-    const wz = Math.round(-L * 0.2);
     addIshigakiBase(out, 'Garden wing foundation', wx, wz, wingL + 2, wingW + 2, baseH, m, 'Foundation');
     addHall(out, {
       name: 'Garden guest wing', cx: wx, cz: wz, baseY: baseH, w: wingW, l: wingL, h: wingH, rise: wingR,
       m, palId, group: 'Garden Wing', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
-      rotY: 90, doorFront: false, skipCenterFront: false,
+      rotY: 90, doorFront: mirror < 0, doorBack: mirror > 0, doorLeft: true,
+      skipCenterFront: mirror < 0, skipCenterBack: mirror > 0, skipCenterLeft: true,
     });
+    out.push(carve('box', 'Shoin-to-wing doorway', [mirror * (mainW / 2), baseH + 2, wz], [5, 4, Math.max(3, wingW - 3)], 'Garden Wing'));
     const pavX = mirror * (mainW / 2 + wingL - 2);
     const pavZ = Math.round(L * 0.25);
     addHall(out, {
@@ -421,14 +462,15 @@ function buildProceduralEastAsianEstate(sz, m, palId = 'kyoto-crimson', opts = {
     });
     features.push('L-Shoin estate wing', 'Wrap-around engawa', 'Tea garden pavilion');
   } else if (plan === 'u-pavilion') {
-    const spanW = odd(Math.max(15, Math.round(W * 1.15)), 15);
+    const spanW = odd(Math.max(wingW * 2 + 7, Math.round(W * 1.15)), 15);
     const sideX = spanW / 2 - wingW / 2 + 1;
     const rearZ = -Math.round(wingL * 0.36);
     addIshigakiBase(out, 'Estate forecourt terrace', 0, 0, spanW + 4, wingL + mainL, baseH, m, 'Foundation');
     addHall(out, {
       name: 'Central reception hall', cx: 0, cz: rearZ, baseY: baseH, w: mainL, l: spanW, h: H + 1, rise: R,
       m, palId, group: 'Main Hall', roofStyle: 'irimoya', eave: 3, veranda: true, plinth: false,
-      rotY: 90, doorFront: false, skipCenterFront: false,
+      rotY: 90, doorFront: false, doorLeft: true, doorRight: true,
+      skipCenterFront: false, skipCenterLeft: true, skipCenterRight: true,
     });
     for (const s of [-1, 1]) {
       const lbl = s < 0 ? 'West Pavilion Wing' : 'East Pavilion Wing';
@@ -450,41 +492,47 @@ function buildProceduralEastAsianEstate(sz, m, palId = 'kyoto-crimson', opts = {
     addHall(out, {
       name: 'Central banquet hall', cx: 0, cz: 0, baseY: baseH, w: mainL, l: bridgeL, h: H + 1, rise: R,
       m, palId, group: 'Banquet Hall', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
-      rotY: 90, doorFront: false, skipCenterFront: false,
+      rotY: 90, doorFront: true, doorBack: true, doorLeft: true, doorRight: true,
+      skipCenterFront: true, skipCenterBack: true, skipCenterLeft: true, skipCenterRight: true,
     });
     for (const s of [-1, 1]) {
       const lbl = s < 0 ? 'West Residence' : 'East Residence';
       addHall(out, {
         name: lbl, cx: s * sideX, cz: 0, baseY: baseH, w: wingW, l: L, h: wingH, rise: wingR,
         m, palId, group: lbl, roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
-        doorFront: true, skipCenterFront: true,
+        doorFront: true, doorLeft: s > 0, doorRight: s < 0,
+        skipCenterFront: true, skipCenterLeft: s > 0, skipCenterRight: s < 0,
       });
+      out.push(carve('box', `${lbl} banquet passage`, [s * (bridgeL / 2), baseH + 2, 0], [5, 4, 3], lbl));
     }
     features.push('H-Plan grand compound', 'Central banquet hall', 'Twin residence wings');
   } else {
     // Asymmetric stepped cliffside mountain villa with 2-tier watch pavilion!
     const lowBase = 1, hiBase = 3;
+    const ux = mirror * (mainW / 2 + 2);
+    const uz = -Math.round(L * 0.22);
+    const tx = ux + mirror * Math.round(wingL * 0.35);
+    const tz = uz + Math.round(wingW * 0.55);
     addIshigakiBase(out, 'Lower hillside terrace', -mirror * 3, 2, mainW + 4, L + 2, lowBase, m, 'Foundation');
-    addIshigakiBase(out, 'Upper cliff terrace', mirror * (mainW / 2 + 2), -Math.round(L * 0.22), wingL + 4, wingW + 4, hiBase, m, 'Foundation');
+    addIshigakiBase(out, 'Upper cliff terrace', ux, uz, wingL + 4, wingW + 4, hiBase, m, 'Foundation');
+    addIshigakiBase(out, 'Viewing tower cliff base', tx, tz, 9, 9, hiBase, m, 'Foundation');
+    addSteps(out, 'Upper cliff approach', 'stone_bricks', ux, uz + (wingW + 4) / 2, hiBase, 5, '+z', 'Foundation');
+    addSteps(out, 'Tower cliff steps', 'stone_bricks', tx, tz + 4.5, hiBase, 3, '+z', 'Foundation');
     addHall(out, {
       name: 'Lower cedar hall', cx: -mirror * 3, cz: 2, baseY: lowBase, w: mainW, l: L, h: H, rise: R,
       m, palId, group: 'Lower Hall', roofStyle: 'irimoya', eave: 3, veranda: true, plinth: false,
       doorFront: true, skipCenterFront: true,
     });
-    const ux = mirror * (mainW / 2 + 2);
-    const uz = -Math.round(L * 0.22);
     addHall(out, {
       name: 'Upper cliff pavilion', cx: ux, cz: uz, baseY: hiBase, w: wingW, l: wingL, h: H, rise: R,
       m, palId, group: 'Upper Pavilion', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
-      rotY: 90, doorFront: false, skipCenterFront: false,
+      rotY: 90, doorFront: false, doorLeft: true, skipCenterFront: false, skipCenterLeft: true,
     });
     // Tall 2-story corner moon-viewing tower!
-    const tx = ux + mirror * Math.round(wingL * 0.35);
-    const tz = uz + Math.round(wingW * 0.55);
     addHall(out, {
       name: 'Moon-viewing tower', cx: tx, cz: tz, baseY: hiBase, w: 7, l: 7, h: H + 3, rise: Math.max(5, wingR),
       m, palId, group: 'Viewing Tower', roofStyle: 'pagoda', eave: 3, veranda: false, plinth: false,
-      doorFront: false, skipCenterFront: false, sorin: true, sorinHeight: 4,
+      doorFront: true, skipCenterFront: true, sorin: true, sorinHeight: 4,
     });
     features.push('Stepped mountain terraces', 'Moon-viewing tower', 'Asymmetric hillside wings');
   }
@@ -614,15 +662,17 @@ function buildImperialCitadel(sz, m, palId = 'kyoto-crimson') {
   const hallL = odd(Math.max(15, Math.round(L * 0.68)), 15);
   const out = [];
 
-  // Monumental 3-tier imperial palace stone terrace
+  // Monumental 3-tier imperial palace stone terrace + grand front imperial approach staircase
   addIshigakiBase(out, 'Imperial palace terrace', 0, 0, W, L, baseH, m, 'Base Terrace');
+  addSteps(out, 'Imperial approach', 'stone_bricks', 0, L / 2, baseH, 7, '+z', 'Base Terrace');
 
   // Double-eave Imperial Hall of Supreme Harmony rising from the terrace
   addHall(out, {
     name: 'Imperial throne hall lower', cx: 0, cz: 0, baseY: baseH, w: hallW, l: hallL, h: lowerH,
     rise: Math.max(4, Math.round(R * 0.58)), m, palId, group: 'Throne Hall',
     roofStyle: 'irimoya', eave: 4, veranda: true, plinth: false,
-    doorFront: true, doorBack: true, skipCenterFront: true, skipCenterBack: true,
+    doorFront: true, doorBack: true, doorLeft: true, doorRight: true,
+    skipCenterFront: true, skipCenterBack: true, skipCenterLeft: true, skipCenterRight: true,
   });
   addHall(out, {
     name: 'Imperial throne hall crown', cx: 0, cz: 0, baseY: baseH + lowerH,
@@ -639,7 +689,9 @@ function buildImperialCitadel(sz, m, palId = 'kyoto-crimson') {
       cx: sx * (W / 2 - pavW / 2), cz: szSide * (L / 2 - pavW / 2),
       baseY: baseH, w: pavW, l: pavW, h: Math.max(5, lowerH), rise: Math.max(4, Math.round(R * 0.55)),
       m, palId, group: 'Corner Pavilions', roofStyle: 'pagoda', eave: 3, veranda: false, plinth: false,
-      doorFront: false, skipCenterFront: false, sorin: true, sorinHeight: 4,
+      doorFront: szSide < 0, doorBack: szSide > 0,
+      skipCenterFront: szSide < 0, skipCenterBack: szSide > 0,
+      sorin: true, sorinHeight: 4,
     });
   }
 
@@ -672,6 +724,7 @@ function buildTeahouseTavern(sz, m, palId = 'kyoto-crimson') {
     name: 'Teahouse dining hall', cx: 0, cz: 0, baseY: 1, w: W, l: L, h: gH, rise: 3,
     m, palId, group: 'Teahouse Hall', roofStyle: 'irimoya', eave: 3, veranda: true, plinth: false,
     doorFront: true, skipCenterFront: true,
+    skipRanges: { left: [[annexZ - annexW / 2 - 0.5, annexZ + annexW / 2 + 0.5]] },
   });
   // Upper lantern-lit lantern guest loft with sweeping irimoya roof
   addHall(out, {
@@ -679,12 +732,13 @@ function buildTeahouseTavern(sz, m, palId = 'kyoto-crimson') {
     h: uH, rise: R, m, palId, group: 'Upper Loft', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
     doorFront: false, skipCenterFront: false,
   });
-  // Cozy side noodle-kitchen & tea-storage annex
+  // Cozy side noodle-kitchen & tea-storage annex with direct entry & dining-hall passage
   addHall(out, {
     name: 'Tea kitchen annex', cx: annexX, cz: annexZ, baseY: 1, w: annexW, l: annexL, h: gH + 1, rise: Math.max(4, Math.round(R * 0.65)),
     m, palId, group: 'Kitchen Annex', roofStyle: 'gable', eave: 2, veranda: false, plinth: false,
-    rotY: 90, doorFront: false, skipCenterFront: false,
+    rotY: 90, doorFront: true, doorLeft: true, skipCenterFront: true, skipCenterLeft: true,
   });
+  out.push(carve('box', 'Teahouse-to-kitchen passage', [-W / 2, 1 + Math.min(4, gH - 1) / 2, annexZ], [5, Math.min(4, gH - 1), Math.max(3, annexW - 2)], 'Kitchen Annex'));
   // Warm stone hearth chimney
   const chimH = H + R + 3;
   out.push(box('Teahouse hearth stack', 'stone_bricks', [W / 2 - 0.5, 1 + chimH / 2, -L * 0.18], [2.5, chimH, 2.5], 'Details'));
@@ -724,7 +778,7 @@ function buildRiversideRyokan(sz, m, palId = 'kyoto-crimson') {
     addHall(out, {
       name: `${lbl} lower`, cx: s * wingX, cz: 0, baseY: 1, w: wingW, l: L, h: gH, rise: 3,
       m, palId, group: lbl, roofStyle: 'irimoya', eave: 2, veranda: false, plinth: false,
-      doorFront: s < 0, skipCenterFront: s < 0,
+      doorFront: true, skipCenterFront: true,
     });
     addHall(out, {
       name: `${lbl} upper`, cx: s * wingX, cz: 0, baseY: 1 + gH, w: wingW, l: L, h: uH, rise: R,
@@ -736,10 +790,11 @@ function buildRiversideRyokan(sz, m, palId = 'kyoto-crimson') {
   // Steaming Onsen bath pavilion turret in the back corner
   const bathX = wingX + wingW / 2 + 1;
   const bathZ = -L / 2 + 2;
+  addIshigakiBase(out, 'Onsen pavilion base', bathX, bathZ, 9, 9, 1, m, 'Foundation');
   addHall(out, {
     name: 'Onsen bath pavilion', cx: bathX, cz: bathZ, baseY: 1, w: 7, l: 7, h: H + 2, rise: Math.max(4, Math.round(R * 0.72)),
     m, palId, group: 'Onsen Pavilion', roofStyle: 'pagoda', eave: 3, veranda: false, plinth: true,
-    doorFront: false, skipCenterFront: false, sorin: true, sorinHeight: 4,
+    doorFront: true, skipCenterFront: true, sorin: true, sorinHeight: 4,
   });
 
   return out;
@@ -820,6 +875,13 @@ function buildDrumBellTower(sz, m, palId = 'kyoto-crimson') {
   const archH = Math.max(4, baseH - 2);
   out.push(carve('vault', 'North-South city arch', [0, archH / 2, 0], [archW, archH, baseL + 6], 'Stone Base'));
   out.push(carve('vault', 'East-West city arch', [0, archH / 2, 0], [archW, archH, baseW + 6], 'Stone Base', { rotation: [0, 90, 0] }));
+  // Twin ceremonial flanking staircases climbing either side of the South arch up to the drum chamber terrace
+  const stairX = Math.max(Math.ceil(archW / 2) + 2, Math.floor(baseW / 2) - 1);
+  const landFrontZ = baseL / 2 + 3;
+  out.push(box('Drumtower stair terrace bridge', 'stone_bricks', [0, baseH - 0.5, baseL / 2 + 1.5], [stairX * 2 + 3, 1, 3], 'Stone Base'));
+  for (const s of [-1, 1]) {
+    addSteps(out, s < 0 ? 'West drumtower stair' : 'East drumtower stair', 'stone_bricks', s * stairX, landFrontZ, baseH, 3, '+z', 'Stone Base');
+  }
 
   // Lower crimson Drum Chamber with wrap-around balcony veranda + curved skirt roof
   addHall(out, {
@@ -855,6 +917,13 @@ function buildTeaGuildhall(sz, m, palId = 'kyoto-crimson') {
   const pavW = odd(Math.max(7, Math.round(W * 0.28)), 7);
   const pavL = odd(Math.max(L + 2, Math.round(L * 1.18)), L + 2);
   const pavX = W / 2 - pavW / 2 + 1;
+  const archOff = Math.max(4, Math.round((W - pavW) * 0.22));
+  const hallSkipX = [
+    [-W / 2 - 1, -pavX + pavW / 2 + 1],
+    [-archOff - 2, -archOff + 2],
+    [archOff - 2, archOff + 2],
+    [pavX - pavW / 2 - 1, W / 2 + 1],
+  ];
   const out = [];
 
   addIshigakiBase(out, 'Guildhall civic terrace', 0, 0, W + 4, pavL + 4, 1, m, 'Foundation');
@@ -863,10 +932,13 @@ function buildTeaGuildhall(sz, m, palId = 'kyoto-crimson') {
   addHall(out, {
     name: 'Central guild hall', cx: 0, cz: 0, baseY: 1, w: L, l: W, h: H, rise: R,
     m, palId, group: 'Guildhall', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
-    rotY: 90, doorFront: false, skipCenterFront: false,
+    rotY: 90, doorFront: false, doorLeft: true, doorRight: true,
+    skipCenterFront: false, skipCenterLeft: true, skipCenterRight: true,
+    sides: { front: false, back: false, left: true, right: true },
+    skipRanges: { left: hallSkipX, right: hallSkipX },
   });
   for (const s of [-1, 1]) {
-    const ax = s * Math.max(4, Math.round((W - pavW) * 0.22));
+    const ax = s * archOff;
     out.push(carve('vault', s < 0 ? 'West market arch' : 'East market arch', [ax, 1 + loggiaH / 2, L / 2], [3, loggiaH, 5], 'Market Loggia'));
     out.push(carve('vault', s < 0 ? 'West rear arch' : 'East rear arch', [ax, 1 + loggiaH / 2, -L / 2], [3, loggiaH, 5], 'Market Loggia'));
   }
@@ -878,7 +950,9 @@ function buildTeaGuildhall(sz, m, palId = 'kyoto-crimson') {
       name: lbl, cx: s * pavX, cz: 0, baseY: 1, w: pavW, l: pavL, h: H + 1, rise: R,
       m, palId, group: 'Pavilions', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
       doorFront: true, skipCenterFront: true,
+      skipRanges: { [s < 0 ? 'right' : 'left']: [[-L / 2 + 1.5, L / 2 - 1.5]] },
     });
+    out.push(carve('box', `${lbl} hall passage`, [s * (pavX - pavW / 2), 1 + loggiaH / 2, 0], [5, loggiaH, Math.max(3, L - 4)], 'Pavilions'));
   }
 
   // Ceremonial Guild Entrance Torii in front of the central hall
@@ -904,6 +978,7 @@ function buildScrollArchive(sz, m, palId = 'kyoto-crimson') {
   const out = [];
 
   addIshigakiBase(out, 'Archive scholar terrace', 0, 0, W + 6, L + 6, baseH, m, 'Foundation');
+  addSteps(out, 'Archive approach', 'stone_bricks', 0, (L + 6) / 2, baseH, 5, '+z', 'Foundation');
 
   // Double-eave Reading & Scroll Archive Hall with wrap-around engawa cloister veranda
   addHall(out, {
@@ -911,6 +986,7 @@ function buildScrollArchive(sz, m, palId = 'kyoto-crimson') {
     rise: Math.max(4, Math.round(R * 0.55)), m, palId, group: 'Reading Hall',
     roofStyle: 'irimoya', eave: 4, veranda: true, plinth: false,
     doorFront: true, doorBack: true, skipCenterFront: true, skipCenterBack: true,
+    skipRanges: { left: [[-alcW / 2 - 1, alcW / 2 + 1]], right: [[-alcW / 2 - 1, alcW / 2 + 1]] },
   });
   addHall(out, {
     name: 'Upper scroll vault', cx: 0, cz: 0, baseY: baseH + gH,
@@ -919,14 +995,16 @@ function buildScrollArchive(sz, m, palId = 'kyoto-crimson') {
     doorFront: false, skipCenterFront: false,
   });
 
-  // Twin side Calligraphy & Map Study Alcoves
+  // Twin side Calligraphy & Map Study Alcoves connected straight into the lower reading hall
   for (const s of [-1, 1]) {
     const lbl = s < 0 ? 'West Study Alcove' : 'East Study Alcove';
     addHall(out, {
       name: lbl, cx: s * alcX, cz: 0, baseY: baseH, w: alcW, l: alcD, h: gH + 1, rise: Math.max(4, Math.round(R * 0.58)),
       m, palId, group: 'Study Alcoves', roofStyle: 'gable', eave: 2, veranda: false, plinth: false,
       rotY: 90, doorFront: false, skipCenterFront: false,
+      sides: { front: s > 0, back: s < 0, left: true, right: true },
     });
+    out.push(carve('box', `${lbl} reading passage`, [s * (W / 2), baseH + Math.min(4, gH - 1) / 2, 0], [5, Math.min(4, gH - 1), Math.max(3, alcW - 2)], 'Study Alcoves'));
   }
 
   out.push(eaTorii('Academy ceremonial gate', [0, 0, L / 2 + 6], {
@@ -1072,6 +1150,7 @@ function buildAstralMonasteryFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
 
   out.push(cyl('Observatory stone base', 'stone_bricks', [drumX, baseH / 2, drumZ], [drumD + 3, baseH, drumD + 3], 'Foundation'));
   addIshigakiBase(out, 'Monastery terrace', hallX, hallZ, hallLen + 4, hallSpan + 4, baseH, m, 'Foundation');
+  addSteps(out, 'Monastery approach', 'stone_bricks', hallX, hallZ + (hallSpan + 4) / 2, baseH, 5, '+z', 'Foundation');
 
   // Cylindrical Star-Gazing Observatory Tower with flying mid-eave & hollow celestial dome!
   out.push(tube('Astral drum tower', m.wall, [drumX, baseH + drumH / 2, drumZ], [drumD, drumH, drumD], 1.5, 'Observatory'));
@@ -1087,9 +1166,16 @@ function buildAstralMonasteryFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
   addHall(out, {
     name: 'Zen monastery wing', cx: hallX, cz: hallZ, baseY: baseH, w: hallSpan, l: hallLen, h: H, rise: R,
     m, palId, group: 'Monastery Hall', roofStyle: 'irimoya', eave: 3, veranda: true, plinth: false,
-    rotY: 90, doorFront: false, skipCenterFront: false,
+    rotY: 90, doorFront: false, doorLeft: true, skipCenterFront: false, skipCenterLeft: true,
+    sides: { front: mirror < 0, back: mirror > 0, left: true, right: true },
+    skipRanges: { [mirror > 0 ? 'front' : 'back']: [[-hallSpan / 2, hallSpan / 2]] },
   });
-  out.push(carve('box', 'Hall-to-observatory passage', [drumX - mirror * (drumD / 2), baseH + H * 0.45, hallZ], [5, Math.max(4, Math.round(H * 0.68)), Math.max(3, hallSpan - 4)], 'Monastery Hall'));
+  // Keep observatory drum interior clear and connect it flush at floor level to the Zen hall
+  out.push(carve('cylinder', 'Observatory drum interior clearing', [drumX, baseH + drumH / 2, drumZ], [Math.max(3, drumD - 3.2), drumH - 1, Math.max(3, drumD - 3.2)], 'Observatory'));
+  const passH = Math.max(4, Math.min(H - 1, Math.round(H * 0.65)));
+  const joinX = (hallX + mirror * (hallLen / 2 - 1.5) + drumX) / 2;
+  const joinW = Math.max(5, Math.abs(drumX - (hallX + mirror * (hallLen / 2 - 1.5))) + 3);
+  out.push(carve('box', 'Hall-to-observatory passage', [joinX, baseH + passH / 2, (drumZ + hallZ) / 2], [joinW, passH, Math.max(3, Math.min(hallSpan - 4, drumD - 4))], 'Monastery Hall'));
   out.push(eaTorii('Monastery astral torii', [hallX, 0, hallZ + hallSpan / 2 + 5], {
     portalWidth: 7, portalHeight: 8, paletteId: palId,
   }, 'Torii Gate'));
@@ -1108,6 +1194,13 @@ function buildMarketDrumtowerFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
   const pavL = odd(Math.max(L + 2, Math.round(L * 1.18)), L + 2);
   const pavX = W / 2 - pavW / 2 + 1;
   const towW = odd(Math.max(7, Math.round(L * 0.62)), 7);
+  const archOff = Math.max(4, Math.round((W - pavW) * 0.24));
+  const hallSkipX = [
+    [-W / 2 - 1, -pavX + pavW / 2 + 1],
+    [-archOff - 2, -archOff + 2],
+    [archOff - 2, archOff + 2],
+    [pavX - pavW / 2 - 1, W / 2 + 1],
+  ];
   const out = [];
   const features = ['Arched bazaar loggia', 'Soaring central drumtower', 'Twin trading pavilions', 'Double flying eaves'];
 
@@ -1117,10 +1210,13 @@ function buildMarketDrumtowerFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
   addHall(out, {
     name: 'Bazaar main hall', cx: 0, cz: 0, baseY: 1, w: L, l: W, h: H, rise: Math.max(5, R - 1),
     m, palId, group: 'Market Hall', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
-    rotY: 90, doorFront: false, skipCenterFront: false,
+    rotY: 90, doorFront: false, doorLeft: true, doorRight: true,
+    skipCenterFront: false, skipCenterLeft: true, skipCenterRight: true,
+    sides: { front: false, back: false, left: true, right: true },
+    skipRanges: { left: hallSkipX, right: hallSkipX },
   });
   for (const s of [-1, 1]) {
-    const ax = s * Math.max(4, Math.round((W - pavW) * 0.24));
+    const ax = s * archOff;
     out.push(carve('vault', s < 0 ? 'West bazaar arch' : 'East bazaar arch', [ax, 1 + loggiaH / 2, L / 2], [3, loggiaH, 5], 'Market Loggia'));
     out.push(carve('vault', s < 0 ? 'West rear bazaar arch' : 'East rear bazaar arch', [ax, 1 + loggiaH / 2, -L / 2], [3, loggiaH, 5], 'Market Loggia'));
   }
@@ -1132,7 +1228,9 @@ function buildMarketDrumtowerFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
       name: lbl, cx: s * pavX, cz: 0, baseY: 1, w: pavW, l: pavL, h: H + 1, rise: R,
       m, palId, group: 'Pavilions', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
       doorFront: true, skipCenterFront: true,
+      skipRanges: { [s < 0 ? 'right' : 'left']: [[-L / 2 + 1.5, L / 2 - 1.5]] },
     });
+    out.push(carve('box', `${lbl} bazaar passage`, [s * (pavX - pavW / 2), 1 + loggiaH / 2, 0], [5, loggiaH, Math.max(3, L - 4)], 'Pavilions'));
   }
 
   // Soaring 2-tier crimson Drumtower rising straight out of the center!
@@ -1168,18 +1266,21 @@ function buildCanalWatergateFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
   const out = [];
   const features = ['Vaulted canal watergate', 'Covered curved bridge hall', 'Twin yagura towers', 'Ishigaki curtain stubs'];
 
-  // Battered stone bridge piers & central vaulted waterway bridge!
+  // Battered stone bridge piers with approach staircases & central vaulted waterway bridge!
   for (const s of [-1, 1]) {
-    addIshigakiBase(out, s < 0 ? 'West water pier' : 'East water pier', s * towX, 0, towW + 2, L + 2, archH + 1, m, 'Bridge Piers');
+    const lbl = s < 0 ? 'West' : 'East';
+    addIshigakiBase(out, `${lbl} water pier`, s * towX, 0, towW + 2, L + 2, archH + 1, m, 'Bridge Piers');
+    addSteps(out, `${lbl} pier stair`, 'stone_bricks', s * towX, (L + 2) / 2, archH + 1, 3, '+z', 'Bridge Piers');
   }
   out.push(box('Watergate stone bridge', 'stone_bricks', [0, (archH + 2) / 2, 0], [bridgeSpan, archH + 2, L], 'Watergate'));
   out.push(carve('vault', 'Vaulted canal passage', [0, archH / 2, 0], [archW, archH, L + 6], 'Watergate'));
 
-  // Covered curved-eave guard pavilion spanning above the canal archway!
+  // Covered curved-eave guard pavilion spanning above the canal archway (connected to both Yagura towers)!
   addHall(out, {
     name: 'Covered bridge guard hall', cx: 0, cz: 0, baseY: archH + 2, w: L, l: bridgeSpan, h: guardH, rise: R,
     m, palId, group: 'Watergate', roofStyle: 'irimoya', eave: 3, veranda: false, plinth: false,
     rotY: 90, doorFront: false, skipCenterFront: false,
+    sides: { front: false, back: false, left: true, right: true },
   });
 
   // Twin flanking 2-tier Yagura Gatehouse Watchtowers + curtain wall stubs!
@@ -1188,8 +1289,10 @@ function buildCanalWatergateFusion(sz, m, palId = 'kyoto-crimson', opts = {}) {
     addHall(out, {
       name: `${lbl} lower`, cx: s * towX, cz: 0, baseY: archH + 1, w: towW, l: towW, h: guardH, rise: 4,
       m, palId, group: 'Yagura Towers', roofStyle: 'pagoda', eave: 3, veranda: false, plinth: false,
-      doorFront: false, skipCenterFront: false,
+      doorFront: true, skipCenterFront: true,
+      sides: { front: true, back: true, left: s < 0, right: s > 0 },
     });
+    out.push(carve('box', `${lbl} bridge passage`, [s * (towX - towW / 2), archH + 2 + Math.min(4, guardH - 1) / 2, 0], [6, Math.min(4, guardH - 1), 3], 'Yagura Towers'));
     addHall(out, {
       name: `${lbl} crown`, cx: s * towX, cz: 0, baseY: archH + 1 + guardH + 1,
       w: odd(Math.max(5, towW - 2), 5), l: odd(Math.max(5, towW - 2), 5), h: 5, rise: Math.max(5, R),

@@ -341,8 +341,10 @@ function buildWallVolume(cfg, pal) {
     };
 
     // 1. Stepped foundation plinth along base (y = 0..1)
+    const centerUPlinth = Math.floor(faceLen / 2);
     if (cfg.plinth !== false) {
       for (let u = 1; u < faceLen - 1; u++) {
+        if (skipCenter && Math.abs(u - centerUPlinth) <= 1) continue;
         setF(u, 0, 0, mc(pal.trimBlock));
         setF(u, 0, 1, stair(pal.trimStairs, towardWall, 'bottom'));
       }

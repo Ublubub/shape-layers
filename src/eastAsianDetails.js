@@ -564,6 +564,17 @@ export function buildEastAsianFacade(rawCfg = {}) {
   const sides = { front: true, back: true, left: true, right: true, ...(rawCfg.sides || {}) };
   const skipCenterFront = !!rawCfg.skipCenterFront;
   const skipCenterBack = !!rawCfg.skipCenterBack;
+  const skipCenterLeft = !!rawCfg.skipCenterLeft;
+  const skipCenterRight = !!rawCfg.skipCenterRight;
+  const skipRanges = rawCfg.skipRanges || {};
+  const inSkipRange = (sideKey, offset) => {
+    const list = skipRanges[sideKey];
+    if (!Array.isArray(list)) return false;
+    for (const r of list) {
+      if (Array.isArray(r) && offset >= r[0] && offset <= r[1]) return true;
+    }
+    return false;
+  };
   const ishigakiPlinth = !!rawCfg.plinth;
 
   const [W, H, D] = eastAsianFrameSize(rawCfg);
@@ -586,17 +597,24 @@ export function buildEastAsianFacade(rawCfg = {}) {
   if (veranda) {
     const vx0 = x0 - 2, vx1 = x1 + 2;
     const vz0 = z0 - 2, vz1 = z1 + 2;
+    const hasExplicitSkip = skipCenterFront || skipCenterBack || skipCenterLeft || skipCenterRight;
     for (let x = vx0; x <= vx1; x++) {
       for (let z = vz0; z <= vz1; z++) {
         const insideBuilding = x >= x0 && x <= x1 && z >= z0 && z <= z1;
         if (insideBuilding) continue;
+        // Skip veranda deck/railings inside side-join skipRanges so adjoining wings connect seamlessly
+        if ((z > z1 && inSkipRange('front', x - cx)) || (z < z0 && inSkipRange('back', x - cx))
+          || (x < x0 && inSkipRange('left', z - cz)) || (x > x1 && inSkipRange('right', z - cz))) continue;
         // Raised stone footing + timber veranda plank deck
         set(x, 0, z, mc(pal.beamPlanks));
         const onRim = x === vx0 || x === vx1 || z === vz0 || z === vz1;
         const onCorner = (x === vx0 || x === vx1) && (z === vz0 || z === vz1);
-        const frontStepGap = z === vz1 && Math.abs(x - cx) <= 1;
+        const frontStepGap = (skipCenterFront || !hasExplicitSkip) && z === vz1 && Math.abs(x - cx) <= 1;
         const backStepGap = skipCenterBack && z === vz0 && Math.abs(x - cx) <= 1;
-        if (onRim && !frontStepGap && !backStepGap) {
+        const leftStepGap = skipCenterLeft && x === vx0 && Math.abs(z - cz) <= 1;
+        const rightStepGap = skipCenterRight && x === vx1 && Math.abs(z - cz) <= 1;
+        const anyGap = frontStepGap || backStepGap || leftStepGap || rightStepGap;
+        if (onRim && !anyGap) {
           if (onCorner) {
             // Corner vermilion veranda posts + glowing lantern caps!
             set(x, 1, z, logAxis(pal.pillarLog, 'y'));
@@ -605,26 +623,27 @@ export function buildEastAsianFacade(rawCfg = {}) {
             set(x, 1, z, mc(pal.pillarFence));
           }
         }
-        // Entry stone steps at front center
-        if (frontStepGap && z === vz1) {
-          set(x, 0, z + 1, stair(pal.stoneStairs, 'north', 'bottom'));
-        }
+        // Entry stone steps on every open doorway side
+        if (frontStepGap) set(x, 0, z + 1, stair(pal.stoneStairs, 'north', 'bottom'));
+        if (backStepGap) set(x, 0, z - 1, stair(pal.stoneStairs, 'south', 'bottom'));
+        if (leftStepGap) set(x - 1, 0, z, stair(pal.stoneStairs, 'east', 'bottom'));
+        if (rightStepGap) set(x + 1, 0, z, stair(pal.stoneStairs, 'west', 'bottom'));
       }
     }
   } else if (ishigakiPlinth) {
-    // Sloped stone foundation skirt wrapping wall perimeter
+    // Sloped stone foundation skirt wrapping wall perimeter (skip doorway openings)
     for (let x = x0 - 1; x <= x1 + 1; x++) {
-      if (!(skipCenterFront && Math.abs(x - cx) <= 2)) set(x, 0, z1 + 1, stair(pal.stoneStairs, 'north', 'bottom'));
-      if (!(skipCenterBack && Math.abs(x - cx) <= 2)) set(x, 0, z0 - 1, stair(pal.stoneStairs, 'south', 'bottom'));
+      if (!(skipCenterFront && Math.abs(x - cx) <= 2) && !inSkipRange('front', x - cx)) set(x, 0, z1 + 1, stair(pal.stoneStairs, 'north', 'bottom'));
+      if (!(skipCenterBack && Math.abs(x - cx) <= 2) && !inSkipRange('back', x - cx)) set(x, 0, z0 - 1, stair(pal.stoneStairs, 'south', 'bottom'));
     }
     for (let z = z0; z <= z1; z++) {
-      set(x0 - 1, 0, z, stair(pal.stoneStairs, 'east', 'bottom'));
-      set(x1 + 1, 0, z, stair(pal.stoneStairs, 'west', 'bottom'));
+      if (!(skipCenterLeft && Math.abs(z - cz) <= 2) && !inSkipRange('left', z - cz)) set(x0 - 1, 0, z, stair(pal.stoneStairs, 'east', 'bottom'));
+      if (!(skipCenterRight && Math.abs(z - cz) <= 2) && !inSkipRange('right', z - cz)) set(x1 + 1, 0, z, stair(pal.stoneStairs, 'west', 'bottom'));
     }
   }
 
   // 2. Exposed Post-and-Beam Timber Columns + Horizontal Nageshi Crossbeams + Recessed Shoji Lattice Screens!
-  const drawWallRun = (isZWall, fixedCoord, start, end, outStep, skipCenter) => {
+  const drawWallRun = (sideKey, isZWall, fixedCoord, start, end, outStep, skipCenter) => {
     const len = end - start;
     const bays = Math.max(1, Math.round(len / baySp));
     const pillarCoords = [];
@@ -638,7 +657,7 @@ export function buildEastAsianFacade(rawCfg = {}) {
       const wz = isZWall ? fixedCoord : u;
       const ox = isZWall ? u : fixedCoord + outStep;
       const oz = isZWall ? fixedCoord + outStep : u;
-      const inCenterSkip = skipCenter && Math.abs(u - midCoord) <= 2;
+      const inCenterSkip = (skipCenter && Math.abs(u - midCoord) <= 2) || inSkipRange(sideKey, u - midCoord);
 
       // Top horizontal tie-beam (nageshi) & bottom sill beam along entire facade
       set(wx, bh - 1, wz, logAxis(pal.pillarLog, logDir));
@@ -668,10 +687,10 @@ export function buildEastAsianFacade(rawCfg = {}) {
     }
   };
 
-  if (sides.front) drawWallRun(true, z1, x0, x1, 1, skipCenterFront);
-  if (sides.back) drawWallRun(true, z0, x0, x1, -1, skipCenterBack);
-  if (sides.left) drawWallRun(false, x0, z0, z1, -1, false);
-  if (sides.right) drawWallRun(false, x1, z0, z1, 1, false);
+  if (sides.front) drawWallRun('front', true, z1, x0, x1, 1, skipCenterFront);
+  if (sides.back) drawWallRun('back', true, z0, x0, x1, -1, skipCenterBack);
+  if (sides.left) drawWallRun('left', false, x0, z0, z1, -1, skipCenterLeft);
+  if (sides.right) drawWallRun('right', false, x1, z0, z1, 1, skipCenterRight);
 
   autoConnectEastAsianStamp(b);
   return stamp;

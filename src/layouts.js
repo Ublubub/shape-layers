@@ -149,6 +149,21 @@ const carve = (type, name, pos, scale, group, extra = {}) => ({
   repeat: { count: 1, axis: 'z', spacing: 6 }, group, ...extra,
 });
 
+// Stepped stone approach staircase leading from y=0 up to an elevated plinth top (y=topY) on a +z/-z/+x/-x face
+const addSteps = (out, name, mat, cx, zFace, topY, width, dir = '+z', group = 'Foundation') => {
+  const h = Math.round(topY);
+  if (h < 2) return;
+  const w = Math.max(3, odd(width, 3));
+  const sign = (dir === '-z' || dir === '-x') ? -1 : 1;
+  const alongX = dir === '+x' || dir === '-x';
+  for (let step = 1; step < h; step++) {
+    const dist = h - step; // step=h-1 is closest to face (dist=1), step=1 is farthest (dist=h-1)
+    const pos = alongX ? [cx + sign * (dist - 0.5), step / 2, zFace] : [cx, step / 2, zFace + sign * (dist - 0.5)];
+    const scl = alongX ? [1.2, step, w] : [w, step, 1.2];
+    out.push(box(`${name} step ${step}`, mat, pos, scl, group));
+  }
+};
+
 const gothicRoof = (name, mat, pos, scale, group, extra = {}) => {
   const { params, ...rest } = extra;
   return {
@@ -400,11 +415,13 @@ function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
   }, 'Gothic Framing', { rotation: [0, 90, 0] }));
 
   // 7. Twin West Front Bell Towers + Block-exact Belfry Louvres, Corner Buttresses, Pinnacles & Spires
+  const towerDoorH = Math.max(3, Math.min(5, aisleH - 1.5));
   for (const side of [-1, 1]) {
     const lbl = side < 0 ? 'Left' : 'Right';
     const tz = westZ - towerW / 2 + 1;
     out.push(box(`${lbl} bell tower`, m.wall, [side * towerX, 1 + towerH / 2, tz], [towerW, towerH, towerW], 'Towers'));
     out.push(carve('box', `${lbl} tower hollow`, [side * towerX, 1 + towerH / 2, tz], [towerW - 2.5, towerH - 2, towerW - 2.5], 'Towers'));
+    out.push(carve('box', `${lbl} tower-to-aisle archway`, [side * towerX, 1 + towerDoorH / 2, tz - towerW / 2], [Math.max(3, towerW - 3), towerDoorH, 4], 'Towers'));
     out.push(towerDetails(`${lbl} bell tower details`, [side * towerX, 1, tz], {
       span: towerW, wallHeight: towerH, paletteId: palId,
       faceMinY: { back: aisleH + 2, [side < 0 ? 'right' : 'left']: H },
@@ -618,7 +635,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
   const addWing = ({
     name, cx, cz, span, length, wingH = H, wingR = R, axis = 'z',
     mat = m.wall, gableEnds = 'both', buttresses = 'stepped',
-    sides = null, skipCenter = {}, lanterns = true,
+    sides = null, skipCenter = {}, skipRanges = null, skipButtressZRanges = null, lanterns = true,
   }) => {
     const rotY = axis === 'x' ? 90 : 0;
     const boxW = axis === 'x' ? length : span;
@@ -639,6 +656,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
       stories: wingH >= 9 ? 2 : 1, baySpacing, recessDepth: 2, windowStyle: 'lancet',
       sides: sides || { front: true, back: true, left: true, right: true },
       gargoyles: useGargoyles && wingH >= 8, paletteId: palId,
+      ...(skipRanges ? { skipRanges } : {}),
       ...skipCenter,
     }, 'Exterior Detail'));
 
@@ -653,7 +671,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
       span: span + 2, rise: wingR, length: length + 2, wallHeight: wingH, wallSpan: span,
       thickness: 2, point: roofPoint, flatten: roofFlatten, baySpacing, paletteId: palId,
       interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds,
-      buttresses, lanterns,
+      buttresses, ...(skipButtressZRanges ? { skipButtressZRanges } : {}), lanterns,
     }, 'Gothic Framing', { rotation: [0, rotY, 0] }));
   };
 
@@ -682,13 +700,14 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     out.push(box(`${name} cap`, m.wall, [x, 1 + height + 0.5, z], [2.6, 1, 2.6], 'Details'));
   };
 
-  const addBayWindow = (name, x, z, bw, bh, bd) => {
+  const addBayWindow = (name, x, z, bw, bh, bd, openSide = null) => {
     out.push(box(`${name} base`, m.trim, [x, 0.5, z], [bw + 1, 1, bd + 1], 'Details'));
     out.push(box(`${name} walls`, m.infill, [x, 1 + bh / 2, z], [bw, bh, bd], 'Details'));
     out.push(carve('box', `${name} interior`, [x, 1 + bh / 2, z], [Math.max(2, bw - 2), bh, Math.max(2, bd - 2)], 'Details'));
+    const baySides = { front: true, back: true, left: openSide !== 'left', right: openSide !== 'right' };
     out.push(wallVolume(`${name} lancets`, [x, 1, z], {
       span: bw, length: bd, wallHeight: bh, stories: 1, baySpacing: 4, recessDepth: 1, windowStyle: 'lancet',
-      sides: { front: true, back: true, left: true, right: true }, paletteId: palId,
+      sides: baySides, paletteId: palId,
     }, 'Exterior Detail'));
     out.push(pyr(`${name} roof`, m.roof, [x, 1 + bh + 1.5, z], [bw + 1, 3, bd + 1], 'Details'));
   };
@@ -704,10 +723,13 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     const wingLen = Math.max(7, Math.round(L * rRange(0.45, 0.58)));
     const wingX = mirror * (W / 2 + wingLen / 2 - 1);
     const wingZ = -L / 2 + wingW / 2 + 1;
+    const wingSkip = [wingZ - wingW / 2 - 0.5, wingZ + wingW / 2 + 0.5];
 
     addWing({
       name: 'Main wing', cx: 0, cz: 0, span: W, length: L, axis: 'z', mat: m.wall,
       gableEnds: 'both', buttresses: 'stepped', skipCenter: { skipCenterFront: true },
+      skipRanges: { [mirror > 0 ? 'right' : 'left']: [wingSkip] },
+      skipButtressZRanges: [wingSkip],
     });
     addWing({
       name: 'Cross wing', cx: wingX, cz: wingZ, span: wingW, length: wingLen + 2, axis: 'x', mat: m.infill,
@@ -716,7 +738,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
       lanterns: false,
     });
     // Open interior doorway connecting main wing into cross wing
-    out.push(carve('box', 'Wing connecting passage', [mirror * (W / 2), 1 + H / 2, wingZ], [4, H - 1, wingW - 3], 'Walls'));
+    out.push(carve('box', 'Wing connecting passage', [mirror * (W / 2), 1 + Math.min(doorH, H - 1) / 2, wingZ], [5, Math.min(doorH, H - 1), Math.max(3, wingW - 3)], 'Walls'));
 
     // Entrance portal on main front (+Z)
     out.push(gothicPortal('Manor front portal', [0, 1, L / 2], '+z', {
@@ -749,16 +771,22 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
   } else if (plan === 'u-courtyard') {
     // Formal symmetrical U-Courtyard Manor with wide central Great Hall & twin forward wings!
     const hallSpan = odd(Math.max(7, Math.round(W * 0.68)), 7);
-    const hallLen = odd(Math.max(15, Math.round(W * 1.45)), 15);
     const wingSpan = odd(Math.max(7, Math.round(W * 0.58)), 7);
+    const hallLen = odd(Math.max(wingSpan * 2 + 7, Math.round(W * 1.45)), 15);
     const wingLen = odd(Math.max(9, Math.round(L * 0.62)), 9);
     const hallZ = -L * 0.22;
     const wingZ = hallZ + hallSpan / 2 + wingLen / 2 - 1.5;
     const wingOffX = hallLen / 2 - wingSpan / 2;
+    const wingSkipsX = [
+      [-wingOffX - wingSpan / 2 - 0.5, -wingOffX + wingSpan / 2 + 0.5],
+      [wingOffX - wingSpan / 2 - 0.5, wingOffX + wingSpan / 2 + 0.5],
+    ];
 
     addWing({
       name: 'Central great hall', cx: 0, cz: hallZ, span: hallSpan, length: hallLen, axis: 'x', mat: m.wall,
       gableEnds: 'both', buttresses: 'stepped', skipCenter: { skipCenterFront: true },
+      skipRanges: { front: wingSkipsX },
+      skipButtressZRanges: wingSkipsX,
     });
     for (const s of [-1, 1]) {
       const lbl = s < 0 ? 'West' : 'East';
@@ -767,7 +795,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
         gableEnds: 'front', buttresses: 'none',
         sides: { front: true, back: false, left: true, right: true }, lanterns: false,
       });
-      out.push(carve('box', `${lbl} wing junction`, [s * wingOffX, 1 + H / 2, hallZ + hallSpan / 2], [wingSpan - 3, H - 1, 4], 'Walls'));
+      out.push(carve('box', `${lbl} wing junction`, [s * wingOffX, 1 + Math.min(doorH, H - 1) / 2, hallZ + hallSpan / 2], [Math.max(3, wingSpan - 3), Math.min(doorH, H - 1), 5], 'Walls'));
     }
 
     // Courtyard main portal centered in the forecourt (+Z face of central hall)
@@ -784,7 +812,9 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     // Twin turrets framing the forecourt OR a central clock tower behind the hall
     const twinTurrets = rng() < 0.72;
     if (twinTurrets) {
-      const innerCorner = rng() < 0.5;
+      // Only place turrets at inner courtyard corners when forecourt gap is wide enough not to block the central portal!
+      const innerClear = (wingOffX - wingSpan / 2) >= 5;
+      const innerCorner = innerClear && rng() < 0.5;
       const tx = innerCorner ? wingOffX - wingSpan / 2 - 0.5 : wingOffX + wingSpan / 2 + 0.2;
       const tz = innerCorner ? hallZ + hallSpan / 2 + 0.5 : wingZ + wingLen / 2 - 0.2;
       for (const s of [-1, 1]) {
@@ -807,11 +837,12 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     // Formal H-Plan Grand Manor: central bridging hall + two full-length parallel side wings!
     const bridgeSpan = odd(Math.max(7, Math.round(W * 0.64)), 7);
     const wingSpan = odd(Math.max(7, Math.round(W * 0.58)), 7);
-    const bridgeLen = odd(Math.max(15, Math.round(W * 1.55)), 15);
+    const bridgeLen = odd(Math.max(wingSpan * 2 + 7, Math.round(W * 1.55)), 15);
     const wingOffX = bridgeLen / 2 - wingSpan / 2;
+    const bridgeSkipZ = [-bridgeSpan / 2 - 0.5, bridgeSpan / 2 + 0.5];
 
     addWing({
-      name: 'Central great hall', cx: 0, cz: 0, span: bridgeSpan, length: odd(Math.max(5, bridgeLen - wingSpan), 5), axis: 'x', mat: m.wall,
+      name: 'Central great hall', cx: 0, cz: 0, span: bridgeSpan, length: odd(Math.max(7, bridgeLen - wingSpan), 7), axis: 'x', mat: m.wall,
       gableEnds: 'none', buttresses: 'none',
       sides: { front: true, back: true, left: false, right: false },
       skipCenter: { skipCenterFront: true },
@@ -821,9 +852,12 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
       addWing({
         name: `${lbl} grand wing`, cx: s * wingOffX, cz: 0, span: wingSpan, length: L, axis: 'z', mat: m.infill,
         gableEnds: 'both', buttresses: 'stepped',
-        sides: { front: true, back: true, left: true, right: true }, lanterns: true,
+        sides: { front: true, back: true, left: true, right: true },
+        skipRanges: { [s < 0 ? 'right' : 'left']: [bridgeSkipZ] },
+        skipButtressZRanges: [bridgeSkipZ],
+        lanterns: true,
       });
-      out.push(carve('box', `${lbl} bridge opening`, [s * (wingOffX - wingSpan / 2), 1 + H / 2, 0], [4, H - 1, bridgeSpan - 3], 'Walls'));
+      out.push(carve('box', `${lbl} bridge opening`, [s * (wingOffX - wingSpan / 2), 1 + Math.min(doorH, H - 1) / 2, 0], [5, Math.min(doorH, H - 1), Math.max(3, bridgeSpan - 3)], 'Walls'));
     }
 
     // Grand entrance portal on front court + optional rear garden portal
@@ -861,10 +895,13 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     const rearLen = odd(Math.max(9, Math.round(L * 0.64)), 9);
     const frontZ = L * 0.22;
     const rearZ = frontZ - frontSpan / 2 - rearLen / 2 + 1.5;
+    const rearSkipX = [-rearSpan / 2 - 0.5, rearSpan / 2 + 0.5];
 
     addWing({
       name: 'Front cross-hall', cx: 0, cz: frontZ, span: frontSpan, length: frontLen, axis: 'x', mat: m.wall,
-      gableEnds: 'both', buttresses: 'stepped', skipCenter: { skipCenterFront: true },
+      gableEnds: 'both', buttresses: 'stepped', skipCenter: { skipCenterFront: true, skipCenterBack: true },
+      skipRanges: { back: [rearSkipX] },
+      skipButtressZRanges: [rearSkipX],
     });
     addWing({
       name: 'Rear garden wing', cx: 0, cz: rearZ, span: rearSpan, length: rearLen, axis: 'z', mat: m.infill,
@@ -872,7 +909,7 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
       sides: { front: false, back: true, left: true, right: true },
       skipCenter: { skipCenterBack: true }, lanterns: true,
     });
-    out.push(carve('box', 'T-junction passage', [0, 1 + H / 2, frontZ - frontSpan / 2], [rearSpan - 3, H - 1, 4], 'Walls'));
+    out.push(carve('box', 'T-junction passage', [0, 1 + Math.min(doorH, H - 1) / 2, frontZ - frontSpan / 2], [Math.max(3, rearSpan - 3), Math.min(doorH, H - 1), 5], 'Walls'));
 
     // Central front portal + rose window on rear garden gable
     out.push(gothicPortal('Front T-hall portal', [0, 1, frontZ + frontSpan / 2], '+z', {
@@ -914,32 +951,46 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
     const sideX = mirror * (W / 2 + sideLen / 2 - 1);
     const sideZ = Math.round(rRange(-L * 0.18, L * 0.12));
 
+    // Optional third offset library / study annex on the opposite rear corner!
+    const hasAnnex = rng() < 0.78;
+    const anW = odd(Math.max(5, Math.round(W * 0.56)), 5);
+    const anL = odd(Math.max(7, Math.round(L * 0.4)), 7);
+    const anH = Math.max(6, H - 2);
+    const anR = Math.max(5, Math.round(R * 0.75));
+    const anX = -mirror * (W / 2 + anW / 2 - 1.5);
+    const anZ = -L * 0.24;
+
+    const sideSkip = [sideZ - sideSpan / 2 - 0.5, sideZ + sideSpan / 2 + 0.5];
+    const mainSkipRanges = { [mirror > 0 ? 'right' : 'left']: [sideSkip] };
+    const mainButtressSkips = [sideSkip];
+    if (hasAnnex) {
+      const anSkip = [anZ - anL / 2 - 0.5, anZ + anL / 2 + 0.5];
+      mainSkipRanges[mirror > 0 ? 'left' : 'right'] = [anSkip];
+      mainButtressSkips.push(anSkip);
+    }
+
     addWing({
       name: 'Main manor hall', cx: 0, cz: 0, span: W, length: L, wingH: H, wingR: R, axis: 'z', mat: m.wall,
       gableEnds: 'both', buttresses: 'stepped', skipCenter: { skipCenterFront: true },
+      skipRanges: mainSkipRanges,
+      skipButtressZRanges: mainButtressSkips,
     });
     addWing({
       name: 'Drawing room wing', cx: sideX, cz: sideZ, span: sideSpan, length: sideLen + 2, wingH: sideH, wingR: sideR, axis: 'x', mat: m.infill,
       gableEnds: mirror > 0 ? 'front' : 'back', buttresses: 'none',
-      sides: { front: true, back: true, left: mirror < 0, right: mirror > 0 }, lanterns: false,
+      sides: { front: true, back: true, left: mirror < 0, right: mirror > 0 },
+      skipRanges: { [mirror > 0 ? 'right' : 'left']: [[-2.5, 2.5]] },
+      lanterns: false,
     });
-    out.push(carve('box', 'Main-to-drawing passage', [mirror * (W / 2), 1 + sideH / 2, sideZ], [4, sideH - 1, sideSpan - 3], 'Walls'));
+    out.push(carve('box', 'Main-to-drawing passage', [mirror * (W / 2), 1 + Math.min(doorH, sideH - 1) / 2, sideZ], [5, Math.min(doorH, sideH - 1), Math.max(3, sideSpan - 3)], 'Walls'));
 
-    // Optional third offset library / study annex on the opposite rear corner!
-    const hasAnnex = rng() < 0.78;
     if (hasAnnex) {
-      const anW = odd(Math.max(5, Math.round(W * 0.56)), 5);
-      const anL = odd(Math.max(7, Math.round(L * 0.4)), 7);
-      const anH = Math.max(6, H - 2);
-      const anR = Math.max(5, Math.round(R * 0.75));
-      const anX = -mirror * (W / 2 + anW / 2 - 1.5);
-      const anZ = -L * 0.24;
       addWing({
         name: 'Library annex', cx: anX, cz: anZ, span: anW, length: anL, wingH: anH, wingR: anR, axis: 'z', mat: m.infill,
         gableEnds: 'both', buttresses: 'none',
         sides: { front: true, back: true, left: mirror > 0, right: mirror < 0 }, lanterns: false,
       });
-      out.push(carve('box', 'Library passage', [-mirror * (W / 2), 1 + anH / 2, anZ], [4, anH - 1, anL - 3], 'Walls'));
+      out.push(carve('box', 'Library passage', [-mirror * (W / 2), 1 + Math.min(doorH, anH - 1) / 2, anZ], [5, Math.min(doorH, anH - 1), Math.max(3, anL - 3)], 'Walls'));
       features.push('Library annex');
     }
 
@@ -964,7 +1015,9 @@ function buildProceduralGothicManor(sz, m, palId = 'dark-gothic', opts = {}) {
 
     // Projecting Gothic bay window on the drawing room gable end!
     const bayX = sideX + mirror * (sideLen / 2 + 2);
-    addBayWindow('Conservatory bay', bayX, sideZ, 5, Math.max(4, sideH - 2), 5);
+    const bayH = Math.max(4, sideH - 2);
+    addBayWindow('Conservatory bay', bayX, sideZ, 5, bayH, 5, mirror > 0 ? 'left' : 'right');
+    out.push(carve('box', 'Conservatory bay opening', [sideX + mirror * (sideLen / 2 + 0.5), 1 + Math.min(4, bayH - 1) / 2, sideZ], [5, Math.min(4, bayH - 1), 3], 'Details'));
     features.push('Bay window');
 
     // Staggered roof dormers & dual chimneys
@@ -1100,14 +1153,14 @@ function buildGothicCastle(sz, m, palId = 'dark-gothic') {
   const keepD = odd(Math.max(9, Math.round(L * 0.4)), 9);
   const keepH = H + 7;
   const keepZ = -L * 0.14;
-  out.push(box('Keep base plinth', m.trim, [0, 1, keepZ], [keepW + 2, 2, keepD + 2], 'Keep'));
+  out.push(box('Keep base plinth', m.trim, [0, 0.5, keepZ], [keepW + 2, 1, keepD + 2], 'Keep'));
   out.push(box('Great keep walls', m.infill, [0, keepH / 2, keepZ], [keepW, keepH, keepD], 'Keep'));
-  out.push(carve('box', 'Keep interior hall', [0, 1 + keepH / 2, keepZ], [keepW - 3, keepH, keepD - 3], 'Keep'));
+  out.push(carve('box', 'Keep interior hall', [0, 1 + (keepH - 1) / 2, keepZ], [keepW - 3, keepH, keepD - 3], 'Keep'));
   out.push(wallVolume('Keep wall volume & lancets', [0, 1, keepZ], {
     span: keepW, length: keepD, wallHeight: keepH - 1, stories: 2, baySpacing: 5, recessDepth: 2,
     windowStyle: 'lancet', gargoyles: true, skipCenterFront: true, paletteId: palId,
   }, 'Keep'));
-  out.push(gothicPortal('Keep entrance portal', [0, 2, keepZ + keepD / 2], '+z', {
+  out.push(gothicPortal('Keep entrance portal', [0, 1, keepZ + keepD / 2], '+z', {
     portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: 5, paletteId: palId,
   }, 'Keep'));
   const keepRoseD = odd(Math.min(7, Math.max(5, keepW - 4)), 5);
@@ -1144,8 +1197,11 @@ function buildGothicCitadel(sz, m, palId = 'dark-gothic') {
   const hallZ = keepL / 2 + hallL / 2 - 1;
   const out = [];
 
-  // 1. Stepped dark stone fortress base
+  // 1. Stepped dark stone fortress base + grand front approach staircase up to the portcullis gate
+  const frontEdgeZ = Math.max(L / 2, hallZ + hallL / 2 + 2);
   out.push(box('Lower citadel terrace', m.trim, [0, baseH / 2, 0], [W, baseH, L], 'Base'));
+  out.push(box('Throne hall terrace landing', m.trim, [0, baseH / 2, (frontEdgeZ + keepL / 2 - 2) / 2], [hallW + 2, baseH, Math.max(4, frontEdgeZ - (keepL / 2 - 2))], 'Base'));
+  addSteps(out, 'Citadel approach', m.trim, 0, frontEdgeZ, baseH, Math.max(5, hallW - 2), '+z', 'Base');
   out.push(box('Upper battered plinth', m.wall, [0, baseH + 1, 0], [keepW + 4, 2, keepL + 4], 'Base'));
 
   // 2. Soaring central citadel keep + machicolations, pilasters, arrow slits & gargoyles!
@@ -1154,12 +1210,14 @@ function buildGothicCitadel(sz, m, palId = 'dark-gothic') {
   out.push(wallVolume('Citadel keep wall volume & machicolations', [0, baseH, 0], {
     span: keepW, length: keepL, wallHeight: H - baseH, stories: 2, baySpacing: 5, recessDepth: 2,
     windowStyle: 'arrow_slit', machicolations: true, gargoyles: true,
-    skipCenterFront: true, paletteId: palId,
+    skipCenterFront: true,
+    skipRanges: { front: [[-hallW / 2 - 0.5, hallW / 2 + 0.5]] },
+    paletteId: palId,
   }, 'Keep'));
 
   // 3. Projecting Gothic Throne Hall Wing (+Z) with wall volume & recessed stained-glass lancets
   out.push(box('Throne hall walls', m.infill, [0, baseH + hallH / 2, hallZ], [hallW, hallH, hallL], 'Throne Hall'));
-  out.push(carve('box', 'Throne hall interior', [0, baseH + hallH / 2, hallZ - 1], [hallW - 2.5, hallH + 0.5, hallL], 'Throne Hall'));
+  out.push(carve('box', 'Throne hall interior', [0, baseH + hallH / 2, hallZ - 1], [hallW - 2.5, hallH + 0.5, hallL + 2], 'Throne Hall'));
   out.push(wallVolume('Throne hall wall volume & lancets', [0, baseH, hallZ], {
     span: hallW, length: hallL, wallHeight: hallH, stories: 1, baySpacing: 4, recessDepth: 2,
     windowStyle: 'lancet', gargoyles: true,
@@ -1234,7 +1292,11 @@ function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   const features = ['Machicolated bastion', 'Twin bell towers', 'Portcullis gate', 'Flying buttresses'];
 
   // 1. Battered Citadel Plinth & Fortified Curtain Bastion Perimeter
+  const gateW = Math.max(3, odd(naveW * 0.42, 3));
+  const gateH = Math.max(4, Math.min(6, Math.round(bastH * 0.72)));
   out.push(box('Citadel terrace plinth', m.trim, [0, 1, 0], [W + 2, 2, L + 2], 'Bastion'));
+  out.push(box('Gatehouse entry threshold', m.trim, [0, 1, L / 2 + 1.5], [gateW + 2, 2, 2], 'Bastion'));
+  out.push(box('Gatehouse approach step', m.trim, [0, 0.5, L / 2 + 3], [gateW + 2, 1, 3], 'Bastion'));
   out.push(box('Curtain bastion walls', m.wall, [0, 2 + bastH / 2, 0], [W, bastH, L], 'Bastion'));
   out.push(carve('box', 'Bastion courtyard interior', [0, 2 + bastH / 2 + 0.5, 0], [W - 2 * t, bastH + 1.5, L - 2 * t], 'Bastion'));
   out.push(wallVolume('Bastion machicolations & arrow slits', [0, 2, 0], {
@@ -1279,6 +1341,13 @@ function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
 
   out.push(carve('box', 'Abbey nave interior', [0, 2 + naveH / 2, 0], [naveW - 2 * t, naveH + 0.5, naveL - 2 * t], 'Nave'));
   out.push(carve('box', 'Abbey transept interior', [0, 2 + (naveH - 1) / 2, transZ], [transL - 2 * t, naveH - 0.5, transW - 2 * t], 'Transept'));
+  // Cloister sally doorways connecting both transept arms to all 4 bastion courtyard quadrants
+  const cloisterX = (naveW / 2 + (W / 2 - t)) / 2;
+  for (const sx of [-1, 1]) {
+    for (const szS of [-1, 1]) {
+      out.push(carve('box', 'Transept cloister doorway', [sx * cloisterX, 2 + 2, transZ + szS * (transW / 2)], [3, 4, 4], 'Transept'));
+    }
+  }
 
   // Cathedral lancets & wall volume on upper nave and transept gables (clear of crossing & towers)
   out.push(wallVolume('Nave lancet clerestory', [0, 2, 0], {
@@ -1299,20 +1368,19 @@ function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
     const lbl = s < 0 ? 'West' : 'East';
     out.push(box(`${lbl} abbey tower`, m.wall, [s * twX, 2 + towerH / 2, twZ], [towerW, towerH, towerW], 'Towers'));
     out.push(carve('box', `${lbl} tower shaft`, [s * twX, 2 + towerH / 2, twZ], [Math.max(2, towerW - 2), towerH - 1, Math.max(2, towerW - 2)], 'Towers'));
+    out.push(carve('box', `${lbl} tower courtyard doorway`, [s * twX, 2 + 2, twZ - towerW / 2], [Math.max(2, towerW - 2.5), 4, 4], 'Towers'));
     out.push(towerDetails(`${lbl} tower belfry & pinnacles`, [s * twX, 2, twZ], {
       span: towerW, wallHeight: towerH, paletteId: palId,
-      faceMinY: { [s < 0 ? 'right' : 'left']: naveH },
+      faceMinY: { back: 6, [s < 0 ? 'right' : 'left']: naveH },
     }, 'Towers'));
     out.push(pyr(`${lbl} tower spire`, m.roof, [s * twX, 2 + towerH + spireH / 2, twZ], [towerW + 1, spireH, towerW + 1], 'Towers'));
   }
 
   // 4. Fortified Portcullis Gate (through outer wall + nave front) + High Cathedral Rose Window
-  const gateW = Math.max(3, odd(naveW * 0.42, 3));
-  const gateH = Math.max(4, Math.min(6, Math.round(bastH * 0.72)));
   out.push(gothicPortal('Abbey-citadel portcullis gate', [0, 2, L / 2], '+z', {
     portalStyle: 'portcullis', portalWidth: gateW, portalHeight: gateH, paletteId: palId,
   }, 'Openings'));
-  out.push(carve('vault', 'Inner nave archway', [0, 2 + gateH / 2, naveL / 2], [gateW, gateH, 5], 'Openings'));
+  out.push(carve('vault', 'Inner nave archway', [0, 2 + gateH / 2, (L / 2 + naveL / 2) / 2], [gateW, gateH, Math.max(5, L / 2 - naveL / 2 + 4)], 'Openings'));
   const roseD = odd(Math.min(9, Math.max(5, naveW - 4)), 5);
   out.push(roseWindow('Citadel abbey rose window', [0, 2 + Math.round(naveH * 0.72), naveL / 2], '+z', roseD, palId, 'Openings'));
   features.push('Cathedral rose window');
@@ -1530,9 +1598,12 @@ function buildObservatoryAbbeyFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   // 3. 2-Story Vaulted Gothic Scriptorium Library Wing
   out.push(box('Scriptorium walls', m.wall, [libX, 1 + H / 2, libZ], [libLen, H, libSpan], 'Scriptorium'));
   out.push(carve('box', 'Scriptorium reading hall', [libX, 1 + H / 2, libZ], [libLen - 2 * t, H + 0.5, libSpan - 2 * t], 'Scriptorium'));
-  // Open vaulted doorway joining Scriptorium directly into the Observatory drum!
-  const joinX = drumX - mirror * (drumD / 2);
-  out.push(carve('box', 'Observatory-library passage', [joinX, 1 + H * 0.45, libZ], [5, Math.max(4, Math.round(H * 0.72)), Math.max(3, libSpan - 4)], 'Scriptorium'));
+  // Keep observatory drum interior clear where the scriptorium overlaps it, and carve floor-level connecting archway
+  out.push(carve('cylinder', 'Observatory drum interior clearing', [drumX, 1 + drumH / 2, drumZ], [Math.max(3, drumD - 3), drumH - 1, Math.max(3, drumD - 3)], 'Observatory'));
+  const passH = Math.max(4, Math.min(H - 1, Math.round(H * 0.65)));
+  const joinX = (libX + mirror * (libLen / 2 - t) + drumX) / 2;
+  const joinW = Math.max(5, Math.abs(drumX - (libX + mirror * (libLen / 2 - t))) + 3);
+  out.push(carve('box', 'Observatory-library passage', [joinX, 1 + passH / 2, (drumZ + libZ) / 2], [joinW, passH, Math.max(3, Math.min(libSpan - 4, drumD - 4))], 'Scriptorium'));
   out.push(wallVolume('Scriptorium stained-glass lancets', [libX, 1, libZ], {
     span: libLen, length: libSpan, wallHeight: H, stories: H >= 10 ? 2 : 1, baySpacing: 4, recessDepth: 2,
     windowStyle: 'lancet', gargoyles: true,
@@ -1547,7 +1618,7 @@ function buildObservatoryAbbeyFusion(sz, m, palId = 'dark-gothic', opts = {}) {
     span: libSpan + 2, rise: R, length: libLen + 2, wallHeight: H, wallSpan: libSpan,
     thickness: 2, point: 1.25, baySpacing: 5, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'flying', buttressGap: 2, lanterns: true,
+    buttresses: 'flying', buttressGap: 2, skipButtressZRanges: [[-2.5, 2.5]], lanterns: true,
   }, 'Gothic Framing', { rotation: [0, 90, 0] }));
 
   // 5. Cloister Entrance Portal + Celestial Rose Window + Slender Spiral Stair Turret
@@ -1563,9 +1634,11 @@ function buildObservatoryAbbeyFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   if (hasSecondarySpire) {
     const stD = odd(Math.max(5, Math.round(drumD * 0.42)), 5);
     const stH = Math.round(drumH * 0.88);
-    const stX = drumX - mirror * (drumD / 2 - 0.2);
-    const stZ = drumZ + drumD / 2 - 0.5;
+    // Anchor stair turret on the outer side of the observatory drum so it never crowds the front cloister portal
+    const stX = drumX + mirror * (drumD / 2 - 0.2);
+    const stZ = drumZ + drumD / 2 - 1.2;
     out.push(tube('Spiral stair turret', m.infill, [stX, 1 + stH / 2, stZ], [stD, stH, stD], 1.1, 'Turrets'));
+    out.push(carve('box', 'Observatory-to-stair passage', [(drumX + stX) / 2, 1 + 2.5, (drumZ + stZ) / 2], [4, 5, 3], 'Turrets'));
     out.push(cyl('Stair turret ring', m.trim, [stX, 1 + stH, stZ], [stD + 1, 1, stD + 1], 'Turrets'));
     out.push(cone('Stair turret spire', m.roof, [stX, 1 + stH + 0.5 + R * 0.48, stZ], [stD + 1.2, R * 0.96, stD + 1.2], 'Turrets'));
     features.push('Spiral stair turret');
@@ -1622,7 +1695,7 @@ function buildGuildhallClocktowerFusion(sz, m, palId = 'dark-gothic', opts = {})
     const lbl = s < 0 ? 'West' : 'East';
     out.push(box(`${lbl} guild pavilion`, m.infill, [s * pavX, 1 + (H + 1) / 2, 0], [pavW, H + 1, pavL], 'Pavilions'));
     out.push(carve('box', `${lbl} pavilion interior`, [s * pavX, 1 + (H + 1) / 2, 0], [Math.max(3, pavW - 2 * t), H + 1.5, Math.max(3, pavL - 2 * t)], 'Pavilions'));
-    out.push(carve('box', `${lbl} pavilion archway`, [s * (pavX - pavW / 2), 1 + H / 2, 0], [4, H - 1, Math.max(3, L - 4)], 'Pavilions'));
+    out.push(carve('box', `${lbl} pavilion archway`, [s * (pavX - pavW / 2), 1 + Math.max(4, loggiaH) / 2, 0], [6, Math.max(4, loggiaH), Math.max(3, L - 4)], 'Pavilions'));
     out.push(wallVolume(`${lbl} pavilion lancets`, [s * pavX, 1, 0], {
       span: pavW, length: pavL, wallHeight: H + 1, stories: 2, baySpacing: 4, recessDepth: 1,
       windowStyle: 'lancet', sides: { front: true, back: true, left: s < 0, right: s > 0 }, paletteId: palId,
@@ -1633,7 +1706,7 @@ function buildGuildhallClocktowerFusion(sz, m, palId = 'dark-gothic', opts = {})
       span: pavW + 2, rise: R, length: pavL + 2, wallHeight: H + 1, wallSpan: pavW,
       thickness: 2, point: 1.25, baySpacing: 4, paletteId: palId,
       interiorBeams: true, interiorRibs: false, exteriorTrim: true, gableEnds: 'both',
-      buttresses: 'stepped', lanterns: false,
+      buttresses: 'stepped', skipButtressZRanges: [[-L / 2 + 1.5, L / 2 - 1.5]], lanterns: false,
     }, 'Gothic Framing'));
   }
 
@@ -1650,10 +1723,15 @@ function buildGuildhallClocktowerFusion(sz, m, palId = 'dark-gothic', opts = {})
 
   // 5. Soaring Central Civic Clocktower with Circular Clock-Face Rose Windows & Spire
   const clockZ = Math.round(L * 0.14);
+  const lobbyH = Math.max(4, loggiaH + 1);
   out.push(box('Grand clocktower shaft', m.wall, [0, 1 + towerH / 2, clockZ], [towerW, towerH, towerW], 'Clocktower'));
   out.push(carve('box', 'Clocktower stair well', [0, 1 + towerH / 2, clockZ], [Math.max(2, towerW - 2.4), towerH - 1, Math.max(2, towerW - 2.4)], 'Clocktower'));
+  // Open 4-way ground-floor lobby arches through the clocktower base so the main portal walks cleanly into the entire guildhall!
+  out.push(carve('box', 'Clocktower NS lobby passage', [0, 1 + lobbyH / 2, clockZ], [Math.max(3, towerW - 2), lobbyH, towerW + 4], 'Clocktower'));
+  out.push(carve('box', 'Clocktower EW lobby passage', [0, 1 + lobbyH / 2, clockZ], [towerW + 4, lobbyH, Math.max(3, towerW - 2)], 'Clocktower'));
   out.push(towerDetails('Clocktower belfry & pinnacles', [0, 1, clockZ], {
     span: towerW, wallHeight: towerH, paletteId: palId,
+    faceMinY: { front: H, back: H, left: H, right: H },
   }, 'Clocktower'));
   // Circular stained-glass clock-face rose windows on front (+Z) and back (-Z) of the clocktower!
   const clockDiam = odd(Math.min(7, Math.max(5, towerW - 1)), 5);
@@ -1751,9 +1829,13 @@ function buildGatehouseBridgeFusion(sz, m, palId = 'dark-gothic', opts = {}) {
       out.push(carve('box', `${lbl} tower interior`, [s * towerX, 2 + towerH / 2, 0], [Math.max(2, towerW - 2.4), towerH - 1, Math.max(2, towerW - 2.4)], 'Bastion Towers'));
       out.push(towerDetails(`${lbl} bastion belfry & pinnacles`, [s * towerX, 2, 0], {
         span: towerW, wallHeight: towerH, paletteId: palId,
+        faceMinY: { front: 6, [s < 0 ? 'right' : 'left']: archH + 1 },
       }, 'Bastion Towers'));
       out.push(pyr(`${lbl} bastion spire`, m.roof, [s * towerX, 2 + towerH + spireH / 2, 0], [towerW + 1, spireH, towerW + 1], 'Bastion Towers'));
     }
+    // Walkable guardhouse doorway + entry step on the front face of each bastion tower pier
+    out.push(carve('box', `${lbl} bastion doorway`, [s * towerX, 2 + 2, towerW / 2], [3, 4, 4], 'Bastion Towers'));
+    out.push(box(`${lbl} pier front step`, m.trim, [s * towerX, 0.5, L / 2 + 2], [3, 1, 2], 'Bridge Piers'));
     // Flanking curtain wall stubs connecting outward to city walls / riverbanks
     const stubX = s * (towerX + towerW / 2 + stubW / 2 - 0.5);
     out.push(box(`${lbl} curtain wall stub`, m.infill, [stubX, 1 + stubH / 2, 0], [stubW, stubH, Math.max(4, Math.round(L * 0.48))], 'Curtain Stubs'));
@@ -1967,7 +2049,7 @@ function buildGothicCoachingInn(sz, m, palId = 'dark-gothic') {
     out.push(wallVolume(`${lbl} windows`, [s * wingX, 1, 0], {
       span: wingW, length: L, wallHeight: gH, stories: 1, baySpacing: 4, recessDepth: 1,
       windowStyle: 'lancet', sides: { front: true, back: true, left: s < 0, right: s > 0 },
-      skipCenterFront: s < 0, paletteId: palId,
+      skipCenterFront: true, paletteId: palId,
     }, lbl));
     out.push(wallVolume(`${lbl} upper gallery windows`, [s * wingX, 1 + gH, 0], {
       span: wingW + 2, length: L + 2, wallHeight: uH, stories: 1, baySpacing: 4, recessDepth: 1,
@@ -1984,15 +2066,19 @@ function buildGothicCoachingInn(sz, m, palId = 'dark-gothic') {
     }, 'Gothic Framing'));
   }
 
-  // 4. Conical Oast Brewhouse Turret, Guest Portal, Bridge Crest Rose & Hearth Chimney
+  // 4. Conical Oast Brewhouse Turret, Guest Portal, Stables Portal, Bridge Crest Rose & Hearth Chimney
   const oastX = wingX + wingW / 2 + 0.5;
   const oastZ = -L / 2 + 2;
   out.push(tube('Inn oast turret', m.wall, [oastX, 1 + oastH / 2, oastZ], [oastD, oastH, oastD], 1.2, 'Oast Turret'));
+  out.push(carve('box', 'Stables-to-oast doorway', [wingX + wingW / 2, 1 + 2, oastZ], [4, 4, 3], 'Oast Turret'));
   out.push(cyl('Oast collar', m.trim, [oastX, 1 + oastH, oastZ], [oastD + 1.2, 1.2, oastD + 1.2], 'Oast Turret'));
   out.push(cone('Oast conical roof', m.roof, [oastX, 1 + oastH + 0.6 + R * 0.55, oastZ], [oastD + 1.5, R * 1.1, oastD + 1.5], 'Oast Turret'));
   out.push(box('Guest wing hearth chimney', m.trim, [-(wingX + wingW / 2), 1 + (H + R + 4) / 2, -L * 0.18], [3, H + R + 4, 3], 'Details'));
   out.push(gothicPortal('Inn main entrance porch', [-wingX, 1, L / 2], '+z', {
     portalStyle: 'manor_porch', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, gH)), paletteId: palId,
+  }, 'Openings'));
+  out.push(gothicPortal('Stables wing entrance portal', [wingX, 1, L / 2], '+z', {
+    portalStyle: 'pointed_gable', portalWidth: 3, portalHeight: Math.max(4, Math.min(5, gH)), paletteId: palId,
   }, 'Openings'));
   out.push(roseWindow('Coaching inn crest rose', [0, 1 + gH + Math.max(2, Math.round(uH * 0.55)), (bridgeL + 2) / 2], '+z', 5, palId, 'Openings'));
 
@@ -2017,12 +2103,16 @@ function buildGothicAstrologyTower(sz, m, palId = 'dark-gothic') {
   const vestZ = drumD / 2 + vestL / 2 - 1.5;
   const out = [];
 
-  // 1. Tiered Circular Stone Base Terrace & Battered Plinth
+  // 1. Tiered Circular Stone Base Terrace, Battered Plinth & Approach Staircase
+  const vestFrontZ = vestZ + vestL / 2 + 2;
   out.push(cyl('Astrology terrace plinth', m.trim, [0, baseH / 2, 0], [drumD + 4, baseH, drumD + 4], 'Foundation'));
+  out.push(box('Vestibule terrace landing', m.trim, [0, baseH / 2, (vestFrontZ + drumD / 2 - 2) / 2], [vestW + 2, baseH, Math.max(4, vestFrontZ - (drumD / 2 - 2))], 'Foundation'));
+  addSteps(out, 'Observatory approach', m.trim, 0, vestFrontZ, baseH, Math.max(5, vestW), '+z', 'Foundation');
   out.push(cyl('Upper battered base ring', m.wall, [0, baseH + 1, 0], [drumD + 2, 2, drumD + 2], 'Foundation'));
 
   // 2. Soaring Cylindrical Observatory Drum with Belt Stringcourses & Stargazing Windows
   out.push(tube('Observatory main drum', m.wall, [0, baseH + (drumH - baseH) / 2, 0], [drumD, drumH - baseH, drumD], 1.6, 'Observatory Tower'));
+  out.push(carve('cylinder', 'Observatory drum floor clearing', [0, baseH + (drumH - baseH) / 2, 0], [Math.max(3, drumD - 3.2), drumH - baseH - 1, Math.max(3, drumD - 3.2)], 'Observatory Tower'));
   out.push(cyl('Lower astral belt ring', m.trim, [0, Math.round(drumH * 0.42), 0], [drumD + 1.4, 1, drumD + 1.4], 'Observatory Tower'));
   out.push(cyl('Upper astral belt ring', m.trim, [0, Math.round(drumH * 0.72), 0], [drumD + 1.4, 1, drumD + 1.4], 'Observatory Tower'));
   // Carve cardinal arched star-viewing windows in upper drum
@@ -2044,11 +2134,11 @@ function buildGothicAstrologyTower(sz, m, palId = 'dark-gothic') {
   out.push(tube('Spiral stair turret', m.infill, [stX, baseH + (stH - baseH) / 2, stZ], [stD, stH - baseH, stD], 1.1, 'Stair Turret'));
   out.push(cyl('Stair turret cornice', m.trim, [stX, stH, stZ], [stD + 1.2, 1.2, stD + 1.2], 'Stair Turret'));
   out.push(cone('Stair turret spire', m.roof, [stX, stH + 0.6 + domeH * 0.52, stZ], [stD + 1.4, domeH * 1.04, stD + 1.4], 'Stair Turret'));
-  out.push(carve('box', 'Tower-to-stair passage', [drumD / 2 - 0.5, baseH + 3, stZ], [4, 5, Math.max(2, stD - 2)], 'Stair Turret'));
+  out.push(carve('box', 'Tower-to-stair passage', [drumD / 2 - 0.5, baseH + 2.5, stZ], [5, 5, Math.max(2, stD - 2)], 'Stair Turret'));
 
   // 5. Projecting Entrance Vestibule (+Z) with Pointed Portal & Celestial Rose Window
   out.push(box('Observatory entrance vestibule', m.infill, [0, baseH + vestH / 2, vestZ], [vestW, vestH, vestL], 'Entrance'));
-  out.push(carve('box', 'Vestibule interior', [0, baseH + vestH / 2, vestZ - 1], [Math.max(3, vestW - 2.4), vestH + 0.5, vestL + 1], 'Entrance'));
+  out.push(carve('box', 'Vestibule interior', [0, baseH + vestH / 2, vestZ - 1.5], [Math.max(3, vestW - 2.4), vestH + 0.5, vestL + 3], 'Entrance'));
   out.push(gothicRoof('Vestibule gable roof', m.roof, [0, baseH + vestH + vestR / 2, vestZ], [vestW + 2, vestR, vestL + 2], 'Roof',
     { params: { point: 1.25, thickness: 2, join: true, innerMat: m.wood } }));
   out.push(gothicFrame('Vestibule gable framing', [0, baseH, vestZ], {
