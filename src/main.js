@@ -883,7 +883,7 @@ function gothicFrameControls(s) {
           <option value="s-curve">${isEA ? 'S-Curve Masugata Chicane' : 'S-Curve Chicane'}</option>
           <option value="u-bastion">${isEA ? 'U-Salient Bastion Barbican' : 'U-Salient Bastion'}</option>
           <option value="gate-wall">${isEA ? 'Otemon Vaulted Gate Wall' : 'Portcullis Gate Wall'}</option>
-          <option value="stepped">${isEA ? 'Terraced Mountain Great Wall' : 'Terraced Hillside Wall'}</option>
+          <option value="stepped">${isEA ? 'Terraced Mountain Castle Wall' : 'Terraced Hillside Wall'}</option>
         </select>
       </label>
       <div class="param"><div class="top"><span>Thickness <small>(odd)</small></span><input type="number" min="5" max="11" step="2" data-gf="thickness" /></div></div>
@@ -892,7 +892,7 @@ function gothicFrameControls(s) {
       <div class="param"><div class="top"><span>${isEA ? 'Dobei & tile crest' : 'Parapet height'}</span><input type="number" min="2" max="10" step="1" data-gf="parapetHeight" /></div></div>
       <div class="param"><div class="top"><span>Gradient seed</span><input type="number" min="1" max="999999" step="1" data-gf="seed" /></div></div>
       <small>${isEA
-        ? 'Thick modular East Asian ishigaki stone wall with vertical weathered stone gradient, white plaster dobei breastwork, ceramic tile coping eaves & height-adaptive vaulted galleries.'
+        ? 'Thick modular Japanese ishigaki stone wall with vertical weathered stone gradient, white plaster dobei breastwork, ceramic tile coping eaves & height-adaptive vaulted galleries.'
         : 'Thick modular fortified wall with organic vertical stone gradient & height-adaptive blind arches, machicolations and vaulted patrol galleries.'}</small>`;
   } else if (kind === 'ea_roof') {
     box.innerHTML = `
@@ -1199,7 +1199,7 @@ function fillProps() {
     };
     const gfKind = (s.gothic && s.gothic.kind) || 'roof';
     const gfLabel = s.type === 'gothic_frame' ? (gfKindNames[gfKind] || 'Detail stamp') : '';
-    $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? (gfKind.startsWith('ea_') ? 'East Asian' : 'Gothic') : 'Stamp';
+    $('p-stamp-label').textContent = s.type === 'wall' ? 'Wall' : s.type === 'gothic_frame' ? (gfKind.startsWith('ea_') ? 'Japanese' : 'Gothic') : 'Stamp';
     $('p-stamp-name').textContent = s.type === 'wall'
       ? `${s.wall.length} long × ${s.wall.height} high × ${s.wall.profile.depth} deep`
       : s.type === 'gothic_frame'

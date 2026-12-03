@@ -7,8 +7,8 @@ import { defaultGothicFrame } from './gothicDetails.js';
 import { WALL_PLANS, eastAsianWallSpec, eastAsianWallTier } from './eastAsianWalls.js';
 
 export const EA_ESTATE_PLANS = [
-  { id: 'random',      label: '🎲 Any',       title: 'Random East Asian Estate' },
-  { id: 'siheyuan',    label: '▢ Siheyuan',   title: 'Siheyuan 4-Wing Courtyard' },
+  { id: 'random',      label: '🎲 Any',       title: 'Random Japanese Estate' },
+  { id: 'siheyuan',    label: '▢ Yashiki',    title: 'Yashiki 4-Wing Courtyard' },
   { id: 'l-shoin',     label: '┗ L-Shoin',    title: 'L-Shoin Garden Villa' },
   { id: 'u-pavilion',  label: '⊓ U-Court',    title: 'U-Pavilion Garden Estate' },
   { id: 'h-compound',  label: 'H-Grand',      title: 'H-Plan Daikoku Compound' },
@@ -16,7 +16,7 @@ export const EA_ESTATE_PLANS = [
 ];
 
 export const EA_FUSION_PLANS = [
-  { id: 'random',            label: '🎲 Any',        title: 'Random East Asian Fusion' },
+  { id: 'random',            label: '🎲 Any',        title: 'Random Japanese Fusion' },
   { id: 'fortress-pagoda',   label: '🏯 Pagoda',     title: 'Citadel Pagoda Keep' },
   { id: 'bathhouse-inn',     label: '♨ Bathhouse',  title: 'Grand Spirited Bathhouse & Ryokan' },
   { id: 'astral-monastery',  label: '🔭⛩ Astral',    title: 'Celestial Mountain Monastery' },
@@ -1240,11 +1240,11 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Fortified Walls (9) ----
   {
     id: 'ea-wall-kit',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'Ishigaki Wall Generator',
     subtitle: 'Connectable Flat, L, T, 45° Diag, S-Chicane, U-Bastion, Otemon Gate & Stepped walls',
-    desc: 'Modular thick East Asian castle wall kit featuring weathered vertical ishigaki stone gradients, white shikkui plaster dobei breastwork, sama loopholes, continuous curved ceramic-tile coping and height-adaptive vaulted garrison corridors.',
+    desc: 'Modular thick Japanese castle wall kit featuring weathered vertical ishigaki stone gradients, white shikkui plaster dobei breastwork, sama loopholes, continuous curved ceramic-tile coping and height-adaptive vaulted garrison corridors.',
     ...EA_WALL_SLIDERS,
     randomizable: true,
     defaultSeed: 5011,
@@ -1258,50 +1258,50 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-wall-straight',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'Flat Ishigaki Curtain Wall',
     subtitle: 'Thick battered stone rampart · white dobei plaster & ceramic tile coping',
-    desc: 'Thick straight East Asian fortified curtain wall transitioning organically from dark mossy river-stone up to pale weathered ashlar, topped by a white-plaster dobei parapet, crimson pilasters and curved tile coping.',
+    desc: 'Thick straight Japanese fortified curtain wall transitioning organically from dark mossy river-stone up to pale weathered ashlar, topped by a white-plaster dobei parapet, crimson pilasters and curved tile coping.',
     ...EA_WALL_SLIDERS,
     build: (sz, m, palId) => buildEastAsianWallLayout(sz, m, palId, { seed: 5101, plan: 'straight' }),
   },
   {
     id: 'ea-wall-l-corner',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'L-Corner Yagura Wall',
     subtitle: '90° battered castle corner · projecting yagura bastion drum & open walk',
-    desc: 'Right-angle East Asian castle wall corner anchored by a projecting corner bastion drum, continuous ceramic-tile parapet coping and flush open West & South connectors.',
+    desc: 'Right-angle Japanese castle wall corner anchored by a projecting corner bastion drum, continuous ceramic-tile parapet coping and flush open West & South connectors.',
     ...EA_WALL_SLIDERS,
     defaults: { width: 7, length: 19, wallHeight: 16, roofRise: 4 },
     build: (sz, m, palId) => buildEastAsianWallLayout(sz, m, palId, { seed: 5111, plan: 'l-corner' }),
   },
   {
     id: 'ea-wall-t-junction',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'T-Junction Bailey Hub',
     subtitle: '3-way castle wall junction · forward yagura drum & intersecting walks',
-    desc: 'Three-way fortified East Asian wall hub uniting outer curtain ramparts with an inner bailey divider wall, crowned by a projecting forward bastion and 3 flush open connectors.',
+    desc: 'Three-way fortified Japanese wall hub uniting outer curtain ramparts with an inner bailey divider wall, crowned by a projecting forward bastion and 3 flush open connectors.',
     ...EA_WALL_SLIDERS,
     defaults: { width: 7, length: 21, wallHeight: 16, roofRise: 4 },
     build: (sz, m, palId) => buildEastAsianWallLayout(sz, m, palId, { seed: 5127, plan: 't-junction' }),
   },
   {
     id: 'ea-wall-diagonal',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: '45° Angled Ishigaki Wall',
     subtitle: 'Diagonal castle curtain · curved tile coping & flush axis end stubs',
-    desc: '45-degree angled East Asian castle wall segment with orthogonal end stubs so sweeping diagonal fortress perimeters snap cleanly onto straight, corner, or gatehouse runs.',
+    desc: '45-degree angled Japanese castle wall segment with orthogonal end stubs so sweeping diagonal fortress perimeters snap cleanly onto straight, corner, or gatehouse runs.',
     ...EA_WALL_SLIDERS,
     defaults: { width: 7, length: 21, wallHeight: 15, roofRise: 4 },
     build: (sz, m, palId) => buildEastAsianWallLayout(sz, m, palId, { seed: 5139, plan: 'diagonal' }),
   },
   {
     id: 'ea-wall-chicane',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'S-Curve Masugata Chicane',
     subtitle: 'Offset S-jog defensive wall · flanking shoulder bastion & enfilade fire',
@@ -1312,7 +1312,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-wall-bastion',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'U-Salient Yagura Bastion',
     subtitle: 'Projecting fortress salient · twin corner drums & deep rampart platform',
@@ -1323,7 +1323,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-wall-gate',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
     name: 'Otemon Gatehouse Wall',
     subtitle: 'Vaulted castle road arch · crimson timber frame, iron grille & tile brow',
@@ -1334,11 +1334,11 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-wall-stepped',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'wall',
-    name: 'Terraced Great Wall Ridge',
+    name: 'Terraced Mountain Castle Wall',
     subtitle: '3-tier ascending mountain wall · built-in stone stairs & stone gradient',
-    desc: 'Stepped mountain-ridge Great Wall rising cleanly across three fortified terraces with ascending stone rampart stairs, vertical ishigaki gradients and ceramic-tile coping.',
+    desc: 'Stepped mountain-ridge castle wall rising cleanly across three fortified terraces with ascending stone rampart stairs, vertical ishigaki gradients and ceramic-tile coping.',
     ...EA_WALL_SLIDERS,
     defaults: { width: 7, length: 23, wallHeight: 14, roofRise: 5 },
     build: (sz, m, palId) => buildEastAsianWallLayout(sz, m, palId, { seed: 5219, plan: 'stepped' }),
@@ -1347,11 +1347,11 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Fusions & Hybrids (6) ----
   {
     id: 'ea-fusion-generator',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'fusion',
-    name: 'East Asian Fusion Generator',
+    name: 'Japanese Fusion Generator',
     subtitle: 'Randomizable Pagoda Citadel, Bathhouse Inn, Astral Monastery, Bazaar & Watergate',
-    desc: 'Procedural East Asian architectural fusion generator blending classic temple, fortress, bathhouse, observatory and civic archetypes into dramatic multi-eave landmarks.',
+    desc: 'Procedural Japanese architectural fusion generator blending classic temple, fortress, bathhouse, observatory and civic archetypes into dramatic multi-eave landmarks.',
     defaults: { width: 21, length: 21, wallHeight: 11, roofRise: 7 },
     limits: { width: [15, 39], length: [15, 41], wallHeight: [9, 22], roofRise: [5, 16] },
     labels: { width: 'Build width', length: 'Build depth', wallHeight: 'Wall scale height', roofRise: 'Curved roof rise' },
@@ -1367,7 +1367,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-fortress-pagoda',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'fusion',
     name: 'Citadel Pagoda Keep',
     subtitle: 'Castle × Pagoda · ishigaki bastion, corner yaguras & 4-tier flying pagoda',
@@ -1379,7 +1379,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-bathhouse-inn',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'fusion',
     name: 'Grand Spirited Bathhouse & Ryokan',
     subtitle: 'Palace Manor × Onsen Inn · 3-tier cascading roofs, red bridge & boiler stack',
@@ -1391,7 +1391,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-astral-monastery',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'fusion',
     name: 'Celestial Mountain Monastery',
     subtitle: 'Observatory × Zen Temple · star-gazing dome, flying eave & engawa hall',
@@ -1403,7 +1403,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-market-drumtower',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'fusion',
     name: 'Imperial Market & Drumtower',
     subtitle: 'Guildhall × Drumtower · vaulted bazaar arcade, twin pavilions & 2-tier belfry',
@@ -1415,7 +1415,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-canal-watergate',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'fusion',
     name: 'Fortified Canal Watergate',
     subtitle: 'Covered Bridge × Gatehouse · vaulted waterway arch & twin 2-tier yaguras',
@@ -1429,11 +1429,11 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Temples & Shrines (3, category: 'church') ----
   {
     id: 'ea-grand-pagoda',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'church',
     name: 'Grand Five-Tier Pagoda',
     subtitle: '5 tapering curved-eave tiers · gilded sorin spire, engawa & approach torii',
-    desc: 'Iconic five-story East Asian temple pagoda tapering cleanly upward with sweeping concave upturned eaves, dougong bracket clusters, corner hanging lanterns, gilded sorin finial spire and front torii gate.',
+    desc: 'Iconic five-story Japanese temple pagoda tapering cleanly upward with sweeping concave upturned eaves, dougong bracket clusters, corner hanging lanterns, gilded sorin finial spire and front torii gate.',
     defaults: { width: 15, length: 15, wallHeight: 24, roofRise: 6 },
     limits: { width: [13, 27], length: [13, 27], wallHeight: [18, 40], roofRise: [4, 12] },
     labels: { width: 'Base tier width', length: 'Base tier depth', wallHeight: 'Total tier height', roofRise: 'Top roof rise' },
@@ -1441,7 +1441,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-kyoto-shrine',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'church',
     name: 'Kyoto Shrine & Torii Complex',
     subtitle: 'Irimoya sanctuary hall · twin flanking pavilions, engawa & grand torii',
@@ -1453,7 +1453,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-zen-monastery',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'church',
     name: 'Mountain Zen Monastery',
     subtitle: 'Double-eave meditation hall · stone terrace, shoji cloister & torii gate',
@@ -1467,11 +1467,11 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Houses & Estates (4, category: 'house') ----
   {
     id: 'ea-estate-generator',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'house',
-    name: 'East Asian Estate Generator',
-    subtitle: 'Randomizable Siheyuan, L-Shoin, U-Court, H-Compound & Mountain Villas',
-    desc: 'Procedural East Asian residential estate generator across 5 classic courtyard & garden floorplans — shuffle unique estates with sweeping irimoya roofs, engawa verandas, moon-viewing towers & garden torii gates.',
+    name: 'Japanese Estate Generator',
+    subtitle: 'Randomizable Yashiki, L-Shoin, U-Court, H-Compound & Mountain Villas',
+    desc: 'Procedural Japanese residential estate generator across 5 classic courtyard & garden floorplans — shuffle unique estates with sweeping irimoya roofs, engawa verandas, moon-viewing towers & garden torii gates.',
     defaults: { width: 15, length: 19, wallHeight: 7, roofRise: 6 },
     limits: { width: [11, 27], length: [15, 35], wallHeight: [6, 16], roofRise: [4, 14] },
     labels: { width: 'Main wing width', length: 'Estate depth', wallHeight: 'Wall height', roofRise: 'Curved roof rise' },
@@ -1487,9 +1487,9 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-siheyuan-manor',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'house',
-    name: 'Grand Siheyuan Courtyard Manor',
+    name: 'Grand Yashiki Courtyard Manor',
     subtitle: 'Formal 4-wing courtyard · south gate pavilion & veranda main hall',
     desc: 'Traditional four-sided courtyard compound enclosing a tranquil stone garden court with a formal raised north main hall, twin east-west gable wings and a south entry gatehouse pavilion.',
     defaults: { width: 15, length: 21, wallHeight: 7, roofRise: 6 },
@@ -1499,7 +1499,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-mountain-villa',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'house',
     name: 'Asymmetric Mountain Cedar Villa',
     subtitle: 'Stepped hillside terraces · engawa cedar hall & moon-viewing tower',
@@ -1511,7 +1511,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-machiya-townhouse',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'house',
     name: 'Traditional Machiya Townhouse',
     subtitle: 'Compact 2-story street merchant house · shoji lattice & curved awning',
@@ -1525,7 +1525,7 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Castles & Keeps (2, category: 'castle') ----
   {
     id: 'ea-tenshu-castle',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'castle',
     name: 'Grand Tenshu Castle Fortress',
     subtitle: 'Ishigaki bailey walls · 4 corner yaguras, otemon gate & 3-tier tenshu keep',
@@ -1537,7 +1537,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-imperial-citadel',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'castle',
     name: 'Imperial Palace Citadel Keep',
     subtitle: 'Stepped palace terrace · double-eave throne hall & 4 corner pavilions',
@@ -1551,11 +1551,11 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Inns & Teahouses (2, category: 'inn') ----
   {
     id: 'ea-teahouse-tavern',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'inn',
     name: 'Bamboo Teahouse & Noodle Tavern',
     subtitle: '2-story timber tavern · wrap-around engawa, kitchen annex & hearth stack',
-    desc: 'Cozy standalone East Asian roadside teahouse and noodle tavern with a ground-floor veranda dining lounge, lantern-lit upper guest loft, side kitchen annex, stone hearth chimney and double curved eaves.',
+    desc: 'Cozy standalone Japanese roadside teahouse and noodle tavern with a ground-floor veranda dining lounge, lantern-lit upper guest loft, side kitchen annex, stone hearth chimney and double curved eaves.',
     defaults: { width: 13, length: 17, wallHeight: 9, roofRise: 6 },
     limits: { width: [11, 25], length: [15, 33], wallHeight: [8, 18], roofRise: [5, 14] },
     labels: { width: 'Teahouse width', length: 'Teahouse length', wallHeight: 'Wall height', roofRise: 'Curved roof rise' },
@@ -1563,7 +1563,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-riverside-ryokan',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'inn',
     name: 'Grand Riverside Ryokan & Coaching Inn',
     subtitle: 'Vaulted carriage arch · twin guest & onsen bath wings + steaming pavilion',
@@ -1577,7 +1577,7 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Astrology & Towers (2, category: 'observatory') ----
   {
     id: 'ea-celestial-observatory',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'observatory',
     name: 'Imperial Celestial Observatory',
     subtitle: 'Cylindrical star drum · flying mid-eave, armillary deck & celestial dome',
@@ -1589,7 +1589,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-drum-bell-tower',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'observatory',
     name: 'Grand Drum & Bell Tower',
     subtitle: '4-way arched stone base · 2-tier crimson belfry, flying eaves & sorin spire',
@@ -1603,7 +1603,7 @@ export const EAST_ASIAN_LAYOUTS = [
   // ---- Guilds & Civic (2, category: 'guild') ----
   {
     id: 'ea-tea-guildhall',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'guild',
     name: 'Grand Silk & Tea Merchant Guildhall',
     subtitle: 'Open vaulted bazaar loggia · twin gabled pavilions & ceremonial pailou',
@@ -1615,7 +1615,7 @@ export const EAST_ASIAN_LAYOUTS = [
   },
   {
     id: 'ea-scroll-archive',
-    style: 'east-asian',
+    style: 'japanese',
     category: 'guild',
     name: 'Imperial Scroll Archive & Academy',
     subtitle: 'Double-eave scholars’ library · engawa cloister, study alcoves & torii',

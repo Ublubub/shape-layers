@@ -79,10 +79,10 @@ export const STYLES = [
     ],
   },
   {
-    id: 'east-asian',
-    name: 'East Asian',
+    id: 'japanese',
+    name: 'Japanese',
     icon: '⛩',
-    tagline: 'Sweeping curved eaves, tiered pagodas, ishigaki stone walls, courtyards & timber brackets',
+    tagline: 'Sweeping curved eaves, tiered pagodas, ishigaki castle walls, engawa verandas & torii gates',
     defaultPalette: 'kyoto-crimson',
     palettes: EAST_ASIAN_PALETTES,
     categories: [

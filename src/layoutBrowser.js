@@ -1329,10 +1329,10 @@ export class LayoutBrowser {
         <div class="lb-soon-ico">${st.icon}</div>
         <h3>${st.name} layouts are coming next</h3>
         <p class="muted">${st.tagline}.</p>
-        <p class="muted">We're building out one architectural style at a time with full size controls and curated block palettes. Explore <b>🏰 Gothic</b> or <b>⛩ East Asian</b> right now.</p>
+        <p class="muted">We're building out one architectural style at a time with full size controls and curated block palettes. Explore <b>🏰 Gothic</b> or <b>⛩ Japanese</b> right now.</p>
         <div class="btn-row" style="justify-content:center;gap:8px">
           <button type="button" class="primary" id="lb-back-gothic">Explore Gothic</button>
-          <button type="button" id="lb-back-ea">Explore East Asian</button>
+          <button type="button" id="lb-back-ea">Explore Japanese</button>
         </div>
       </div>`;
       $('lb-back-gothic').onclick = () => {
@@ -1343,16 +1343,16 @@ export class LayoutBrowser {
         this.renderStyles(); this.renderCategories(); this.renderGrid(); this.renderInspector();
       };
       $('lb-back-ea').onclick = () => {
-        this.styleId = 'east-asian'; this.category = 'all';
-        this.paletteId = getStyle('east-asian').defaultPalette;
-        const first = LAYOUTS.find((l) => l.style === 'east-asian');
+        this.styleId = 'japanese'; this.category = 'all';
+        this.paletteId = getStyle('japanese').defaultPalette;
+        const first = LAYOUTS.find((l) => l.style === 'japanese');
         if (first) this.layoutId = first.id;
         this.renderStyles(); this.renderCategories(); this.renderGrid(); this.renderInspector();
       };
       return;
     }
     insp.hidden = false;
-    const isEA = st.id === 'east-asian';
+    const isEA = st.id === 'japanese';
     const catLabels = {
       wall: 'Walls',
       fusion: 'Fusion',
@@ -1432,8 +1432,8 @@ export class LayoutBrowser {
               ? '🎲 Generate random wall segment'
               : l.category === 'fusion'
                 ? `🎲 Generate random ${styleName} fusion`
-                : l.style === 'east-asian'
-                  ? '🎲 Generate random East Asian estate'
+                : l.style === 'japanese'
+                  ? '🎲 Generate random Japanese estate'
                   : '🎲 Generate random Gothic manor';
           } else {
             randBtn.textContent = `🎲 Shuffle ${activePlan ? activePlan.title : 'layout'} variations`;

@@ -134,7 +134,7 @@ export function buildEastAsianWall(rawCfg = {}) {
   const pal = eastAsianFramePalette(sp.paletteId);
   const { W, totalH, D, H, T, halfT, parapetH, stepRise, tier, edges, connectors, bastions, gate, baySpacing, seed, paletteId } = sp;
 
-  const stamp = newStamp(rawCfg.name || `East Asian ${sp.plan} wall`, [W, totalH, D]);
+  const stamp = newStamp(rawCfg.name || `Japanese ${sp.plan} wall`, [W, totalH, D]);
   const b = stamp.blocks;
   const set = (x, y, z, st, overwrite = true) => {
     const xi = Math.round(x), yi = Math.round(y), zi = Math.round(z);

@@ -296,7 +296,7 @@ export function buildEastAsianRoof(rawCfg = {}) {
   const gableEnds = rawCfg.gableEnds || 'both'; // 'both' | 'front' | 'back' | 'none'
 
   const [W, H, D] = eastAsianFrameSize(rawCfg);
-  const stamp = newStamp(rawCfg.name || `East Asian ${style} roof`, [W, H, D]);
+  const stamp = newStamp(rawCfg.name || `Japanese ${style} roof`, [W, H, D]);
   const b = stamp.blocks;
   const set = (x, y, z, st, overwrite = true) => {
     const xi = Math.round(x), yi = Math.round(y), zi = Math.round(z);
@@ -567,7 +567,7 @@ export function buildEastAsianFacade(rawCfg = {}) {
   const ishigakiPlinth = !!rawCfg.plinth;
 
   const [W, H, D] = eastAsianFrameSize(rawCfg);
-  const stamp = newStamp(rawCfg.name || 'East Asian timber facade', [W, H, D]);
+  const stamp = newStamp(rawCfg.name || 'Japanese timber facade', [W, H, D]);
   const b = stamp.blocks;
   const set = (x, y, z, st, overwrite = true) => {
     const xi = Math.round(x), yi = Math.round(y), zi = Math.round(z);
@@ -683,7 +683,7 @@ export function buildEastAsianTorii(rawCfg = {}) {
   const span = oddInt(rawCfg.portalWidth ?? rawCfg.span ?? 7, 5);
   const h = clamp(Math.round(rawCfg.portalHeight ?? rawCfg.wallHeight ?? 8), 6, 16);
   const [W, H, D] = eastAsianFrameSize(rawCfg);
-  const stamp = newStamp(rawCfg.name || 'East Asian Torii Gate', [W, H, D]);
+  const stamp = newStamp(rawCfg.name || 'Japanese Torii Gate', [W, H, D]);
   const b = stamp.blocks;
   const set = (x, y, z, st) => {
     const xi = Math.round(x), yi = Math.round(y), zi = Math.round(z);
