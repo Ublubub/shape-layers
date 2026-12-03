@@ -252,62 +252,106 @@ function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
   const t = 2; // masonry wall thickness
   const aisleW = Math.max(3, Math.round(W * 0.42));
   const aisleH = Math.max(5, Math.round(H * 0.56));
+  const aisleRoofH = 2.5;
   const transL = odd(W + 2 * aisleW + 6, W + 10);
   const transW = odd(Math.max(7, Math.round(W * 0.85)), 7);
   const transZ = Math.round(-L * 0.08);
   const towerW = Math.max(5, odd(W * 0.44, 5));
   const towerH = Math.round(H + R * 0.85);
   const spireH = Math.round(R * 1.15);
-  const towerX = W / 2 + aisleW - towerW / 2 + 0.5;
+  const towerX = Math.max(W / 2 - t + towerW / 2 + 0.5, W / 2 + aisleW - towerW / 2 + 0.5);
   const westZ = L / 2;
   const eastZ = -L / 2;
   const apseR = Math.max(4, Math.round(W * 0.42));
+  const baySpacing = Math.max(5, Math.round(W * 0.42));
+  const transSkipZ = [transZ - transW / 2 - 0.5, transZ + transW / 2 + 0.5];
+  const towerSkipZ = [westZ - towerW - 0.5, L];
   const out = [];
 
-  // 1. Foundation plinth
+  // 1. Foundation plinths (nave, transept & east apse floor)
   out.push(box('Nave plinth', m.trim, [0, 0.5, 0], [W + 2 * aisleW + 2, 1, L + 2], 'Foundation'));
   out.push(box('Transept plinth', m.trim, [0, 0.5, transZ], [transL + 2, 1, transW + 2], 'Foundation'));
+  out.push(cyl('Apse plinth', m.trim, [0, 0.5, eastZ], [W + 1, 1, apseR * 2 + 2], 'Foundation'));
 
-  // 2. Main nave, side aisles, transept, east apse (solids -> cavities)
+  // 2. Main nave, side aisles, transept, east apse + split aisle roofs & hollow apse roof (solids -> cavities)
   out.push(box('Main nave walls', m.wall, [0, 1 + H / 2, 0], [W, H, L], 'Nave'));
   out.push(box('Side aisles', m.infill, [0, 1 + aisleH / 2, 0], [W + 2 * aisleW, aisleH, L - 2], 'Nave'));
   out.push(box('Transept hall', m.wall, [0, 1 + H / 2, transZ], [transL, H, transW], 'Transept'));
   out.push(tube('East apse wall', m.wall, [0, 1 + (H * 0.82) / 2, eastZ], [W - 1, H * 0.82, apseR * 2], t, 'Nave'));
 
-  // Carve hollow interior: nave, aisles, transept, apse
+  // Lean-to aisle roofs split cleanly around the transept so wedges never poke into the transept hall
+  const aisleSegs = [
+    ['East', -L / 2 + 1, transZ - transW / 2],
+    ['West', transZ + transW / 2, L / 2 - 1],
+  ];
+  for (const [segLbl, z0, z1] of aisleSegs) {
+    const segLen = z1 - z0;
+    if (segLen < 1.5) continue;
+    const zc = (z0 + z1) / 2;
+    for (const side of [-1, 1]) {
+      out.push(wedge(`${side < 0 ? 'Left' : 'Right'} ${segLbl.toLowerCase()} aisle roof`, m.roof,
+        [side * (W / 2 + aisleW / 2), 1 + aisleH + aisleRoofH / 2 - 0.25, zc],
+        [aisleW + 1, aisleRoofH, segLen], side < 0 ? 180 : 0, 'Roof'));
+    }
+  }
+
+  // East apse half-cone roof (hollowed & cleared on nave side before Nave gothic roof)
+  out.push(cone('Apse roof', m.roof, [0, 1 + H * 0.82 + R * 0.42, eastZ], [W, R * 0.84, apseR * 2 + 1], 'Roof'));
+  out.push(carve('cone', 'Apse roof interior', [0, 1 + H * 0.82 + R * 0.34, eastZ],
+    [Math.max(3, W - 2 * t), R * 0.72, Math.max(3, apseR * 2 + 1 - 2 * t)], 'Roof'));
+  out.push(carve('box', 'Apse nave clearing', [0, 1 + H * 0.82 + R * 0.42, eastZ + apseR / 2 + 1.5],
+    [Math.max(3, W - 2 * t), R * 0.9, apseR + 1], 'Roof'));
+
+  // Carve completely hollow, unobstructed interior: nave, side aisles, transept, apse & sanctuary archway
   out.push(carve('box', 'Nave interior', [0, 1 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Nave'));
   out.push(carve('box', 'Aisles interior', [0, 1 + (aisleH - 1.5) / 2, 0], [W + 2 * aisleW - 2 * t, aisleH - 1.5, L - 2 * t - 2], 'Nave'));
   out.push(carve('box', 'Transept interior', [0, 1 + H / 2, transZ], [transL - 2 * t, H + 0.5, transW - 2 * t], 'Transept'));
-  out.push(carve('cylinder', 'Apse interior', [0, 1 + (H * 0.78) / 2, eastZ], [W - 1 - 2 * t, H * 0.78, apseR * 2 - 2 * t], 'Nave'));
+  out.push(carve('cylinder', 'Apse interior', [0, 1 + (H * 0.8) / 2, eastZ], [W - 1 - 2 * t, H * 0.8, apseR * 2 - 2 * t], 'Nave'));
+  out.push(carve('box', 'Apse sanctuary archway', [0, 1 + (H * 0.78) / 2, eastZ + 1], [W - 1 - 2 * t, H * 0.78, t * 2 + 1], 'Nave'));
 
-  // Interior arcade pillars separating nave & side aisles
-  const baySpacing = Math.max(5, Math.round(W * 0.42));
-  const bayCount = Math.max(3, Math.floor((L - 8) / baySpacing));
-  const bayStart = -((bayCount - 1) * baySpacing) / 2;
-  for (const side of [-1, 1]) {
-    out.push(box(side < 0 ? 'Left arcade piers' : 'Right arcade piers', m.trim,
-      [side * (W / 2 - 0.5), 1 + aisleH / 2, bayStart], [1.5, aisleH, 1.5], 'Nave',
-      { repeat: { count: bayCount, axis: 'z', spacing: baySpacing } }));
-  }
-
-  // 3. Multi-layer Exterior Wall Volume (pilasters, plinths, stringcourses, deeply recessed stained-glass lancets & gargoyles)
+  // 3. Multi-layer Exterior Wall Volume (strictly on exposed exterior faces; never crossing aisles, transept, apse, or towers)
   out.push(wallVolume('Aisle wall volume & lancets', [0, 1, 0], {
     span: W + 2 * aisleW, length: L - 2, wallHeight: aisleH,
     stories: 1, baySpacing, recessDepth: 2, windowStyle: 'lancet',
     sides: { front: false, back: true, left: true, right: true },
+    skipRanges: {
+      back: [[-W / 2, W / 2]],
+      left: [transSkipZ, towerSkipZ],
+      right: [transSkipZ, towerSkipZ],
+    },
     gargoyles: true, paletteId: palId,
   }, 'Exterior Detail'));
-  out.push(wallVolume('Nave clerestory volume & lancets', [0, 1, 0], {
+  out.push(wallVolume('West facade volume & lancets', [0, 1, 0], {
     span: W, length: L, wallHeight: H,
     stories: 2, baySpacing, recessDepth: 2, windowStyle: 'lancet',
-    sides: { front: true, back: false, left: true, right: true },
-    skipCenterFront: true, gargoyles: true, paletteId: palId,
+    sides: { front: true, back: false, left: false, right: false },
+    skipCenterFront: true, gargoyles: false, paletteId: palId,
   }, 'Exterior Detail'));
+  const clereBaseY = 1 + aisleH + 1;
+  const clereH = H - aisleH - 1;
+  if (clereH >= 4) {
+    out.push(wallVolume('Nave clerestory volume & lancets', [0, clereBaseY, 0], {
+      span: W, length: L, wallHeight: clereH,
+      stories: 1, baySpacing, recessDepth: 2, windowStyle: 'lancet', plinth: false,
+      sides: { front: false, back: false, left: true, right: true },
+      skipRanges: {
+        left: [transSkipZ, towerSkipZ],
+        right: [transSkipZ, towerSkipZ],
+      },
+      gargoyles: true, paletteId: palId,
+    }, 'Exterior Detail'));
+  }
+  const transFrontBackSkip = [
+    [-W / 2 - 0.5, W / 2 + 0.5],
+    { min: -(W / 2 + aisleW + 0.5), max: W / 2 + aisleW + 0.5, maxY: aisleH + 2 },
+  ];
   out.push(wallVolume('Transept wall volume & lancets', [0, 1, transZ], {
     span: transL, length: transW, wallHeight: H,
     stories: 2, baySpacing, recessDepth: 2, windowStyle: 'lancet',
     sides: { front: true, back: true, left: true, right: true },
-    skipCenterLeft: true, skipCenterRight: true, gargoyles: true, paletteId: palId,
+    skipCenterLeft: true, skipCenterRight: true,
+    skipRanges: { front: transFrontBackSkip, back: transFrontBackSkip },
+    gargoyles: true, paletteId: palId,
   }, 'Exterior Detail'));
 
   // 4. Grand West Triple Portal + Triforium Gallery, Transept Portals & Circular Stained-Glass Rose Windows
@@ -337,26 +381,22 @@ function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
     { params: { point: 1.15, thickness: 2, join: true, innerMat: m.infill } }));
   out.push(gothicRoof('Transept gothic roof', m.roof, [0, 1 + H + R / 2, transZ], [transW + 2, R, transL + 2], 'Roof',
     { rotation: [0, 90, 0], params: { point: 1.15, thickness: 2, join: true, innerMat: m.infill } }));
-  // Lean-to aisle roofs
-  for (const side of [-1, 1]) {
-    out.push(wedge(side < 0 ? 'Left aisle roof' : 'Right aisle roof', m.roof,
-      [side * (W / 2 + aisleW / 2), 1 + aisleH + 1.5, 0], [aisleW + 1, 3, L - 1], side < 0 ? 180 : 0, 'Roof'));
-  }
-  // East apse half-cone roof
-  out.push(cone('Apse roof', m.roof, [0, 1 + H * 0.82 + R * 0.42, eastZ], [W, R * 0.84, apseR * 2 + 1], 'Roof'));
 
-  // 6. Block-exact Gothic Framing: interior fence trusses, stone ribs & lanterns + exterior flying buttresses & gable crockets
+  // 6. Block-exact Gothic Framing: high vaulted ribs/trusses (corbeled at eaves, clear of crossing) + exterior flying buttresses above aisle roofs
   out.push(gothicFrame('Nave ribs, trusses & flying buttresses', [0, 1, 0], {
     span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
     thickness: 2, point: 1.15, baySpacing, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'flying', buttressGap: Math.max(2, aisleW), lanterns: true,
+    buttresses: 'flying', buttressGap: Math.max(2, aisleW), buttressMinY: aisleH + 2,
+    pilasterMinY: H - 1, skipZRanges: [transSkipZ], skipButtressZRanges: [towerSkipZ],
+    lanterns: true,
   }, 'Gothic Framing'));
   out.push(gothicFrame('Transept ribs & gable trim', [0, 1, transZ], {
     span: transW + 2, rise: R, length: transL + 2, wallHeight: H, wallSpan: transW,
     thickness: 2, point: 1.15, baySpacing, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'none', lanterns: true,
+    buttresses: 'none', pilasterMinY: H - 1, skipZRanges: [[-W / 2 - 0.5, W / 2 + 0.5]],
+    lanterns: true,
   }, 'Gothic Framing', { rotation: [0, 90, 0] }));
 
   // 7. Twin West Front Bell Towers + Block-exact Belfry Louvres, Corner Buttresses, Pinnacles & Spires
@@ -367,6 +407,7 @@ function buildGrandCathedral(sz, m, palId = 'dark-gothic') {
     out.push(carve('box', `${lbl} tower hollow`, [side * towerX, 1 + towerH / 2, tz], [towerW - 2.5, towerH - 2, towerW - 2.5], 'Towers'));
     out.push(towerDetails(`${lbl} bell tower details`, [side * towerX, 1, tz], {
       span: towerW, wallHeight: towerH, paletteId: palId,
+      faceMinY: { back: aisleH + 2, [side < 0 ? 'right' : 'left']: H },
     }, 'Towers'));
     out.push(pyr(`${lbl} tower spire`, m.roof, [side * towerX, 1 + towerH + 0.5 + spireH / 2, tz], [towerW + 0.5, spireH, towerW + 0.5], 'Spires'));
   }
@@ -436,6 +477,7 @@ function buildGothicAbbey(sz, m, palId = 'dark-gothic') {
   // West bell tower detailing (corner buttresses, belfry louvres, stringcourse, 4 pinnacles) + pointed portal
   out.push(towerDetails('Bell tower buttresses & belfry', [0, 1, towerZ], {
     span: towerW, wallHeight: towerH, paletteId: palId,
+    faceMinY: { back: H },
   }, 'Tower'));
   out.push(gothicPortal('West abbey portal', [0, 1, towerZ + towerW / 2], '+z', {
     portalStyle: 'pointed_gable', portalWidth: doorW, portalHeight: doorH, paletteId: palId,
@@ -456,7 +498,7 @@ function buildGothicAbbey(sz, m, palId = 'dark-gothic') {
     span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
     thickness: 2, point: 1.25, baySpacing, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'flying', buttressGap: 2, lanterns: true,
+    buttresses: 'flying', buttressGap: 2, pilasterMinY: H - 1, lanterns: true,
   }, 'Gothic Framing'));
   out.push(gothicFrame('Chancel gable & trusses', [0, 1, chancelZ], {
     span: chancelW + 2, rise: chancelR, length: chancelL + 2, wallHeight: chancelH, wallSpan: chancelW,
@@ -1213,26 +1255,39 @@ function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   features.push(fourBastions ? '4 bastion turrets' : '2 front bastions');
 
   // 2. Cruciform Cathedral Nave & Transept Rising Above the Bastion
+  const transSkipZ = [transZ - transW / 2 - 0.5, transZ + transW / 2 + 0.5];
+  const twX = naveW / 2 + towerW / 2 - 1;
+  const twZ = L / 2 - towerW / 2 + 0.5;
+  const towerSkipZ = [twZ - towerW / 2 - 0.5, L];
+
   out.push(box('Abbey nave walls', m.wall, [0, 2 + naveH / 2, 0], [naveW, naveH, naveL], 'Nave'));
   out.push(box('Abbey transept walls', m.infill, [0, 2 + (naveH - 1) / 2, transZ], [transL, naveH - 1, transW], 'Transept'));
-  out.push(carve('box', 'Abbey nave interior', [0, 2 + naveH / 2, 0], [naveW - 2 * t, naveH + 0.5, naveL - 2 * t], 'Nave'));
-  out.push(carve('box', 'Abbey transept interior', [0, 2 + (naveH - 1) / 2, transZ], [transL - 2 * t, naveH - 0.5, transW - 2 * t], 'Transept'));
 
-  // Optional rounded east sanctuary apse
+  // Optional rounded east sanctuary apse (hollowed & cleared on nave side before nave/apse interior carves)
   if (hasApse) {
     const apseR = Math.max(4, Math.round(naveW * 0.44));
     out.push(tube('Sanctuary apse', m.wall, [0, 2 + (naveH * 0.8) / 2, -naveL / 2], [naveW - 1, naveH * 0.8, apseR * 2], t, 'Nave'));
-    out.push(carve('cylinder', 'Apse interior', [0, 2 + (naveH * 0.76) / 2, -naveL / 2], [Math.max(3, naveW - 1 - 2 * t), naveH * 0.76, Math.max(3, apseR * 2 - 2 * t)], 'Nave'));
     out.push(cone('Apse conical roof', m.roof, [0, 2 + naveH * 0.8 + R * 0.35, -naveL / 2], [naveW + 0.5, R * 0.7, apseR * 2 + 0.5], 'Roof'));
+    out.push(carve('cone', 'Apse roof hollow', [0, 2 + naveH * 0.8 + R * 0.28, -naveL / 2],
+      [Math.max(3, naveW + 0.5 - 2 * t), R * 0.58, Math.max(3, apseR * 2 + 0.5 - 2 * t)], 'Roof'));
+    out.push(carve('box', 'Apse nave clearing', [0, 2 + naveH * 0.8 + R * 0.35, -naveL / 2 + apseR / 2 + 1.5],
+      [Math.max(3, naveW - 2 * t), R * 0.8, apseR + 1], 'Roof'));
+    out.push(carve('cylinder', 'Apse interior', [0, 2 + (naveH * 0.76) / 2, -naveL / 2], [Math.max(3, naveW - 1 - 2 * t), naveH * 0.76, Math.max(3, apseR * 2 - 2 * t)], 'Nave'));
+    out.push(carve('box', 'Apse sanctuary archway', [0, 2 + (naveH * 0.74) / 2, -naveL / 2 + 1], [Math.max(3, naveW - 1 - 2 * t), naveH * 0.74, t * 2 + 1], 'Nave'));
     features.push('Sanctuary apse');
   }
 
-  // Cathedral lancets & wall volume on upper nave and transept gables
+  out.push(carve('box', 'Abbey nave interior', [0, 2 + naveH / 2, 0], [naveW - 2 * t, naveH + 0.5, naveL - 2 * t], 'Nave'));
+  out.push(carve('box', 'Abbey transept interior', [0, 2 + (naveH - 1) / 2, transZ], [transL - 2 * t, naveH - 0.5, transW - 2 * t], 'Transept'));
+
+  // Cathedral lancets & wall volume on upper nave and transept gables (clear of crossing & towers)
   out.push(wallVolume('Nave lancet clerestory', [0, 2, 0], {
     span: naveW, length: naveL, wallHeight: naveH, stories: 2, baySpacing: 5, recessDepth: 2,
     windowStyle: 'lancet', gargoyles: true,
     sides: { front: true, back: !hasApse, left: true, right: true },
-    skipCenterFront: true, paletteId: palId,
+    skipCenterFront: true,
+    skipRanges: { left: [transSkipZ, towerSkipZ], right: [transSkipZ, towerSkipZ] },
+    paletteId: palId,
   }, 'Nave'));
   out.push(wallVolume('Transept gable detail', [0, 2, transZ], {
     span: transL, length: transW, wallHeight: naveH - 1, stories: 2, baySpacing: 5, recessDepth: 1,
@@ -1240,14 +1295,13 @@ function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
   }, 'Transept'));
 
   // 3. Twin Cathedral Bell Towers Flanking the Fortified Front Gatehouse (+Z)
-  const twX = naveW / 2 + towerW / 2 - 1;
-  const twZ = L / 2 - towerW / 2 + 0.5;
   for (const s of [-1, 1]) {
     const lbl = s < 0 ? 'West' : 'East';
     out.push(box(`${lbl} abbey tower`, m.wall, [s * twX, 2 + towerH / 2, twZ], [towerW, towerH, towerW], 'Towers'));
     out.push(carve('box', `${lbl} tower shaft`, [s * twX, 2 + towerH / 2, twZ], [Math.max(2, towerW - 2), towerH - 1, Math.max(2, towerW - 2)], 'Towers'));
     out.push(towerDetails(`${lbl} tower belfry & pinnacles`, [s * twX, 2, twZ], {
       span: towerW, wallHeight: towerH, paletteId: palId,
+      faceMinY: { [s < 0 ? 'right' : 'left']: naveH },
     }, 'Towers'));
     out.push(pyr(`${lbl} tower spire`, m.roof, [s * twX, 2 + towerH + spireH / 2, twZ], [towerW + 1, spireH, towerW + 1], 'Towers'));
   }
@@ -1272,13 +1326,16 @@ function buildCathedralCastleFusion(sz, m, palId = 'dark-gothic', opts = {}) {
     span: naveW + 2, rise: R, length: naveL + 2, wallHeight: naveH, wallSpan: naveW,
     thickness: 2, point: roofPt, baySpacing: 5, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'flying', buttressGap: Math.max(2, Math.round((W - naveW) * 0.25)), lanterns: true,
+    buttresses: 'flying', buttressGap: Math.max(2, Math.round((W - naveW) * 0.25)),
+    pilasterMinY: naveH - 1, skipZRanges: [transSkipZ], skipButtressZRanges: [towerSkipZ],
+    lanterns: true,
   }, 'Gothic Framing'));
   out.push(gothicFrame('Transept trusses & gables', [0, 2, transZ], {
     span: transW + 2, rise: R - 1, length: transL + 2, wallHeight: naveH - 1, wallSpan: transW,
     thickness: 2, point: roofPt, baySpacing: 5, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'none', lanterns: false,
+    buttresses: 'none', pilasterMinY: naveH - 2, skipZRanges: [[-naveW / 2 - 0.5, naveW / 2 + 0.5]],
+    lanterns: false,
   }, 'Gothic Framing', { rotation: [0, 90, 0] }));
   out.push(pyr('Crossing flèche spire', m.trim, [0, 2 + naveH + R * 0.75 + R * 0.55, transZ], [3, R * 1.1, 3], 'Roof'));
 
@@ -2154,11 +2211,17 @@ function buildGothicScriptorium(sz, m, palId = 'dark-gothic') {
   // 2. Tall Double-Story Vaulted Reading Hall Nave
   out.push(box('Scriptorium reading hall walls', m.wall, [0, 2 + H / 2, 0], [W, H, L], 'Reading Hall'));
   out.push(carve('box', 'Scriptorium reading interior', [0, 2 + H / 2, 0], [W - 2 * t, H + 0.5, L - 2 * t], 'Reading Hall'));
+  const alcoveSkipZ = [-alcoveW / 2 - 0.5, alcoveW / 2 + 0.5];
   out.push(wallVolume('Scriptorium 2-tier lancets', [0, 2, 0], {
     span: W, length: L, wallHeight: H, stories: 2, baySpacing: 4, recessDepth: 2,
     windowStyle: 'lancet', gargoyles: true,
     sides: { front: true, back: true, left: true, right: true },
-    skipCenterFront: true, skipCenterBack: true, paletteId: palId,
+    skipCenterFront: true, skipCenterBack: true,
+    skipRanges: {
+      left: [{ min: alcoveSkipZ[0], max: alcoveSkipZ[1], maxY: alcoveH + 2 }],
+      right: [{ min: alcoveSkipZ[0], max: alcoveSkipZ[1], maxY: alcoveH + 2 }],
+    },
+    paletteId: palId,
   }, 'Reading Hall'));
 
   // 3. Twin Flanking Archive Study Alcoves (East & West)
@@ -2184,7 +2247,8 @@ function buildGothicScriptorium(sz, m, palId = 'dark-gothic') {
     span: W + 2, rise: R, length: L + 2, wallHeight: H, wallSpan: W,
     thickness: 2, point: 1.28, baySpacing: 5, paletteId: palId,
     interiorBeams: true, interiorRibs: true, exteriorTrim: true, gableEnds: 'both',
-    buttresses: 'flying', buttressGap: 2, lanterns: true,
+    buttresses: 'flying', buttressGap: 2, pilasterMinY: H - 1, skipButtressZRanges: [alcoveSkipZ],
+    lanterns: true,
   }, 'Gothic Framing'));
   out.push(pyr('Scriptorium lantern flèche', m.trim, [0, 2 + H + R * 0.78 + R * 0.55, 0], [3, R * 1.1, 3], 'Roof'));
 

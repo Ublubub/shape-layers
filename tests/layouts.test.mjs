@@ -979,6 +979,97 @@ test('Japanese Estate & Fusion generators and standalone category buildings voxe
   assert.equal(vWg.kind[(2 * vWg.D + cz) * vWg.W + cx], AIR, 'Japanese Canal Watergate central waterway archway must be open air');
 });
 
+test('Gothic Grand Cathedral keeps nave, side aisles, transept crossing, and east apse completely hollow and walkable', () => {
+  const scales = [
+    { label: 'compact', over: { width: 11, length: 23, wallHeight: 10, roofRise: 8 } },
+    { label: 'standard', over: {} },
+    { label: 'grand', over: { width: 19, length: 45, wallHeight: 18, roofRise: 15 } },
+  ];
+
+  for (const { label, over } of scales) {
+    const plan = buildLayout('gothic-cathedral', over, 'dark-gothic');
+    const v = voxelizeLayout(plan);
+    const [ox, oy, oz] = plan.bounds.min;
+    const cellAt = (wx, wy, wz) => {
+      const i = Math.floor(wx - ox), j = Math.floor(wy - oy), k = Math.floor(wz - oz);
+      if (i < 0 || j < 0 || k < 0 || i >= v.W || j >= v.H || k >= v.D) return -1;
+      return v.kind[i + k * v.W + j * v.W * v.D];
+    };
+
+    const W = plan.size.width % 2 === 0 ? plan.size.width + 1 : plan.size.width;
+    const L = plan.size.length % 2 === 0 ? plan.size.length + 1 : plan.size.length;
+    const H = Math.max(8, Math.round(plan.size.wallHeight));
+    const aisleW = Math.max(3, Math.round(W * 0.42));
+    const aisleH = Math.max(5, Math.round(H * 0.56));
+    const transL = ((W + 2 * aisleW + 6) % 2 === 0) ? W + 2 * aisleW + 7 : W + 2 * aisleW + 6;
+    const transZ = Math.round(-L * 0.08);
+    const towerW = Math.max(5, Math.round(W * 0.44) | 1);
+
+    // 1. Center nave + crossing + sanctuary apse archway must be 100% open air from east apse to west interior
+    for (let wy = 2; wy <= Math.min(6, aisleH - 2); wy++) {
+      for (let wz = Math.ceil(-L / 2 - 1); wz <= Math.floor(L / 2 - 3); wz++) {
+        assert.equal(
+          cellAt(0, wy, wz), AIR,
+          `gothic-cathedral (${label}) nave centerline must be hollow at (0, ${wy}, ${wz})`,
+        );
+      }
+    }
+
+    // 2. Full transept arm-to-arm passage through the crossing must be 100% open air (no buttresses/walls cutting across!)
+    for (let wy = 2; wy <= Math.min(6, aisleH - 2); wy++) {
+      for (let wx = Math.ceil(-transL / 2 + 3); wx <= Math.floor(transL / 2 - 3); wx++) {
+        assert.equal(
+          cellAt(wx, wy, transZ), AIR,
+          `gothic-cathedral (${label}) transept must be hollow at (${wx}, ${wy}, ${transZ})`,
+        );
+      }
+    }
+
+    // 3. Both side aisles (between nave wall and outer aisle wall) must be 100% open air with zero lower flyers or divider walls!
+    const aisleMidX = Math.round(W / 2 + aisleW / 2 - 1);
+    const maxAisleZ = Math.floor(L / 2 - towerW - 2);
+    for (const side of [-1, 1]) {
+      for (let wy = 2; wy <= Math.min(5, aisleH - 2); wy++) {
+        for (let wz = Math.ceil(-L / 2 + 4); wz <= maxAisleZ; wz++) {
+          assert.equal(
+            cellAt(side * aisleMidX, wy, wz), AIR,
+            `gothic-cathedral (${label}) ${side < 0 ? 'left' : 'right'} side aisle must be hollow at (${side * aisleMidX}, ${wy}, ${wz})`,
+          );
+        }
+      }
+    }
+
+    // 4. Exterior flying buttress piers must still stand cleanly outside the outer aisle walls
+    const buttressX = Math.floor(W / 2 + aisleW + 1);
+    let buttressBlocks = 0;
+    for (let wy = 2; wy <= H + 2; wy++) {
+      for (let wz = Math.ceil(-L / 2 + 2); wz <= maxAisleZ; wz++) {
+        if (cellAt(buttressX, wy, wz) !== AIR) buttressBlocks++;
+        if (cellAt(-buttressX, wy, wz) !== AIR) buttressBlocks++;
+      }
+    }
+    assert.ok(buttressBlocks >= 20, `gothic-cathedral (${label}) should retain exterior flying buttress piers`);
+  }
+
+  // Sibling cruciform / winged Gothic builds: Cathedral-Castle fusion & Scriptorium must keep crossings & alcoves clear
+  const ccPlan = buildLayout('gothic-cathedral-castle', {}, 'dark-gothic');
+  const vCc = voxelizeLayout(ccPlan);
+  const [ccOx, ccOy, ccOz] = ccPlan.bounds.min;
+  const ccAt = (wx, wy, wz) => vCc.kind[Math.floor(wx - ccOx) + Math.floor(wz - ccOz) * vCc.W + Math.floor(wy - ccOy) * vCc.W * vCc.D];
+  const ccTransZ = Math.round(-ccPlan.size.length * 0.1);
+  for (let wx = -8; wx <= 8; wx++) {
+    assert.equal(ccAt(wx, 4, ccTransZ), AIR, `gothic-cathedral-castle crossing must be hollow at (${wx}, 4, ${ccTransZ})`);
+  }
+
+  const scPlan = buildLayout('gothic-scriptorium', {}, 'dark-gothic');
+  const vSc = voxelizeLayout(scPlan);
+  const [scOx, scOy, scOz] = scPlan.bounds.min;
+  const scAt = (wx, wy, wz) => vSc.kind[Math.floor(wx - scOx) + Math.floor(wz - scOz) * vSc.W + Math.floor(wy - scOy) * vSc.W * vSc.D];
+  for (let wx = -7; wx <= 7; wx++) {
+    assert.equal(scAt(wx, 4, 0), AIR, `gothic-scriptorium alcove passage must be open air at (${wx}, 4, 0)`);
+  }
+});
+
 
 
 

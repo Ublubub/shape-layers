@@ -140,6 +140,10 @@ export function defaultGothicFrame(over = {}) {
     gableWalls: true,     // solid masonry tympanum walls closing active gable ends flush with walls below
     buttresses: 'flying', // 'flying' | 'stepped' | 'none'
     buttressGap: 2,       // open-air gap between outer pier and wall (wider for cathedral aisles)
+    buttressMinY: 0,      // minimum local Y for flying buttress arches/soffits (keeps side-aisle interiors clear)
+    pilasterMinY: 0,      // minimum local Y for interior vertical pilasters (e.g. spring from arcade top)
+    skipZRanges: null,    // optional [[minOff, maxOff], ...] along local Z to skip crossing bays/purlins/buttresses
+    skipButtressZRanges: null, // optional [[minOff, maxOff], ...] along local Z to skip exterior buttresses only
     lanterns: true,
     // Wall volume options
     sides: null,          // { front, back, left, right } booleans (null = all 4)
@@ -153,6 +157,9 @@ export function defaultGothicFrame(over = {}) {
     skipCenterBack: false,
     skipCenterLeft: false,
     skipCenterRight: false,
+    skipRanges: null,     // optional { front?, back?, left?, right? } exclusion ranges along face center-offset
+    // Tower options
+    faceMinY: null,       // optional { front?, back?, left?, right? } minimum local Y for embedded tower faces
     // Portal options
     portalStyle: 'pointed_gable', // 'cathedral_triple' | 'pointed_gable' | 'manor_porch' | 'portcullis'
     portalWidth: 3,
@@ -303,14 +310,41 @@ function buildWallVolume(cfg, pal) {
     b[k] = st;
   };
 
+  const skipRanges = cfg.skipRanges || {};
+  const normSkip = (list) => (Array.isArray(list) ? list : []).map((r) => (
+    Array.isArray(r) ? { min: r[0], max: r[1] } : r
+  ));
+  const checkSkip = (u, y, faceLen, list) => {
+    if (!list.length) return false;
+    const uo = u - (faceLen - 1) / 2;
+    for (const r of list) {
+      if (uo >= r.min && uo <= r.max && (r.minY === undefined || y >= r.minY) && (r.maxY === undefined || y <= r.maxY)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const faceSkips = {
+    front: normSkip(skipRanges.front),
+    back: normSkip(skipRanges.back),
+    left: normSkip(skipRanges.left),
+    right: normSkip(skipRanges.right),
+  };
+
   // Helper to decorate one exterior wall face in local (u = along wall, depth = 0 outside, 1 wall skin, 2 inner wall)
-  const decorateFace = (faceLen, mapCoord, towardWall, awayWall, skipCenter) => {
+  const decorateFace = (faceLen, mapCoord, towardWall, awayWall, skipCenter, skipList = []) => {
+    const isSkipped = (u, y) => checkSkip(u, y, faceLen, skipList);
+    const setF = (u, d, y, st, overwrite = true) => {
+      if (isSkipped(u, y)) return;
+      const [x, z] = mapCoord(u, d);
+      set(x, y, z, st, overwrite);
+    };
+
     // 1. Stepped foundation plinth along base (y = 0..1)
     if (cfg.plinth !== false) {
       for (let u = 1; u < faceLen - 1; u++) {
-        const [x, z] = mapCoord(u, 0);
-        set(x, 0, z, mc(pal.trimBlock));
-        set(x, 1, z, stair(pal.trimStairs, towardWall, 'bottom'));
+        setF(u, 0, 0, mc(pal.trimBlock));
+        setF(u, 0, 1, stair(pal.trimStairs, towardWall, 'bottom'));
       }
     }
 
@@ -333,56 +367,53 @@ function buildWallVolume(cfg, pal) {
     for (const u of pilUs) {
       if (skipCenter && Math.abs(u - centerU) <= 2) continue;
       const isCorner = u === 1 || u === faceLen - 2;
-      const [x, z] = mapCoord(u, 0);
-      set(x, 0, z, mc(pal.trimBlock));
-      set(x, 1, z, isCorner ? mc(pal.trimBlock) : stair(pal.trimStairs, towardWall, 'bottom'));
+      setF(u, 0, 0, mc(pal.trimBlock));
+      setF(u, 0, 1, isCorner ? mc(pal.trimBlock) : stair(pal.trimStairs, towardWall, 'bottom'));
       for (let y = 2; y <= wallH - 2; y++) {
         const isBelt = y === midY;
         const st = isCorner
           ? (y % 3 === 0 ? mc(pal.chiseled) : mc(pal.buttressBlock))
           : (isBelt ? mc(pal.trimBlock) : mc(pal.buttressWall));
-        set(x, y, z, st);
+        setF(u, 0, y, st);
       }
-      set(x, wallH - 1, z, stair(pal.trimStairs, towardWall, 'top'));
+      setF(u, 0, wallH - 1, stair(pal.trimStairs, towardWall, 'top'));
     }
 
     // 3. Horizontal molded stringcourse between stories
     if (midY > 2 && midY < wallH - 2) {
       for (let u = 1; u < faceLen - 1; u++) {
         if (skipCenter && Math.abs(u - centerU) <= 2) continue;
-        const [x, z] = mapCoord(u, 0);
         const st = u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : slab(pal.trimSlab, 'top');
-        set(x, midY, z, st, false);
+        setF(u, 0, midY, st, false);
       }
     }
 
     // 4. Upper eave corbel table OR castle machicolations
     if (cfg.machicolations) {
       for (let u = 1; u < faceLen - 1; u++) {
-        const [x, z] = mapCoord(u, 0);
         // Corbel brackets at wallH - 1
-        set(x, wallH - 1, z, u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : mc(pal.trimWall));
+        setF(u, 0, wallH - 1, u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : mc(pal.trimWall));
         // Overhanging parapet breastwork at wallH
-        set(x, wallH, z, u % 2 === 0 ? mc(pal.buttressBlock) : mc(pal.trimBlock));
+        setF(u, 0, wallH, u % 2 === 0 ? mc(pal.buttressBlock) : mc(pal.trimBlock));
         // Crenellated merlons + embrasures at wallH + 1
         if (u % 2 === 0 || u === 1 || u === faceLen - 2) {
-          set(x, wallH + 1, z, mc(pal.trimBlock));
-          set(x, wallH + 2, z, slab(pal.trimSlab, 'bottom'));
+          setF(u, 0, wallH + 1, mc(pal.trimBlock));
+          setF(u, 0, wallH + 2, slab(pal.trimSlab, 'bottom'));
         }
       }
     } else {
       for (let u = 1; u < faceLen - 1; u++) {
-        const [x, z] = mapCoord(u, 0);
         const st = u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : slab(pal.trimSlab, 'top');
-        set(x, wallH - 1, z, st, false);
+        setF(u, 0, wallH - 1, st, false);
       }
     }
 
     // 5. Deeply recessed Gothic lancet windows with stained glass panes & mullions between pilasters!
     if (winStyle !== 'none') {
+      const yBase = cfg.plinth === false ? 1 : 2;
       const tiers = stories >= 2
-        ? [[2, midY - 1], [midY + 1, wallH - 2]]
-        : [[2, wallH - 2]];
+        ? [[yBase, midY - 1], [midY + 1, wallH - 2]]
+        : [[yBase, wallH - 2]];
       for (let bi = 0; bi < pilUs.length - 1; bi++) {
         const u0 = pilUs[bi], u1 = pilUs[bi + 1];
         const bayW = u1 - u0 - 1;
@@ -397,19 +428,24 @@ function buildWallVolume(cfg, pal) {
           if (wh < 3) continue;
           const sillY = yBot;
           const archY = yTop;
+          // Skip entire lancet if any part overlaps an excluded opening/intersection zone
+          let blocked = false;
+          for (let du = -halfW; du <= halfW && !blocked; du++) {
+            for (const ty of [sillY, Math.floor((sillY + archY) / 2), archY]) {
+              if (isSkipped(uc + du, ty)) { blocked = true; break; }
+            }
+          }
+          if (blocked) continue;
 
           // Sloped stone window sill protruding on depth=0
           for (let du = -halfW; du <= halfW; du++) {
-            const [ox, oz] = mapCoord(uc + du, 0);
-            set(ox, sillY, oz, stair(pal.trimStairs, towardWall, 'top'));
+            setF(uc + du, 0, sillY, stair(pal.trimStairs, towardWall, 'top'));
           }
           // Flanking outer stone wall jambs for wide windows
           if (wideWin && bayW >= 5) {
             for (let y = sillY + 1; y <= archY - 1; y++) {
-              const [lx, lz] = mapCoord(uc - halfW - 1, 0);
-              const [rx, rz] = mapCoord(uc + halfW + 1, 0);
-              set(lx, y, lz, mc(pal.trimWall), false);
-              set(rx, y, rz, mc(pal.trimWall), false);
+              setF(uc - halfW - 1, 0, y, mc(pal.trimWall), false);
+              setF(uc + halfW + 1, 0, y, mc(pal.trimWall), false);
             }
           }
 
@@ -417,36 +453,32 @@ function buildWallVolume(cfg, pal) {
           for (let y = sillY + 1; y <= archY; y++) {
             const isApex = y === archY;
             for (let du = -halfW; du <= halfW; du++) {
-              const [ox, oz] = mapCoord(uc + du, 0);
-              const [sx, sz] = mapCoord(uc + du, 1);
-              const [gx, gz] = mapCoord(uc + du, recess);
-
               if (isApex) {
                 // Pointed stone arch head on outer layer & recessed reveal
                 if (halfW === 0) {
-                  set(ox, y, oz, stair(pal.trimStairs, towardWall, 'top'));
-                  set(sx, y, sz, stair(pal.trimStairs, towardWall, 'top'));
+                  setF(uc + du, 0, y, stair(pal.trimStairs, towardWall, 'top'));
+                  setF(uc + du, 1, y, stair(pal.trimStairs, towardWall, 'top'));
                 } else if (du === 0) {
-                  set(ox, y, oz, slab(pal.trimSlab, 'top'));
-                  set(sx, y, sz, AIR_ST);
-                  set(gx, y, gz, mc(pal.panePrimary));
+                  setF(uc + du, 0, y, slab(pal.trimSlab, 'top'));
+                  setF(uc + du, 1, y, AIR_ST);
+                  setF(uc + du, recess, y, mc(pal.panePrimary));
                 } else {
                   // Inward-pointing gable arch stairs on left & right shoulders
-                  set(ox, y, oz, stair(pal.trimStairs, du < 0 ? towardWall : towardWall, 'top'));
-                  set(sx, y, sz, stair(pal.trimStairs, awayWall, 'top'));
+                  setF(uc + du, 0, y, stair(pal.trimStairs, towardWall, 'top'));
+                  setF(uc + du, 1, y, stair(pal.trimStairs, awayWall, 'top'));
                 }
               } else {
                 // Clear outer reveal for deep shadow pocket
-                if (recess >= 2) set(sx, y, sz, AIR_ST);
+                if (recess >= 2) setF(uc + du, 1, y, AIR_ST);
                 // Luminous stained-glass pane or fortified iron-bar arrow slit!
                 if (winStyle === 'arrow_slit') {
-                  set(gx, y, gz, mc(pal.iron));
+                  setF(uc + du, recess, y, mc(pal.iron));
                 } else if (halfW === 1 && du === 0) {
                   // Central vertical Gothic mullion dividing double lancet!
-                  set(gx, y, gz, y === archY - 1 ? mc(pal.iron) : mc(pal.trimWall));
+                  setF(uc + du, recess, y, y === archY - 1 ? mc(pal.iron) : mc(pal.trimWall));
                 } else {
                   const pane = (y - sillY) % 2 === 1 ? mc(pal.panePrimary) : mc(pal.paneLead);
-                  set(gx, y, gz, pane);
+                  setF(uc + du, recess, y, pane);
                 }
               }
             }
@@ -457,29 +489,29 @@ function buildWallVolume(cfg, pal) {
   };
 
   if (sides.front) {
-    decorateFace(W, (u, d) => [u, D - 1 - d], 'north', 'south', !!cfg.skipCenterFront);
+    decorateFace(W, (u, d) => [u, D - 1 - d], 'north', 'south', !!cfg.skipCenterFront, faceSkips.front);
   }
   if (sides.back) {
-    decorateFace(W, (u, d) => [u, d], 'south', 'north', !!cfg.skipCenterBack);
+    decorateFace(W, (u, d) => [u, d], 'south', 'north', !!cfg.skipCenterBack, faceSkips.back);
   }
   if (sides.left) {
-    decorateFace(D, (u, d) => [d, u], 'east', 'west', !!cfg.skipCenterLeft);
+    decorateFace(D, (u, d) => [d, u], 'east', 'west', !!cfg.skipCenterLeft, faceSkips.left);
   }
   if (sides.right) {
-    decorateFace(D, (u, d) => [W - 1 - d, u], 'west', 'east', !!cfg.skipCenterRight);
+    decorateFace(D, (u, d) => [W - 1 - d, u], 'west', 'east', !!cfg.skipCenterRight, faceSkips.right);
   }
 
   // Protruding corner gargoyles / grotesques near the eaves on high corners!
   if (cfg.gargoyles && wallH >= 7) {
     const gy = wallH - 1;
     const corners = [
-      [0, 0, 'north', sides.back || sides.left],
-      [W - 1, 0, 'north', sides.back || sides.right],
-      [0, D - 1, 'south', sides.front || sides.left],
-      [W - 1, D - 1, 'south', sides.front || sides.right],
+      [0, 0, 'north', sides.back && !checkSkip(1, gy, W, faceSkips.back), sides.left && !checkSkip(1, gy, D, faceSkips.left)],
+      [W - 1, 0, 'north', sides.back && !checkSkip(W - 2, gy, W, faceSkips.back), sides.right && !checkSkip(1, gy, D, faceSkips.right)],
+      [0, D - 1, 'south', sides.front && !checkSkip(1, gy, W, faceSkips.front), sides.left && !checkSkip(D - 2, gy, D, faceSkips.left)],
+      [W - 1, D - 1, 'south', sides.front && !checkSkip(W - 2, gy, W, faceSkips.front), sides.right && !checkSkip(D - 2, gy, D, faceSkips.right)],
     ];
-    for (const [cx, cz, dir, on] of corners) {
-      if (!on) continue;
+    for (const [cx, cz, dir, onA, onB] of corners) {
+      if (!onA && !onB) continue;
       set(cx, gy, cz, stair(pal.trimStairs, dir === 'south' ? 'north' : 'south', 'top'));
       set(cx, gy + 1, cz, mc(pal.trimWall), false);
     }
@@ -809,15 +841,17 @@ function buildTowerDetails(cfg, pal) {
   };
 
   // 1. Protruding corner buttress piers + tall corner pinnacle spirelets + gargoyles!
+  const faceMinY = { front: 0, back: 0, left: 0, right: 0, ...(cfg.faceMinY || {}) };
   const stepY = Math.round(wallH * 0.45);
   const corners = [
-    [0, 0, 'east', 'south'],
-    [W - 1, 0, 'west', 'south'],
-    [0, D - 1, 'east', 'north'],
-    [W - 1, D - 1, 'west', 'north'],
+    [0, 0, 'east', 'south', 'left', 'back'],
+    [W - 1, 0, 'west', 'south', 'right', 'back'],
+    [0, D - 1, 'east', 'north', 'left', 'front'],
+    [W - 1, D - 1, 'west', 'north', 'right', 'front'],
   ];
-  for (const [cx, cz, inX, inZ] of corners) {
-    for (let y = 0; y < wallH; y++) {
+  for (const [cx, cz, inX, inZ, fX, fZ] of corners) {
+    const cMinY = Math.max(0, Math.round(Math.max(faceMinY[fX] || 0, faceMinY[fZ] || 0)));
+    for (let y = cMinY; y < wallH; y++) {
       if (y === 0) set(cx, y, cz, mc(pal.trimBlock));
       else if (y < stepY) set(cx, y, cz, y % 3 === 0 ? mc(pal.chiseled) : mc(pal.buttressBlock));
       else if (y === stepY) set(cx, y, cz, stair(pal.trimStairs, inZ, 'bottom'));
@@ -829,13 +863,17 @@ function buildTowerDetails(cfg, pal) {
     set(cx, wallH + 1, cz, mc(pal.buttressWall));
     set(cx, wallH + 2, cz, mc(pal.trimWall));
     set(cx, wallH + 3, cz, mc(pal.iron));
-    // Flanking buttress cheeks at base
+    // Flanking buttress cheeks at base (only on exposed ground-level faces)
     const dx = cx === 0 ? 1 : -1;
     const dz = cz === 0 ? 1 : -1;
-    set(cx + dx, 0, cz, mc(pal.trimBlock));
-    set(cx + dx, 1, cz, stair(pal.trimStairs, inZ, 'bottom'));
-    set(cx, 0, cz + dz, mc(pal.trimBlock));
-    set(cx, 1, cz + dz, stair(pal.trimStairs, inX, 'bottom'));
+    if ((faceMinY[fZ] || 0) <= 0) {
+      set(cx + dx, 0, cz, mc(pal.trimBlock));
+      set(cx + dx, 1, cz, stair(pal.trimStairs, inZ, 'bottom'));
+    }
+    if ((faceMinY[fX] || 0) <= 0) {
+      set(cx, 0, cz + dz, mc(pal.trimBlock));
+      set(cx, 1, cz + dz, stair(pal.trimStairs, inX, 'bottom'));
+    }
   }
 
   // 2. All 4 faces: plinth, horizontal stringcourses, stained-glass slit, belfry louvres, corbeled cornice
@@ -843,51 +881,59 @@ function buildTowerDetails(cfg, pal) {
   const belfryBot = Math.max(Math.round(wallH * 0.62), belfryTop - 4);
   const stringYs = [Math.round(wallH * 0.35), Math.max(4, belfryBot - 1)];
 
-  const dressTowerFace = (mapCoord, towardWall, awayWall) => {
+  const dressTowerFace = (mapCoord, towardWall, awayWall, minY = 0) => {
+    const floorY = Math.max(0, Math.round(minY || 0));
     // Base plinth
-    for (let u = 2; u < W - 2; u++) {
-      const [x, z] = mapCoord(u, 0);
-      set(x, 0, z, mc(pal.trimBlock));
-      set(x, 1, z, stair(pal.trimStairs, towardWall, 'bottom'));
+    if (floorY <= 0) {
+      for (let u = 2; u < W - 2; u++) {
+        const [x, z] = mapCoord(u, 0);
+        set(x, 0, z, mc(pal.trimBlock));
+        set(x, 1, z, stair(pal.trimStairs, towardWall, 'bottom'));
+      }
     }
     // Horizontal stringcourses
     for (const sy of stringYs) {
+      if (sy < floorY) continue;
       for (let u = 1; u < W - 1; u++) {
         const [x, z] = mapCoord(u, 0);
         set(x, sy, z, u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : slab(pal.trimSlab, 'top'), false);
       }
     }
     // Corbeled cornice + parapet at top
-    for (let u = 1; u < W - 1; u++) {
-      const [x, z] = mapCoord(u, 0);
-      set(x, wallH - 1, z, u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : mc(pal.trimWall));
-      set(x, wallH, z, u % 2 === 0 ? mc(pal.trimBlock) : slab(pal.trimSlab, 'bottom'));
+    if (wallH - 1 >= floorY) {
+      for (let u = 1; u < W - 1; u++) {
+        const [x, z] = mapCoord(u, 0);
+        set(x, wallH - 1, z, u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : mc(pal.trimWall));
+        set(x, wallH, z, u % 2 === 0 ? mc(pal.trimBlock) : slab(pal.trimSlab, 'bottom'));
+      }
     }
     // Tall belfry louvre arch (recessed opening with dark wooden acoustic louvres!)
-    const bHalf = W >= 9 ? 1 : 0;
-    for (let y = belfryBot; y <= belfryTop; y++) {
-      const isTop = y === belfryTop;
-      for (let du = -bHalf; du <= bHalf; du++) {
-        const [ox, oz] = mapCoord(mid + du, 0);
-        const [sx, sz] = mapCoord(mid + du, 1);
-        const [ix, iz] = mapCoord(mid + du, 2);
-        if (isTop) {
-          set(ox, y, oz, stair(pal.trimStairs, towardWall, 'top'));
-          set(sx, y, sz, stair(pal.trimStairs, awayWall, 'top'));
-        } else {
-          set(sx, y, sz, AIR_ST);
-          // Louvred dark timber shutters / central stone mullion
-          if (bHalf === 1 && du === 0) {
-            set(ix, y, iz, mc(pal.trimWall));
+    if (belfryBot >= floorY) {
+      const bHalf = W >= 9 ? 1 : 0;
+      for (let y = belfryBot; y <= belfryTop; y++) {
+        const isTop = y === belfryTop;
+        for (let du = -bHalf; du <= bHalf; du++) {
+          const [ox, oz] = mapCoord(mid + du, 0);
+          const [sx, sz] = mapCoord(mid + du, 1);
+          const [ix, iz] = mapCoord(mid + du, 2);
+          if (isTop) {
+            set(ox, y, oz, stair(pal.trimStairs, towardWall, 'top'));
+            set(sx, y, sz, stair(pal.trimStairs, awayWall, 'top'));
           } else {
-            set(ix, y, iz, mc(pal.beamTrapdoor, `facing=${awayWall},half=top,open=false`));
+            set(sx, y, sz, AIR_ST);
+            // Louvred dark timber shutters / central stone mullion
+            if (bHalf === 1 && du === 0) {
+              set(ix, y, iz, mc(pal.trimWall));
+            } else {
+              set(ix, y, iz, mc(pal.beamTrapdoor, `facing=${awayWall},half=top,open=false`));
+            }
           }
         }
       }
     }
     // Lower vertical stained-glass lancet slit on shaft
     const slitBot = 3, slitTop = Math.min(stringYs[0] - 1, Math.max(5, stringYs[1] - 2));
-    if (slitTop - slitBot >= 2) {
+    if (slitTop - slitBot >= 2 && slitBot - 1 >= floorY) {
       const [ox, oz] = mapCoord(mid, 0);
       set(ox, slitBot - 1, oz, stair(pal.trimStairs, towardWall, 'top'));
       for (let y = slitBot; y <= slitTop; y++) {
@@ -897,10 +943,10 @@ function buildTowerDetails(cfg, pal) {
     }
   };
 
-  dressTowerFace((u, d) => [u, D - 1 - d], 'north', 'south');
-  dressTowerFace((u, d) => [u, d], 'south', 'north');
-  dressTowerFace((u, d) => [d, u], 'east', 'west');
-  dressTowerFace((u, d) => [W - 1 - d, u], 'west', 'east');
+  dressTowerFace((u, d) => [u, D - 1 - d], 'north', 'south', faceMinY.front);
+  dressTowerFace((u, d) => [u, d], 'south', 'north', faceMinY.back);
+  dressTowerFace((u, d) => [d, u], 'east', 'west', faceMinY.left);
+  dressTowerFace((u, d) => [W - 1 - d, u], 'west', 'east', faceMinY.right);
 
   autoConnectStamp(b);
   return stamp;
@@ -995,6 +1041,19 @@ function buildRoofFraming(cfg, pal) {
 
   const wallInHalf = Math.max(1.5, wallSpan / 2 - 1.5);
   const wallOutHalf = wallSpan / 2;
+  const skipZRanges = Array.isArray(cfg.skipZRanges) ? cfg.skipZRanges : [];
+  const skipButtressZRanges = Array.isArray(cfg.skipButtressZRanges) ? cfg.skipButtressZRanges : [];
+  const halfD = (D - 1) / 2;
+  const inRanges = (z, ranges) => {
+    if (!ranges.length) return false;
+    const zo = z - halfD;
+    for (const r of ranges) {
+      if (zo >= r[0] && zo <= r[1]) return true;
+    }
+    return false;
+  };
+  const buttressMinY = Math.max(0, Math.round(cfg.buttressMinY || 0));
+  const pilasterMinY = Math.max(0, Math.round(cfg.pilasterMinY || 0));
 
   // 0. SOLID ENCLOSED GABLE TYMPANUM WALLS (seal open pointed-arch roof ends airtight into the roof shell)
   if (buildGableWalls) {
@@ -1043,6 +1102,7 @@ function buildRoofFraming(cfg, pal) {
     };
 
     for (const zb of bayZs) {
+      if (inRanges(zb, skipZRanges)) continue;
       if (cfg.interiorRibs) {
         let prevXL = null;
         let prevXR = null;
@@ -1102,9 +1162,9 @@ function buildRoofFraming(cfg, pal) {
           const rL = toX(-ribStart);
           const rR = toX(ribStart);
           if (pL + 2 < pR) {
-            for (let y = 0; y < wallH - 1; y++) {
-              set(pL, y, zb, y === 0 ? mc(pal.trimBlock) : mc(pal.trimWall), false);
-              set(pR, y, zb, y === 0 ? mc(pal.trimBlock) : mc(pal.trimWall), false);
+            for (let y = pilasterMinY; y < wallH - 1; y++) {
+              set(pL, y, zb, y === pilasterMinY ? mc(pal.trimBlock) : mc(pal.trimWall), false);
+              set(pR, y, zb, y === pilasterMinY ? mc(pal.trimBlock) : mc(pal.trimWall), false);
             }
             set(pL, wallH - 1, zb, stair(pal.trimStairs, 'west', 'top'));
             set(pR, wallH - 1, zb, stair(pal.trimStairs, 'east', 'top'));
@@ -1215,6 +1275,7 @@ function buildRoofFraming(cfg, pal) {
       const rPurlin = purlinY - wallH;
       const pHalf = Math.min(outerHalf(rPurlin + 0.5) - 0.65, innerHalf(rPurlin + 0.5) - 0.05);
       for (let z = z0; z <= z1; z++) {
+        if (inRanges(z, skipZRanges)) continue;
         for (const cx of centerXs) set(cx, yApex, z, mc(pal.beamFence), false);
         if (pHalf >= 2.2) {
           set(toX(-pHalf), purlinY, z, mc(pal.beamFence), false);
@@ -1282,6 +1343,7 @@ function buildRoofFraming(cfg, pal) {
       const eL = toX(-(wallOutHalf + 0.5));
       const eR = toX(wallOutHalf + 0.5);
       for (let z = 0; z < D; z += 2) {
+        if (inRanges(z, skipZRanges)) continue;
         set(eL, wallH - 1, z, stair(pal.trimStairs, 'east', 'top'), false);
         set(eR, wallH - 1, z, stair(pal.trimStairs, 'west', 'top'), false);
       }
@@ -1291,6 +1353,7 @@ function buildRoofFraming(cfg, pal) {
   // 3. EXTERIOR BUTTRESSES (flying or stepped, aligned with interior bays!)
   if (buttressMode === 'flying' || buttressMode === 'stepped') {
     for (const zb of bayZs) {
+      if (inRanges(zb, skipZRanges) || inRanges(zb, skipButtressZRanges)) continue;
       for (const side of [-1, 1]) {
         const towardWall = side < 0 ? 'east' : 'west';
         const awayWall = side < 0 ? 'west' : 'east';
@@ -1319,7 +1382,10 @@ function buildRoofFraming(cfg, pal) {
           set(pIn, wallH + 4, zb, mc(pal.iron));
 
           const drawFlyer = (wallLandingY, withTracery) => {
-            const drop = Math.min(gap - 1, Math.max(1, Math.round(gap * 0.6)));
+            const maxDrop = Math.min(gap - 1, Math.max(1, Math.round(gap * 0.6)));
+            const availDrop = wallLandingY - 1 - buttressMinY;
+            if (availDrop < 0) return;
+            const drop = Math.max(0, Math.min(maxDrop, availDrop));
             for (let g = 0; g < gap; g++) {
               const gx = toX(side * (wallOutHalf + 0.5 + g));
               const fy = wallLandingY - Math.round((g / Math.max(1, gap - 1)) * drop);
@@ -1329,14 +1395,15 @@ function buildRoofFraming(cfg, pal) {
                 : g === gap - 1
                   ? stair(pal.trimStairs, awayWall, 'top')
                   : slab(pal.trimSlab, 'top');
-              set(gx, fy - 1, zb, soffit);
-              if (withTracery && fy >= 4) {
+              if (fy - 1 >= buttressMinY) set(gx, fy - 1, zb, soffit);
+              if (withTracery && fy >= 4 && fy - 2 >= buttressMinY) {
                 set(gx, fy - 2, zb, g % 2 === 0 ? mc(pal.iron) : mc(pal.buttressWall), false);
               }
             }
           };
           drawFlyer(wallH, true);
-          if (wallH >= 11) drawFlyer(Math.round(wallH * 0.66), false);
+          const lowerY = Math.round(wallH * 0.66);
+          if (wallH >= 11 && lowerY - 2 >= buttressMinY) drawFlyer(lowerY, false);
         }
       }
     }
