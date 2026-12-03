@@ -251,6 +251,13 @@
           <span><i style="background:#f59e0b"></i>Stairs</span>
           <span><i style="background:#dc2626"></i>Upside-down stairs</span>
         </span>
+        <span class="live-palette-wrap" id="live-palette-wrap" hidden>
+          <span class="sep"></span>
+          <span class="lbl">Palette</span>
+          <select id="live-palette" title="Switch architectural stone palette live"></select>
+        </span>
+        <span class="sep"></span>
+        <label class="chk" title="Blend vertical stone gradients and clustered weathering patches across walls, plinths, and roofs"><input type="checkbox" id="opt-wall-texturing" checked /> Stone variety</label>
         <span class="lbl muted-s">Hover a block for details</span>
       </div>
       <div class="tooltip" id="block-tip" hidden></div>
@@ -286,6 +293,7 @@
         <h2>Block style</h2>
         <label class="chk" title="Half blocks make round shapes smoother"><input type="checkbox" id="opt-slabs" checked /> Smooth curves with slabs</label>
         <label class="chk" title="Stairs make slopes and arches smoother"><input type="checkbox" id="opt-stairs" checked /> Use stairs on slopes</label>
+        <label class="chk" title="Blend vertical stone gradients and clustered weathering patches across walls, plinths, and roofs"><input type="checkbox" id="opt-wall-texturing-panel" checked /> Multi-stone wall texturing</label>
         <div class="adv">
           <label class="chk"><input type="checkbox" id="opt-topslabs" checked /> Allow upside-down slabs &amp; stairs</label>
           <label class="chk indent"><input type="checkbox" id="opt-corners" checked /> Corner stairs (inner / outer)</label>

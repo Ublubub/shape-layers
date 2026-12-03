@@ -7,6 +7,7 @@ import { eastAsianWallSpec, EA_WALL_GRADIENTS } from './eastAsianWalls.js';
 import { BLOCKS, blockIndex } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { vaultProfile } from './voxelizer.js';
+import { paletteGradientSwatches } from './wallTextures.js';
 
 const $ = (id) => document.getElementById(id);
 const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -1485,17 +1486,17 @@ export class LayoutBrowser {
       sizeWrap.appendChild(row);
     }
 
-    // Palette picker (preferred dark stone first)
+    // Palette picker (preferred dark stone first, showing multi-stone gradient swatches)
     const palWrap = $('lb-palettes');
     palWrap.innerHTML = '';
     for (const p of st.palettes || []) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'lb-pal' + (p.id === this.paletteId ? ' sel' : '');
-      const roles = [['wall', 'Walls'], ['infill', 'Infill'], ['trim', 'Trim'], ['roof', 'Roof'], ['wood', 'Wood']];
-      const swatches = roles.map(([k, lbl]) => `<i style="background:${blockColor(p.mats[k])}" title="${lbl}: ${blockName(p.mats[k])}"></i>`).join('');
-      const names = [...new Set(roles.map(([k]) => blockName(p.mats[k])))].join(' · ');
-      b.innerHTML = `<div class="lb-pal-top"><b>${p.name}</b>${p.preferred ? '<span class="lb-pref">★ Preferred</span>' : ''}<span class="lb-swatches">${swatches}</span></div><small>${names}</small>`;
+      const gradIds = paletteGradientSwatches(p.id, p.mats);
+      const swatches = gradIds.map((id) => `<i style="background:${blockColor(id)}" title="${blockName(id)}"></i>`).join('');
+      const subtitle = p.desc || [...new Set(gradIds.map((id) => blockName(id)))].join(' · ');
+      b.innerHTML = `<div class="lb-pal-top"><b>${p.name}</b>${p.preferred ? '<span class="lb-pref">★ Preferred</span>' : ''}<span class="lb-swatches">${swatches}</span></div><small>${subtitle}</small>`;
       b.onclick = () => {
         this.paletteId = p.id;
         this.renderInspector();

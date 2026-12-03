@@ -11,7 +11,7 @@ export const GOTHIC_PALETTES = [
     id: 'dark-gothic',
     name: 'Dark Gothic Stone',
     preferred: true,
-    desc: 'Deepslate brick walls, tuff infill, polished blackstone trim, deepslate tile roofs & dark oak',
+    desc: 'Blackstone & cobbled deepslate base fading through deepslate bricks & tuff into stone brick highlights, dark slate roofs & dark oak',
     mats: {
       wall: 'deepslate_bricks',
       infill: 'tuff_bricks',
@@ -21,21 +21,21 @@ export const GOTHIC_PALETTES = [
     },
   },
   {
-    id: 'blackstone-blood',
-    name: 'Blackstone & Crimson',
-    desc: 'Polished blackstone walls, obsidian-dark trim & red nether brick Gothic roofs',
+    id: 'classic-cathedral',
+    name: 'Grand Limestone Cathedral',
+    desc: 'Mossy tuff base climbing through cracked stone bricks & andesite into bright polished andesite & calcite, dark deepslate roofs',
     mats: {
-      wall: 'polished_blackstone_bricks',
-      infill: 'deepslate_bricks',
-      trim: 'blackstone',
-      roof: 'red_nether_bricks',
-      wood: 'nether_bricks',
+      wall: 'stone_bricks',
+      infill: 'andesite',
+      trim: 'cobbled_deepslate',
+      roof: 'deepslate_tiles',
+      wood: 'spruce',
     },
   },
   {
     id: 'arcane-weathered',
-    name: 'Weathered Dark Arcane',
-    desc: 'Cobbled deepslate masonry, tuff infill & oxidized dark prismarine roofs',
+    name: 'Weathered Moss & Patina',
+    desc: 'Mossy cobble & cobbled deepslate fading into tuff bricks & aged stone with oxidized copper & dark prismarine roofs',
     mats: {
       wall: 'cobbled_deepslate',
       infill: 'polished_tuff',
@@ -45,15 +45,39 @@ export const GOTHIC_PALETTES = [
     },
   },
   {
-    id: 'classic-cathedral',
-    name: 'Classic Cathedral Stone',
-    desc: 'Stone brick masonry, andesite infill, dark deepslate roofs & spruce accents',
+    id: 'blackstone-blood',
+    name: 'Obsidian & Crimson Citadel',
+    desc: 'Blackstone & smooth basalt base blending through cracked blackstone & deepslate bricks under crimson nether brick roofs',
     mats: {
-      wall: 'stone_bricks',
-      infill: 'andesite',
-      trim: 'cobbled_deepslate',
-      roof: 'deepslate_tiles',
+      wall: 'polished_blackstone_bricks',
+      infill: 'deepslate_bricks',
+      trim: 'blackstone',
+      roof: 'red_nether_bricks',
+      wood: 'nether_bricks',
+    },
+  },
+  {
+    id: 'pale-limestone',
+    name: 'Ivory Calcite & Sandstone',
+    desc: 'Monumental stone & diorite rising into glowing ivory calcite walls with polished andesite trim & verdigris copper roofs',
+    mats: {
+      wall: 'calcite',
+      infill: 'smooth_sandstone',
+      trim: 'polished_andesite',
+      roof: 'weathered_cut_copper',
       wood: 'spruce',
+    },
+  },
+  {
+    id: 'warm-abbey',
+    name: 'Warm Brick & Granite Abbey',
+    desc: 'Backsteingotik red brick, granite & mud brick walls grounded on deepslate plinths with crisp stone brick trim & slate roofs',
+    mats: {
+      wall: 'bricks',
+      infill: 'mud_bricks',
+      trim: 'stone_bricks',
+      roof: 'deepslate_tiles',
+      wood: 'dark_oak',
     },
   },
 ];
@@ -2782,6 +2806,60 @@ export function estimateBounds(shapes) {
   };
 }
 
+// Deterministic small integer seed from a string so each layout has consistent stone weathering.
+function strSeed(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
+  return (h % 90000) + 1000;
+}
+
+// Attach organic multi-stone gradient texturing metadata to every architectural primitive in a built layout.
+export function applyPaletteTexturing(shapes, palette, layoutId, seedExtra = 0) {
+  const m = palette.mats || {};
+  const seed = strSeed(`${layoutId}:${palette.id}`) + (Number(seedExtra) || 0);
+  // Find lowest non-sub wall floor height so walls resting on a plinth still start near t=0 at the plinth top
+  let floorY = Infinity;
+  for (const s of shapes) {
+    if (s.mode === 'sub' || s.type === 'gothic_frame' || s.type === 'stamp') continue;
+    if (s.material === m.wall) {
+      const y0 = s.position[1] - Math.abs(s.scale[1]) / 2;
+      if (y0 < floorY) floorY = y0;
+    }
+  }
+  if (!Number.isFinite(floorY)) floorY = 0;
+
+  for (const s of shapes) {
+    if (s.mode === 'sub' || s.type === 'gothic_frame' || s.type === 'stamp') continue;
+    if (s.params && s.params.texRole) continue;
+    const tag = `${s.group || ''} ${s.name || ''}`;
+    let texRole = null;
+    if (s.type === 'vault' || s.type === 'cone' || s.type === 'pyramid' || s.type === 'dome' || s.material === m.roof) {
+      texRole = 'roof';
+    } else if (/(foundation|plinth|base|step|terrace|ishigaki|podium)/i.test(tag)) {
+      texRole = 'plinth';
+    } else if (s.material === m.wall) {
+      texRole = 'wall';
+    } else if (s.material === m.infill && s.material !== m.wood) {
+      texRole = 'infill';
+    } else if (s.material === m.trim && s.material !== m.wood) {
+      texRole = 'trim';
+    }
+    if (!texRole) continue;
+
+    const y0 = s.position[1] - Math.abs(s.scale[1]) / 2;
+    const y1 = s.position[1] + Math.abs(s.scale[1]) / 2;
+    const spanMin = texRole === 'wall' ? Math.min(y0, floorY) : y0;
+    const spanMax = Math.max(spanMin + (texRole === 'wall' ? 6 : 3), y1);
+    s.params = {
+      ...(s.params || {}),
+      texPalette: palette.id,
+      texRole,
+      texSpan: [spanMin, spanMax],
+      texSeed: seed,
+    };
+  }
+}
+
 export function buildLayout(layoutId, sizeOver = {}, paletteId = null, opts = {}) {
   const layout = getLayout(layoutId);
   const style = getStyle(layout.style);
@@ -2794,6 +2872,7 @@ export function buildLayout(layoutId, sizeOver = {}, paletteId = null, opts = {}
   const built = layout.build(size, palette.mats, palette.id, opts);
   const shapes = Array.isArray(built) ? built : built.shapes;
   const meta = Array.isArray(built) ? null : (built.meta || null);
+  applyPaletteTexturing(shapes, palette, layout.id, opts.seed || 0);
   const bounds = estimateBounds(shapes);
-  return { layout, style, palette, size, shapes, bounds, meta };
+  return { layout, style, palette, size, opts: { ...opts }, shapes, bounds, meta };
 }

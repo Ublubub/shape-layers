@@ -14,6 +14,7 @@
 // anything else falls back to comparing the lower and upper halves.
 
 import { AIR, FULL, BOTTOM, TOP, STAIR, CUSTOM } from './blocks.js';
+import { getCompiledTexture, pickBuildingBlock } from './wallTextures.js';
 
 // Shape tests. `p` holds per-shape parameters, including the absolute scale
 // (sx, sy, sz) so that thickness can be given in world units (blocks).
@@ -148,16 +149,28 @@ export function voxelize(job, onProgress) {
   // shapes, and only carve material owned by joined shapes.
   const partNames = Array.isArray(job.parts) ? job.parts : [];
   const partCount = Math.max(1, partNames.length) + 1;
+  const allowTexturing = opt.wallTexturing !== false;
   const shapes = job.shapes.map((s) => {
     const parts = makeParts(s.type, s.params);
     if (!parts) return null;
     const joined = !!(s.join && s.add);
     const hasInner = s.add && Number.isInteger(s.innerMat) && s.innerMat >= 0 && s.innerMat !== s.mat && !!parts.inner;
     const partIdx = Number.isInteger(s.part) && s.part > 0 ? Math.min(255, s.part) : 1;
+    const p = s.params || {};
+    const texBands = (allowTexturing && s.add && p.texPalette && p.texRole)
+      ? getCompiledTexture(p.texPalette, p.texRole)
+      : null;
+    const texMinY = Array.isArray(p.texSpan) ? p.texSpan[0] : s.aabb[1];
+    const texMaxY = Array.isArray(p.texSpan) ? p.texSpan[1] : s.aabb[4];
+    const texSeed = Number.isFinite(p.texSeed) ? p.texSeed : 1337;
     return {
       ...s,
       partIdx,
       joined,
+      texBands,
+      texMinY,
+      texMaxY,
+      texSeed,
       test: joined ? parts.outer : makeTest(s.type, s.params),
       cavity: joined ? parts.cavity || null : null,
       inner: hasInner ? parts.inner : null,
@@ -204,6 +217,7 @@ export function voxelize(job, onProgress) {
             if (s.partIdx < partCounts.length) { partCounts[s.partIdx] = 0; usedParts.push(s.partIdx); }
           }
           oct.fill(0);
+          let texOwner = null;
 
           for (let hy = 0; hy < 2; hy++) for (let hz = 0; hz < 2; hz++) for (let hx = 0; hx < 2; hx++) {
             const bit = hx + 2 * hz + 4 * hy;
@@ -213,7 +227,7 @@ export function voxelize(job, onProgress) {
                 const pz = z0 + fz * cz;
                 for (const fx of fr[hx]) {
                   const px = x0 + fx * cx;
-                  let occ = false, owner = 0, ownerPart = 1, ownerJoined = false, inCavity = false;
+                  let occ = false, owner = 0, ownerPart = 1, ownerJoined = false, inCavity = false, ownerShape = null;
                   for (let n = 0; n < active.length; n++) {
                     const s = active[n], m = s.inv;
                     const lx = m[0] * px + m[4] * py + m[8] * pz + m[12];
@@ -222,17 +236,20 @@ export function voxelize(job, onProgress) {
                     if (s.test(lx, ly, lz)) {
                       if (s.add) {
                         occ = true;
-                        owner = (s.inner && s.inner(lx, ly, lz)) ? s.innerMat : s.mat;
+                        const isInner = !!(s.inner && s.inner(lx, ly, lz));
+                        owner = isInner ? s.innerMat : s.mat;
                         ownerPart = s.partIdx;
                         ownerJoined = s.joined;
-                      } else occ = false;
+                        ownerShape = isInner ? null : s;
+                      } else { occ = false; ownerShape = null; }
                     }
                     if (s.cavity && !inCavity && s.cavity(lx, ly, lz)) inCavity = true;
                   }
-                  if (occ && ownerJoined && inCavity) occ = false;
+                  if (occ && ownerJoined && inCavity) { occ = false; ownerShape = null; }
                   if (occ) {
                     oct[bit]++;
                     counts[owner]++;
+                    if (ownerShape && ownerShape.texBands) texOwner = ownerShape;
                     if (ownerPart < partCounts.length) partCounts[ownerPart]++;
                   }
                 }
@@ -251,6 +268,15 @@ export function voxelize(job, onProgress) {
           const kd = decide(mask, lo, hi, need * 4, opt, !opt.stairMats || opt.stairMats[best]);
 
           if (kd !== AIR) {
+            if (texOwner && texOwner.texBands && best === texOwner.mat) {
+              const mode = kd === FULL ? 'full' : kd === STAIR ? 'stair' : 'slab';
+              best = pickBuildingBlock(
+                texOwner.texBands,
+                x0 + cx * 0.5, y0 + cy * 0.5, z0 + cz * 0.5,
+                texOwner.texMinY, texOwner.texMaxY,
+                best, mode, texOwner.texSeed,
+              );
+            }
             const idx = i + k * W + j * W * D;
             kind[idx] = kd;
             mat[idx] = best;

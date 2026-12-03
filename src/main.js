@@ -22,6 +22,7 @@ import { LitematicaView } from './litematicaView.js';
 import { orderBuildParts } from './manual.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
+import { getStyle, getPalette, buildLayout, applyPaletteTexturing } from './layouts.js';
 import { buildGothicFraming, defaultGothicFrame, GOTHIC_FRAME_PALETTES, gothicStampPriority } from './gothicDetails.js';
 import { EAST_ASIAN_FRAME_PALETTES } from './eastAsianDetails.js';
 
@@ -33,7 +34,8 @@ const DEG = Math.PI / 180;
 // ---------------------------------------------------------------- state
 const defaultSettings = () => ({
   bpu: 1, stretch: [1, 1, 1], keepProp: true,
-  slabs: true, topSlabs: true, stairs: true, stairCorners: true, hollow: false, threshold: 0.5, quality: 'normal', auto: true,
+  slabs: true, topSlabs: true, stairs: true, stairCorners: true, hollow: false,
+  wallTexturing: true, threshold: 0.5, quality: 'normal', auto: true,
 });
 const defaultRepeat = () => ({ count: 1, axis: 'z', spacing: 6 });
 const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -43,6 +45,7 @@ let settings = defaultSettings();
 let built = new Set();
 let gathered = new Set();
 let buildName = 'Shape Layers Build';
+let activeLayout = null;       // { layoutId, styleId, paletteId, size, opts } when loaded from Layouts
 let selectedId = null;
 let nextId = 1;
 let view = 'design';
@@ -461,6 +464,7 @@ function convert() {
     options: {
       slabs: settings.slabs, topSlabs: settings.topSlabs, hollow: settings.hollow,
       stairs: settings.stairs, stairCorners: settings.stairCorners, stairMats: BLOCKS.map((b) => !!b.stairs),
+      wallTexturing: settings.wallTexturing !== false,
       threshold: settings.threshold, quality: settings.quality, materialCount: BLOCKS.length,
     },
   };
@@ -1343,10 +1347,13 @@ function initSettings() {
   bind('opt-stairs', 'stairs');
   bind('opt-corners', 'stairCorners');
   bind('opt-hollow', 'hollow');
+  bind('opt-wall-texturing', 'wallTexturing');
+  if ($('opt-wall-texturing-panel')) bind('opt-wall-texturing-panel', 'wallTexturing');
   bind('opt-quality', 'quality', (el) => el.value);
   bind('opt-auto', 'auto');
   $('opt-threshold').addEventListener('input', (e) => { $('out-threshold').textContent = Math.round(e.target.value * 100) + '%'; });
   bind('opt-threshold', 'threshold', (el) => parseFloat(el.value));
+  if ($('live-palette')) $('live-palette').addEventListener('change', (e) => switchLivePalette(e.target.value));
   $('btn-convert').onclick = convert;
 }
 
@@ -1361,10 +1368,103 @@ function applySettingsUI() {
   $('opt-corners').checked = settings.stairCorners;
   $('opt-corners').disabled = !settings.stairs;
   $('opt-hollow').checked = settings.hollow;
+  const texOn = settings.wallTexturing !== false;
+  if ($('opt-wall-texturing')) $('opt-wall-texturing').checked = texOn;
+  if ($('opt-wall-texturing-panel')) $('opt-wall-texturing-panel').checked = texOn;
   $('opt-quality').value = settings.quality;
   $('opt-auto').checked = settings.auto;
   $('opt-threshold').value = settings.threshold;
   $('out-threshold').textContent = Math.round(settings.threshold * 100) + '%';
+  syncLivePaletteUI();
+}
+
+// Detect which architectural style & palette the active scene belongs to (for live palette switching).
+function detectScenePalette() {
+  if (activeLayout && activeLayout.styleId && activeLayout.paletteId) {
+    return { styleId: activeLayout.styleId, paletteId: activeLayout.paletteId };
+  }
+  for (const s of shapes) {
+    const pid = (s.gothic && s.gothic.paletteId) || (s.params && s.params.texPalette);
+    if (!pid) continue;
+    for (const styleId of ['gothic', 'japanese']) {
+      const st = getStyle(styleId);
+      if ((st.palettes || []).some((p) => p.id === pid)) return { styleId, paletteId: pid };
+    }
+  }
+  return null;
+}
+
+function syncLivePaletteUI() {
+  const wrap = $('live-palette-wrap');
+  const sel = $('live-palette');
+  if (!wrap || !sel) return;
+  const info = detectScenePalette();
+  if (!info) { wrap.hidden = true; return; }
+  const st = getStyle(info.styleId);
+  const pals = st.palettes || [];
+  if (sel.dataset.style !== info.styleId || sel.options.length !== pals.length) {
+    sel.innerHTML = pals.map((p) => `<option value="${p.id}">${p.name}</option>`).join('');
+    sel.dataset.style = info.styleId;
+  }
+  sel.value = info.paletteId;
+  wrap.hidden = false;
+}
+
+function shapeSpecToItem(spec, { offsetX = 0, wallSuffix = '', fallbackGroup = 'Structure' } = {}) {
+  const baseGroup = spec.group || fallbackGroup;
+  const item = {
+    id: nextId++,
+    type: spec.type,
+    name: wallSuffix ? `${spec.name}${wallSuffix}` : spec.name,
+    mode: spec.mode || 'add',
+    material: spec.material || 'stone',
+    visible: spec.visible !== false,
+    position: [spec.position[0] + offsetX, spec.position[1], spec.position[2]],
+    rotation: [...(spec.rotation || [0, 0, 0])],
+    scale: [...spec.scale],
+    params: { ...defaultParams(spec.type), ...(spec.params || {}) },
+    repeat: { ...defaultRepeat(), ...(spec.repeat || {}) },
+    group: wallSuffix ? `${baseGroup}${wallSuffix}` : baseGroup,
+  };
+  if (spec.gothic) item.gothic = { ...spec.gothic };
+  return item;
+}
+
+// Live-switch the architectural stone palette while preserving camera angle and progress.
+function switchLivePalette(newPaletteId) {
+  const info = detectScenePalette();
+  if (!info || !newPaletteId || info.paletteId === newPaletteId) return;
+  if (activeLayout) {
+    const plan = buildLayout(activeLayout.layoutId, activeLayout.size, newPaletteId, activeLayout.opts || {});
+    shapes = [];
+    nextId = 1;
+    selectedId = null;
+    selectedGroup = null;
+    gothicCache.clear();
+    for (const spec of plan.shapes) shapes.push(shapeSpecToItem(spec, { fallbackGroup: plan.layout.name }));
+    activeLayout = { ...activeLayout, paletteId: plan.palette.id };
+  } else {
+    const oldPal = getPalette(info.styleId, info.paletteId);
+    const newPal = getPalette(info.styleId, newPaletteId);
+    const matMap = new Map();
+    for (const k of ['wall', 'infill', 'trim', 'roof', 'wood']) {
+      if (oldPal.mats[k] && newPal.mats[k] && !matMap.has(oldPal.mats[k])) matMap.set(oldPal.mats[k], newPal.mats[k]);
+    }
+    gothicCache.clear();
+    for (const s of shapes) {
+      if (s.gothic && s.gothic.paletteId) s.gothic = { ...s.gothic, paletteId: newPal.id };
+      if (s.material && matMap.has(s.material)) s.material = matMap.get(s.material);
+      if (s.params && s.params.innerMat && matMap.has(s.params.innerMat)) s.params.innerMat = matMap.get(s.params.innerMat);
+      if (s.params && s.params.texPalette) s.params = { ...s.params, texPalette: newPal.id };
+    }
+    applyPaletteTexturing(shapes, newPal, buildName || info.styleId);
+  }
+  rebuildMeshes();
+  renderShapeList();
+  fillProps();
+  syncLivePaletteUI();
+  commit();
+  if (view === 'blocks' || view === 'layers' || view === 'materials') convert();
 }
 
 // ---------------------------------------------------------------- UI: layers & materials
@@ -1446,6 +1546,7 @@ function setView(v) {
   if (v === 'design' && selected()) tc.attach(meshes.get(selectedId)); else tc.detach();
   if (v !== 'design' && (!voxels || !settings.auto)) convert();
   manualView.setActive(v === 'layers');
+  syncLivePaletteUI();
   updateGuidance();
   updateDims();
 }
@@ -1460,10 +1561,18 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, 
     built = new Set();
     gathered = new Set();
     buildName = (plan.meta && plan.meta.planName) ? `${plan.layout.name} (${plan.meta.planName})` : plan.layout.name;
+    activeLayout = {
+      layoutId: plan.layout.id,
+      styleId: plan.style.id,
+      paletteId: plan.palette.id,
+      size: { ...plan.size },
+      opts: { ...(plan.opts || {}) },
+    };
     soloGroup = null;
     selectedGroup = null;
     selectedId = null;
   } else {
+    activeLayout = null;
     const existing = computeBounds();
     if (!existing.isEmpty()) {
       const gap = isWallLayout ? 0 : 6;
@@ -1475,23 +1584,7 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, 
     }
   }
   for (const spec of plan.shapes) {
-    const baseGroup = spec.group || plan.layout.name;
-    const item = {
-      id: nextId++,
-      type: spec.type,
-      name: wallSuffix ? `${spec.name}${wallSuffix}` : spec.name,
-      mode: spec.mode || 'add',
-      material: spec.material || 'stone',
-      visible: spec.visible !== false,
-      position: [spec.position[0] + offsetX, spec.position[1], spec.position[2]],
-      rotation: [...(spec.rotation || [0, 0, 0])],
-      scale: [...spec.scale],
-      params: { ...defaultParams(spec.type), ...(spec.params || {}) },
-      repeat: { ...defaultRepeat(), ...(spec.repeat || {}) },
-      group: wallSuffix ? `${baseGroup}${wallSuffix}` : baseGroup,
-    };
-    if (spec.gothic) item.gothic = { ...spec.gothic };
-    shapes.push(item);
+    shapes.push(shapeSpecToItem(spec, { offsetX, wallSuffix, fallbackGroup: plan.layout.name }));
   }
   settings.bpu = 1;
   settings.stretch = [1, 1, 1];
@@ -1599,7 +1692,7 @@ function loop() {
 
 // ---------------------------------------------------------------- history & storage
 let history = [], hIndex = -1;
-const snapshot = () => JSON.stringify({ shapes, settings, palettes, profiles, stampRevs: stamps.map((t) => t.id + ':' + (t.rev || 0)) });
+const snapshot = () => JSON.stringify({ shapes, settings, activeLayout, palettes, profiles, stampRevs: stamps.map((t) => t.id + ':' + (t.rev || 0)) });
 
 function commit() {
   const s = snapshot();
@@ -1617,8 +1710,10 @@ function commit() {
 function restore(json) {
   const d = JSON.parse(json);
   shapes = d.shapes; settings = { ...defaultSettings(), ...d.settings };
+  activeLayout = d.activeLayout || null;
   if (d.stamps) stamps = d.stamps;
   palettes = d.palettes || clonePresets(); profiles = d.profiles || []; palRev++;
+  gothicCache.clear();
   renderStampList();
   nextId = shapes.reduce((m, s) => Math.max(m, s.id), 0) + 1;
   rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); fillProps(); updateDims();
@@ -1631,7 +1726,7 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const json = JSON.stringify({ version: 3, buildName, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] });
+    const json = JSON.stringify({ version: 3, buildName, activeLayout, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] });
     idbSet('project', json);
     try { if (json.length < 2_000_000) localStorage.setItem(STORAGE_KEY, json); else localStorage.removeItem(STORAGE_KEY); } catch { /* storage full or unavailable */ }
   }, 300);
@@ -1644,12 +1739,19 @@ function loadProject(d) {
   built = new Set(d.built || []);
   gathered = new Set(d.gathered || []);
   buildName = (typeof d.buildName === 'string' && d.buildName.trim()) ? d.buildName.trim() : 'Shape Layers Build';
+  activeLayout = d.activeLayout || null;
   stamps = Array.isArray(d.stamps) ? d.stamps : [];
   palettes = Array.isArray(d.palettes) ? d.palettes : clonePresets();
   profiles = Array.isArray(d.profiles) ? d.profiles : [];
   palRev++;
+  gothicCache.clear();
   nextId = shapes.reduce((m, s) => Math.max(m, s.id || 0), 0) + 1;
   shapes.forEach((s) => { if (!s.id) s.id = nextId++; });
+  // Upgrade previously saved Gothic/Japanese architectural builds that predate multi-stone wall texturing
+  if (!shapes.some((s) => s.params && s.params.texPalette)) {
+    const info = detectScenePalette();
+    if (info) applyPaletteTexturing(shapes, getPalette(info.styleId, info.paletteId), buildName);
+  }
   selectedId = null;
   lastDims = null;
 }
@@ -1657,10 +1759,10 @@ function loadProject(d) {
 function initFile() {
   $('btn-new').onclick = () => {
     if (!confirm('Start a new project? Unsaved changes in this one will be replaced.')) return;
-    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; selectedId = null; nextId = 1; lastDims = null;
+    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; selectedId = null; nextId = 1; lastDims = null;
     rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps(); setVoxels(null); commit();
   };
-  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, buildName, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
+  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, buildName, activeLayout, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
   $('btn-open').onclick = () => $('file-input').click();
   $('file-input').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -1903,6 +2005,7 @@ async function handleSchematicFileImport(file, { fromDrop = false, preferStamp =
       soloGroup = null;
       selectedGroup = null;
       selectedId = null;
+      activeLayout = null;
       lastDims = null;
       settings.bpu = 1;
       settings.stretch = [1, 1, 1];
@@ -2497,7 +2600,7 @@ function updateGuidance() {
 }
 
 function loadFresh(withExample) {
-  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
+  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
   if (withExample) defaultProject();
   rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps();
   if (!withExample) setVoxels(null);

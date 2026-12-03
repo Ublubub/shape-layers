@@ -154,14 +154,19 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: v
 
 .toolbar {
   position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
-  display: flex; gap: 4px; align-items: center; background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; padding: 4px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+  display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: center;
+  max-width: calc(100% - 20px);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: 4px 6px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
 }
 .toolbar[hidden] { display: none; }
 .toolbar button { border-color: transparent; background: transparent; }
 .toolbar button.active { background: var(--panel-2); border-color: var(--border); color: var(--accent); }
-.toolbar .chk { margin: 0 6px; }
+.toolbar .chk { margin: 0 6px; white-space: nowrap; }
 .toolbar .sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+.live-palette-wrap { display: inline-flex; align-items: center; gap: 5px; }
+.live-palette-wrap[hidden] { display: none; }
+.live-palette-wrap select { padding: 3px 6px; font-size: 12px; max-width: 210px; }
 .help { position: absolute; right: 10px; bottom: 8px; color: var(--muted); font-size: 11px; pointer-events: none; }
 .progress { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: transparent; }
 .progress[hidden] { display: none; }

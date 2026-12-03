@@ -35,6 +35,7 @@ const ITEM_TEXTURES = new Set([
 
 const TEXTURE_OVERRIDES = {
   quartz_block: 'block/quartz_block_side',
+  smooth_quartz: 'block/quartz_block_bottom',
   smooth_sandstone: 'block/sandstone_top',
   smooth_red_sandstone: 'block/red_sandstone_top',
   iron_bars: 'block/iron_bars',

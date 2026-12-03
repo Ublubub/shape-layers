@@ -15,11 +15,14 @@ import { buildEastAsianWall, eastAsianWallSize } from './eastAsianWalls.js';
 export const GOTHIC_FRAME_PALETTES = {
   'dark-gothic': {
     trimBlock: 'polished_blackstone_bricks',
+    crackedTrim: 'cracked_polished_blackstone_bricks',
     trimStairs: 'polished_blackstone_brick_stairs',
     trimSlab: 'polished_blackstone_brick_slab',
     trimWall: 'polished_blackstone_brick_wall',
     chiseled: 'chiseled_deepslate',
     buttressBlock: 'deepslate_bricks',
+    quoinAlt: 'tuff_bricks',
+    plinthMix: ['polished_blackstone_bricks', 'blackstone', 'cobbled_deepslate', 'cracked_polished_blackstone_bricks'],
     buttressStairs: 'deepslate_brick_stairs',
     buttressSlab: 'deepslate_brick_slab',
     buttressWall: 'deepslate_brick_wall',
@@ -40,11 +43,14 @@ export const GOTHIC_FRAME_PALETTES = {
   },
   'blackstone-blood': {
     trimBlock: 'blackstone',
+    crackedTrim: 'cracked_polished_blackstone_bricks',
     trimStairs: 'blackstone_stairs',
     trimSlab: 'blackstone_slab',
     trimWall: 'blackstone_wall',
     chiseled: 'chiseled_polished_blackstone',
     buttressBlock: 'polished_blackstone_bricks',
+    quoinAlt: 'deepslate_bricks',
+    plinthMix: ['blackstone', 'polished_blackstone', 'smooth_basalt', 'cracked_polished_blackstone_bricks'],
     buttressStairs: 'polished_blackstone_brick_stairs',
     buttressSlab: 'polished_blackstone_brick_slab',
     buttressWall: 'polished_blackstone_brick_wall',
@@ -65,11 +71,14 @@ export const GOTHIC_FRAME_PALETTES = {
   },
   'arcane-weathered': {
     trimBlock: 'polished_deepslate',
+    crackedTrim: 'cracked_deepslate_bricks',
     trimStairs: 'polished_deepslate_stairs',
     trimSlab: 'polished_deepslate_slab',
     trimWall: 'polished_deepslate_wall',
     chiseled: 'chiseled_tuff_bricks',
     buttressBlock: 'cobbled_deepslate',
+    quoinAlt: 'tuff_bricks',
+    plinthMix: ['cobbled_deepslate', 'mossy_cobblestone', 'polished_deepslate', 'mossy_stone_bricks'],
     buttressStairs: 'cobbled_deepslate_stairs',
     buttressSlab: 'cobbled_deepslate_slab',
     buttressWall: 'cobbled_deepslate_wall',
@@ -90,11 +99,14 @@ export const GOTHIC_FRAME_PALETTES = {
   },
   'classic-cathedral': {
     trimBlock: 'cobbled_deepslate',
+    crackedTrim: 'cracked_deepslate_bricks',
     trimStairs: 'cobbled_deepslate_stairs',
     trimSlab: 'cobbled_deepslate_slab',
     trimWall: 'cobbled_deepslate_wall',
     chiseled: 'chiseled_stone_bricks',
     buttressBlock: 'stone_bricks',
+    quoinAlt: 'polished_andesite',
+    plinthMix: ['cobbled_deepslate', 'tuff_bricks', 'mossy_cobblestone', 'mossy_stone_bricks'],
     buttressStairs: 'stone_brick_stairs',
     buttressSlab: 'stone_brick_slab',
     buttressWall: 'stone_brick_wall',
@@ -108,6 +120,62 @@ export const GOTHIC_FRAME_PALETTES = {
     glassAccent: 'red_stained_glass',
     glassCenter: 'yellow_stained_glass',
     panePrimary: 'light_blue_stained_glass_pane',
+    paneLead: 'gray_stained_glass_pane',
+    iron: 'iron_bars',
+    chain: 'chain',
+    lantern: 'lantern',
+  },
+  'pale-limestone': {
+    trimBlock: 'polished_andesite',
+    crackedTrim: 'cracked_stone_bricks',
+    trimStairs: 'polished_andesite_stairs',
+    trimSlab: 'polished_andesite_slab',
+    trimWall: 'andesite_wall',
+    chiseled: 'chiseled_stone_bricks',
+    buttressBlock: 'stone_bricks',
+    quoinAlt: 'polished_diorite',
+    plinthMix: ['tuff_bricks', 'stone_bricks', 'andesite', 'polished_andesite'],
+    buttressStairs: 'stone_brick_stairs',
+    buttressSlab: 'stone_brick_slab',
+    buttressWall: 'stone_brick_wall',
+    beamLog: 'stripped_spruce_log',
+    beamPlanks: 'spruce_planks',
+    beamStairs: 'spruce_stairs',
+    beamSlab: 'spruce_slab',
+    beamFence: 'spruce_fence',
+    beamTrapdoor: 'spruce_trapdoor',
+    glassPrimary: 'light_blue_stained_glass',
+    glassAccent: 'yellow_stained_glass',
+    glassCenter: 'white_stained_glass',
+    panePrimary: 'light_blue_stained_glass_pane',
+    paneLead: 'white_stained_glass_pane',
+    iron: 'iron_bars',
+    chain: 'chain',
+    lantern: 'lantern',
+  },
+  'warm-abbey': {
+    trimBlock: 'stone_bricks',
+    crackedTrim: 'cracked_stone_bricks',
+    trimStairs: 'stone_brick_stairs',
+    trimSlab: 'stone_brick_slab',
+    trimWall: 'stone_brick_wall',
+    chiseled: 'chiseled_stone_bricks',
+    buttressBlock: 'mud_bricks',
+    quoinAlt: 'polished_granite',
+    plinthMix: ['cobbled_deepslate', 'deepslate_bricks', 'mud_bricks', 'granite'],
+    buttressStairs: 'mud_brick_stairs',
+    buttressSlab: 'mud_brick_slab',
+    buttressWall: 'mud_brick_wall',
+    beamLog: 'stripped_dark_oak_log',
+    beamPlanks: 'dark_oak_planks',
+    beamStairs: 'dark_oak_stairs',
+    beamSlab: 'dark_oak_slab',
+    beamFence: 'dark_oak_fence',
+    beamTrapdoor: 'dark_oak_trapdoor',
+    glassPrimary: 'orange_stained_glass',
+    glassAccent: 'red_stained_glass',
+    glassCenter: 'yellow_stained_glass',
+    panePrimary: 'yellow_stained_glass_pane',
     paneLead: 'gray_stained_glass_pane',
     iron: 'iron_bars',
     chain: 'chain',
@@ -340,12 +408,24 @@ function buildWallVolume(cfg, pal) {
       set(x, y, z, st, overwrite);
     };
 
+    const pickPlinth = (u, y) => {
+      const mix = pal.plinthMix;
+      if (!mix || !mix.length) return mc(pal.trimBlock);
+      const h = ((Math.imul(u * 73 + y * 19, 2654435761) >>> 0) % 100);
+      return mc(mix[h < 42 ? 0 : h < 68 ? 1 : h < 86 ? 2 : (mix.length - 1)]);
+    };
+    const pickTrimWeathered = (u, y) => {
+      if (!pal.crackedTrim) return mc(pal.trimBlock);
+      const h = ((Math.imul(u * 41 + y * 97, 1597334677) >>> 0) % 100);
+      return mc(h < 18 ? pal.crackedTrim : pal.trimBlock);
+    };
+
     // 1. Stepped foundation plinth along base (y = 0..1)
     const centerUPlinth = Math.floor(faceLen / 2);
     if (cfg.plinth !== false) {
       for (let u = 1; u < faceLen - 1; u++) {
         if (skipCenter && Math.abs(u - centerUPlinth) <= 1) continue;
-        setF(u, 0, 0, mc(pal.trimBlock));
+        setF(u, 0, 0, pickPlinth(u, 0));
         setF(u, 0, 1, stair(pal.trimStairs, towardWall, 'bottom'));
       }
     }
@@ -369,13 +449,16 @@ function buildWallVolume(cfg, pal) {
     for (const u of pilUs) {
       if (skipCenter && Math.abs(u - centerU) <= 2) continue;
       const isCorner = u === 1 || u === faceLen - 2;
-      setF(u, 0, 0, mc(pal.trimBlock));
-      setF(u, 0, 1, isCorner ? mc(pal.trimBlock) : stair(pal.trimStairs, towardWall, 'bottom'));
+      setF(u, 0, 0, pickPlinth(u, 0));
+      setF(u, 0, 1, isCorner ? pickTrimWeathered(u, 1) : stair(pal.trimStairs, towardWall, 'bottom'));
       for (let y = 2; y <= wallH - 2; y++) {
         const isBelt = y === midY;
+        const cornerBlock = y % 4 === 0
+          ? pal.chiseled
+          : (pal.quoinAlt && y > wallH * 0.45 && y % 2 === 1 ? pal.quoinAlt : pal.buttressBlock);
         const st = isCorner
-          ? (y % 3 === 0 ? mc(pal.chiseled) : mc(pal.buttressBlock))
-          : (isBelt ? mc(pal.trimBlock) : mc(pal.buttressWall));
+          ? mc(cornerBlock)
+          : (isBelt ? pickTrimWeathered(u, y) : mc(pal.buttressWall));
         setF(u, 0, y, st);
       }
       setF(u, 0, wallH - 1, stair(pal.trimStairs, towardWall, 'top'));
@@ -396,10 +479,10 @@ function buildWallVolume(cfg, pal) {
         // Corbel brackets at wallH - 1
         setF(u, 0, wallH - 1, u % 2 === 0 ? stair(pal.trimStairs, towardWall, 'top') : mc(pal.trimWall));
         // Overhanging parapet breastwork at wallH
-        setF(u, 0, wallH, u % 2 === 0 ? mc(pal.buttressBlock) : mc(pal.trimBlock));
+        setF(u, 0, wallH, u % 2 === 0 ? mc(pal.quoinAlt || pal.buttressBlock) : pickTrimWeathered(u, wallH));
         // Crenellated merlons + embrasures at wallH + 1
         if (u % 2 === 0 || u === 1 || u === faceLen - 2) {
-          setF(u, 0, wallH + 1, mc(pal.trimBlock));
+          setF(u, 0, wallH + 1, pickTrimWeathered(u, wallH + 1));
           setF(u, 0, wallH + 2, slab(pal.trimSlab, 'bottom'));
         }
       }

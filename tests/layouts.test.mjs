@@ -5,12 +5,13 @@ import {
   STYLES, LAYOUTS, GOTHIC_PALETTES, MANOR_PLANS, FUSION_PLANS, WALL_PLANS,
   EAST_ASIAN_PALETTES, EA_ESTATE_PLANS, EA_FUSION_PLANS, getLayout, buildLayout,
 } from '../src/layouts.js';
-import { fortifiedWallSpec, wallHeightTier } from '../src/fortifiedWalls.js';
+import { fortifiedWallSpec, wallHeightTier, WALL_GRADIENTS } from '../src/fortifiedWalls.js';
 import { eastAsianWallSpec, eastAsianWallTier } from '../src/eastAsianWalls.js';
-import { BLOCKS, blockIndex, AIR, BOTTOM, STAIR, CUSTOM } from '../src/blocks.js';
+import { BLOCKS, blockIndex, AIR, BOTTOM, TOP, STAIR, CUSTOM } from '../src/blocks.js';
 import { stateColor } from '../src/blockstates.js';
 import { voxelize, summarize } from '../src/voxelizer.js';
-import { buildGothicFraming, defaultGothicFrame, gothicStampPriority } from '../src/gothicDetails.js';
+import { buildGothicFraming, defaultGothicFrame, gothicStampPriority, GOTHIC_FRAME_PALETTES } from '../src/gothicDetails.js';
+import { BUILDING_TEXTURES, paletteGradientSwatches, getCompiledTexture, pickBuildingBlock } from '../src/wallTextures.js';
 import { stampCells } from '../src/stampData.js';
 
 const DEG = Math.PI / 180;
@@ -78,7 +79,7 @@ function shapeToVoxelEntries(s) {
   return out;
 }
 
-function voxelizeLayout(plan) {
+function voxelizeLayout(plan, optOver = {}) {
   const [W, H, D] = plan.bounds.size.map((v) => Math.max(1, Math.round(v)));
   const origin = [...plan.bounds.min];
   const grid = { origin, cell: [1, 1, 1], dims: [W, H, D] };
@@ -116,6 +117,7 @@ function voxelizeLayout(plan) {
       slabs: true, topSlabs: true, stairs: true, stairCorners: true,
       stairMats: BLOCKS.map((b) => !!b.stairs),
       hollow: false, threshold: 0.5, quality: 'fast', materialCount: BLOCKS.length,
+      ...optOver,
     },
   });
 }
@@ -1219,6 +1221,95 @@ test('Universal Minecraft Survival walkability: every non-wall Gothic & Japanese
   }
   assert.deepEqual(failures, [], `All ground-floor interiors must be walkable in Survival:\n${failures.join('\n')}`);
 });
+
+test('multi-stone palette overhaul: all 6 Gothic and 4 Japanese palettes have valid textures, frame palettes, and wall gradients', () => {
+  assert.equal(GOTHIC_PALETTES.length, 6, 'Gothic should expose 6 curated stone palettes');
+  assert.ok(GOTHIC_PALETTES.some((p) => p.id === 'pale-limestone'), 'Should include pale-limestone palette');
+  assert.ok(GOTHIC_PALETTES.some((p) => p.id === 'warm-abbey'), 'Should include warm-abbey palette');
+
+  const validIds = new Set(BLOCKS.map((b) => b.id));
+  for (const p of [...GOTHIC_PALETTES, ...EAST_ASIAN_PALETTES]) {
+    const tex = BUILDING_TEXTURES[p.id];
+    assert.ok(tex, `BUILDING_TEXTURES should define ${p.id}`);
+    const reqRoles = GOTHIC_PALETTES.includes(p) ? ['wall', 'plinth', 'infill', 'trim', 'roof'] : ['wall', 'plinth', 'roof'];
+    for (const role of reqRoles) {
+      assert.ok(Array.isArray(tex[role]) && tex[role].length > 0, `${p.id} should define ${role} gradient bands`);
+      for (const [t, entries] of tex[role]) {
+        assert.ok(t >= 0 && t <= 1, `${p.id}.${role} band stop ${t} must be in [0, 1]`);
+        for (const [id, w] of entries) {
+          assert.ok(validIds.has(id), `${p.id}.${role} references unknown block "${id}"`);
+          assert.ok(w > 0, `${p.id}.${role} weight for "${id}" must be positive`);
+        }
+      }
+      const compiled = getCompiledTexture(p.id, role);
+      assert.ok(Array.isArray(compiled) && compiled.length > 0, `${p.id}.${role} should compile`);
+    }
+    const swatches = paletteGradientSwatches(p.id, p.mats);
+    assert.ok(swatches.length >= 4, `${p.id} should expose at least 4 gradient swatches`);
+    for (const sid of swatches) assert.ok(validIds.has(sid), `Swatch "${sid}" must exist in BLOCKS`);
+  }
+
+  for (const p of GOTHIC_PALETTES) {
+    assert.ok(GOTHIC_FRAME_PALETTES[p.id], `GOTHIC_FRAME_PALETTES should define ${p.id}`);
+    assert.ok(WALL_GRADIENTS[p.id], `WALL_GRADIENTS should define ${p.id}`);
+  }
+});
+
+test('multi-stone wall texturing creates clustered stone variety on Gothic Cathedral with valid stairs/slabs and toggles cleanly', () => {
+  for (const palId of ['dark-gothic', 'classic-cathedral', 'pale-limestone', 'warm-abbey']) {
+    const plan = buildLayout('gothic-cathedral', {}, palId);
+    const vOn = voxelizeLayout(plan, { wallTexturing: true });
+    const vOff = voxelizeLayout(plan, { wallTexturing: false });
+
+    const matsOn = new Set();
+    const matsOff = new Set();
+    let badStairs = 0;
+    let badSlabs = 0;
+    for (let i = 0; i < vOn.kind.length; i++) {
+      const k = vOn.kind[i];
+      if (!k || k === CUSTOM) continue;
+      const blk = BLOCKS[vOn.mat[i]];
+      matsOn.add(blk.id);
+      if (k === STAIR && !blk.stairs) badStairs++;
+      if ((k === BOTTOM || k === TOP) && !blk.slab) badSlabs++;
+    }
+    for (let i = 0; i < vOff.kind.length; i++) {
+      const k = vOff.kind[i];
+      if (!k || k === CUSTOM) continue;
+      matsOff.add(BLOCKS[vOff.mat[i]].id);
+    }
+
+    assert.equal(badStairs, 0, `${palId}: every textured stair voxel must use a block with vanilla stairs`);
+    assert.equal(badSlabs, 0, `${palId}: every textured slab voxel must use a block with vanilla slabs`);
+    assert.ok(matsOn.size >= 10, `${palId}: expected >= 10 distinct stone/masonry blocks with wallTexturing ON, got ${matsOn.size}`);
+    assert.ok(matsOn.size > matsOff.size * 2, `${palId}: wallTexturing ON (${matsOn.size}) should add substantial variety over OFF (${matsOff.size})`);
+  }
+});
+
+test('pickBuildingBlock transitions vertically from darker weathered base stones to lighter upper masonry deterministically', () => {
+  const tex = getCompiledTexture('classic-cathedral', 'wall');
+  const fallback = blockIndex('stone_bricks');
+  let lowDark = 0, highDark = 0;
+  let lowLight = 0, highLight = 0;
+  const darkSet = new Set([blockIndex('mossy_cobblestone'), blockIndex('cobbled_deepslate'), blockIndex('tuff'), blockIndex('mossy_stone_bricks')]);
+  const lightSet = new Set([blockIndex('andesite'), blockIndex('polished_andesite'), blockIndex('diorite'), blockIndex('stone')]);
+
+  for (let x = 0; x < 30; x++) {
+    for (let z = 0; z < 10; z++) {
+      const bLow = pickBuildingBlock(tex, x, 1, z, 0, 20, fallback, 'full', 42);
+      const bHigh = pickBuildingBlock(tex, x, 19, z, 0, 20, fallback, 'full', 42);
+      const bLowAgain = pickBuildingBlock(tex, x, 1, z, 0, 20, fallback, 'full', 42);
+      assert.equal(bLow, bLowAgain, 'pickBuildingBlock must be deterministic');
+      if (darkSet.has(bLow)) lowDark++;
+      if (darkSet.has(bHigh)) highDark++;
+      if (lightSet.has(bLow)) lowLight++;
+      if (lightSet.has(bHigh)) highLight++;
+    }
+  }
+  assert.ok(lowDark > highDark * 2, `Base should have far more dark/mossy stone (${lowDark}) than upper wall (${highDark})`);
+  assert.ok(highLight > lowLight * 2, `Upper wall should have far more light stone (${highLight}) than base (${lowLight})`);
+});
+
 
 
 

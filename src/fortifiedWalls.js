@@ -26,28 +26,40 @@ const VALID_WALL_PLANS = WALL_PLANS.map((p) => p.id).filter((id) => id !== 'rand
 // Each band has [heightStop 0..1, [[blockId, weight], ...]].
 export const WALL_GRADIENTS = {
   'dark-gothic': [
-    [0.00, [['blackstone', 38], ['polished_blackstone_bricks', 34], ['cobbled_deepslate', 28]]],
-    [0.32, [['cobbled_deepslate', 34], ['cracked_deepslate_bricks', 24], ['deepslate_bricks', 42]]],
-    [0.68, [['deepslate_bricks', 46], ['deepslate_tiles', 22], ['tuff_bricks', 32]]],
-    [1.00, [['tuff_bricks', 48], ['polished_tuff', 26], ['deepslate_bricks', 26]]],
+    [0.00, [['blackstone', 32], ['polished_blackstone_bricks', 32], ['cobbled_deepslate', 22], ['deepslate', 14]]],
+    [0.30, [['deepslate_bricks', 42], ['cracked_deepslate_bricks', 20], ['cobbled_deepslate', 22], ['polished_deepslate', 16]]],
+    [0.66, [['tuff_bricks', 38], ['deepslate_bricks', 28], ['tuff', 20], ['polished_tuff', 14]]],
+    [1.00, [['tuff_bricks', 38], ['polished_tuff', 22], ['stone_bricks', 24], ['andesite', 16]]],
   ],
   'blackstone-blood': [
-    [0.00, [['blackstone', 55], ['cracked_polished_blackstone_bricks', 25], ['polished_blackstone_bricks', 20]]],
-    [0.35, [['polished_blackstone_bricks', 50], ['cracked_polished_blackstone_bricks', 24], ['deepslate_bricks', 26]]],
-    [0.70, [['deepslate_bricks', 34], ['polished_blackstone_bricks', 34], ['nether_bricks', 32]]],
+    [0.00, [['blackstone', 44], ['polished_blackstone', 22], ['smooth_basalt', 18], ['cracked_polished_blackstone_bricks', 16]]],
+    [0.35, [['polished_blackstone_bricks', 48], ['cracked_polished_blackstone_bricks', 24], ['deepslate_bricks', 16], ['deepslate_tiles', 12]]],
+    [0.70, [['deepslate_bricks', 36], ['polished_blackstone_bricks', 28], ['nether_bricks', 24], ['smooth_basalt', 12]]],
     [1.00, [['red_nether_bricks', 36], ['nether_bricks', 36], ['deepslate_tiles', 28]]],
   ],
   'arcane-weathered': [
-    [0.00, [['cobbled_deepslate', 44], ['mossy_cobblestone', 30], ['polished_deepslate', 26]]],
-    [0.35, [['cobbled_deepslate', 38], ['deepslate_bricks', 36], ['mossy_stone_bricks', 26]]],
-    [0.70, [['deepslate_bricks', 30], ['polished_tuff', 40], ['tuff_bricks', 30]]],
-    [1.00, [['tuff_bricks', 46], ['polished_tuff', 34], ['dark_prismarine', 20]]],
+    [0.00, [['cobbled_deepslate', 38], ['mossy_cobblestone', 34], ['deepslate', 14], ['polished_deepslate', 14]]],
+    [0.35, [['mossy_stone_bricks', 28], ['tuff', 26], ['cobbled_deepslate', 24], ['tuff_bricks', 22]]],
+    [0.70, [['tuff_bricks', 38], ['polished_tuff', 28], ['mossy_stone_bricks', 18], ['stone_bricks', 16]]],
+    [1.00, [['stone_bricks', 36], ['tuff_bricks', 30], ['cracked_stone_bricks', 16], ['dark_prismarine', 18]]],
   ],
   'classic-cathedral': [
-    [0.00, [['cobbled_deepslate', 34], ['mossy_cobblestone', 34], ['mossy_stone_bricks', 32]]],
-    [0.32, [['mossy_stone_bricks', 24], ['cobblestone', 24], ['stone_bricks', 36], ['cracked_stone_bricks', 16]]],
-    [0.68, [['stone_bricks', 48], ['cracked_stone_bricks', 22], ['andesite', 30]]],
-    [1.00, [['stone_bricks', 38], ['polished_andesite', 36], ['tuff_bricks', 26]]],
+    [0.00, [['cobbled_deepslate', 24], ['mossy_cobblestone', 28], ['tuff', 22], ['mossy_stone_bricks', 26]]],
+    [0.32, [['stone_bricks', 42], ['mossy_stone_bricks', 18], ['cobblestone', 18], ['cracked_stone_bricks', 14], ['tuff_bricks', 8]]],
+    [0.68, [['stone_bricks', 44], ['andesite', 24], ['stone', 18], ['cracked_stone_bricks', 14]]],
+    [1.00, [['polished_andesite', 34], ['stone_bricks', 30], ['andesite', 20], ['diorite', 16]]],
+  ],
+  'pale-limestone': [
+    [0.00, [['tuff_bricks', 28], ['stone_bricks', 34], ['andesite', 24], ['mud_bricks', 14]]],
+    [0.32, [['stone_bricks', 28], ['andesite', 24], ['polished_andesite', 24], ['diorite', 24]]],
+    [0.68, [['diorite', 34], ['polished_diorite', 30], ['calcite', 26], ['smooth_sandstone', 10]]],
+    [1.00, [['calcite', 50], ['polished_diorite', 26], ['diorite', 14], ['quartz_block', 10]]],
+  ],
+  'warm-abbey': [
+    [0.00, [['cobbled_deepslate', 30], ['deepslate_bricks', 24], ['mud_bricks', 28], ['granite', 18]]],
+    [0.32, [['bricks', 42], ['granite', 26], ['polished_granite', 18], ['mud_bricks', 14]]],
+    [0.68, [['bricks', 46], ['polished_granite', 22], ['granite', 18], ['packed_mud', 14]]],
+    [1.00, [['bricks', 38], ['mud_bricks', 24], ['polished_granite', 22], ['sandstone', 16]]],
   ],
 };
 
