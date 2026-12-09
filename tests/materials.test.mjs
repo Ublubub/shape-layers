@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BLOCKS, blockIndex } from '../src/blocks.js';
-import { blockTextureInfo, block3DTextureSpec, computeMaterials, mcIconHTML, MC_TEXTURE_BASE } from '../src/materials.js';
+import { BLOCKS, blockIndex, FULL, BOTTOM, STAIR, CUSTOM } from '../src/blocks.js';
+import {
+  blockTextureInfo,
+  block3DTextureSpec,
+  computeMaterials,
+  computeSectionMaterials,
+  packContainers,
+  packSectionsIntoContainers,
+  computeSurvivalPrep,
+  mcIconHTML,
+  MC_TEXTURE_BASE,
+} from '../src/materials.js';
+import { summarize, summarizeFiltered } from '../src/voxelizer.js';
 import { materialList, survivalMaterialList } from '../src/exporters.js';
 
 function makeSummary({ perMatMap = {}, perCustom = [] } = {}) {
@@ -257,4 +268,160 @@ test('block3DTextureSpec resolves multi-face, cutout, translucent, and derived v
   assert.equal(block3DTextureSpec('minecraft:white_wall_banner[facing=north]').faces, `${MC_TEXTURE_BASE}/block/white_wool.png`);
   assert.equal(block3DTextureSpec('minecraft:red_carpet').faces, `${MC_TEXTURE_BASE}/block/red_wool.png`);
 });
+
+function makeMultiSectionVoxels() {
+  // 4x4x4 grid with 3 subsections: Foundation (y=0), Nave (y=1..2), Roof (y=3)
+  const W = 4, H = 4, D = 4, N = W * H * D;
+  const kind = new Uint8Array(N);
+  const mat = new Uint8Array(N);
+  const meta = new Uint16Array(N);
+  const part = new Uint8Array(N);
+  const custom = ['minecraft:lantern[hanging=true]', 'minecraft:purple_stained_glass_pane[north=true]'];
+  const parts = ['Foundation', 'Nave', 'Roof'];
+  const at = (x, y, z) => (y * D + z) * W + x;
+
+  const dsIdx = blockIndex('deepslate_bricks');
+  const sbIdx = blockIndex('stone_bricks');
+  const spIdx = blockIndex('spruce');
+
+  // Foundation: 16 deepslate bricks at y=0
+  for (let z = 0; z < 4; z++) {
+    for (let x = 0; x < 4; x++) {
+      const i = at(x, 0, z);
+      kind[i] = FULL; mat[i] = dsIdx; part[i] = 1;
+    }
+  }
+  // Nave: y=1 has 8 stone_bricks + 2 stained glass panes; y=2 has 4 stone_brick_stairs + 2 lanterns
+  for (let x = 0; x < 4; x++) {
+    for (const z of [0, 3]) {
+      const i = at(x, 1, z);
+      kind[i] = FULL; mat[i] = sbIdx; part[i] = 2;
+    }
+    const i2 = at(x, 2, 0);
+    kind[i2] = STAIR; mat[i2] = sbIdx; part[i2] = 2;
+  }
+  for (const x of [1, 2]) {
+    const ig = at(x, 1, 1);
+    kind[ig] = CUSTOM; meta[ig] = 1; part[ig] = 2;
+    const il = at(x, 2, 2);
+    kind[il] = CUSTOM; meta[il] = 0; part[il] = 2;
+  }
+  // Roof: y=3 has 6 spruce slabs
+  for (let x = 0; x < 3; x++) {
+    for (let z = 0; z < 2; z++) {
+      const i = at(x, 3, z);
+      kind[i] = BOTTOM; mat[i] = spIdx; part[i] = 3;
+    }
+  }
+  return { W, H, D, kind, mat, meta, part, custom, parts };
+}
+
+test('summarizeFiltered & computeSectionMaterials aggregate all unique blocks per subsection across all levels', () => {
+  const v = makeMultiSectionVoxels();
+  const whole = summarize(v, BLOCKS.length);
+  const wholeMats = computeMaterials(whole, { useStonecutter: true });
+
+  // Filtered summary for Nave (partIndex=2) spans y=1..2 (8 full + 4 stair + 4 custom = 16 blocks)
+  const naveSum = summarizeFiltered(v, BLOCKS.length, { partIndex: 2 });
+  assert.equal(naveSum.full, 8);
+  assert.equal(naveSum.stair, 4);
+  assert.equal(naveSum.custom, 4);
+
+  // Filtered summary for Nave layer y=1 only has 8 full + 2 custom
+  const naveY1 = summarizeFiltered(v, BLOCKS.length, { partIndex: 2, yStart: 1, yEnd: 1 });
+  assert.equal(naveY1.full, 8);
+  assert.equal(naveY1.stair, 0);
+  assert.equal(naveY1.custom, 2);
+
+  // computeSectionMaterials returns all 3 subsections with exact layer spans, dyes, hotbar, and conserved block totals
+  const sections = computeSectionMaterials(v, { useStonecutter: true });
+  assert.equal(sections.length, 3);
+  assert.deepEqual(sections.map((s) => s.name), ['Foundation', 'Nave', 'Roof']);
+
+  const [found, nave, roof] = sections;
+  assert.equal(found.yMin, 0);
+  assert.equal(found.yMax, 0);
+  assert.equal(found.materials.totals.placed, 16);
+  assert.equal(found.materials.totals.uniquePlaced, 1);
+
+  // Nave spans y=1..2 and contains ALL 4 unique blocks across both levels
+  assert.equal(nave.yMin, 1);
+  assert.equal(nave.yMax, 2);
+  assert.equal(nave.activeLayers, 2);
+  assert.equal(nave.materials.totals.placed, 16);
+  assert.equal(nave.materials.totals.uniquePlaced, 4);
+  assert.ok(nave.hotbar.length === 4 && nave.hotbar[0].id === 'minecraft:stone_bricks');
+  assert.ok(nave.dye && nave.dye.hex.startsWith('#'));
+
+  assert.equal(roof.yMin, 3);
+  assert.equal(roof.yMax, 3);
+  assert.equal(roof.materials.totals.placed, 6);
+
+  const sumPlaced = sections.reduce((s, sec) => s + sec.materials.totals.placed, 0);
+  assert.equal(sumPlaced, wholeMats.totals.placed);
+});
+
+test('Real slot-accurate Shulker Box (27-slot) & Double Chest (54-slot) packing never merges distinct blocks', () => {
+  // 28 distinct block types with just 1 item each -> MUST occupy 28 slots -> 2 Shulker Boxes, 1 Double Chest!
+  const distinctCustom = Array.from({ length: 28 }, (_, i) => [`minecraft:test_block_${i}`, 1]);
+  const sum = makeSummary({ perCustom: distinctCustom });
+  const mat = computeMaterials(sum, { useStonecutter: true });
+  assert.equal(mat.totals.slotsPlaced, 28);
+  assert.equal(mat.totals.shulkersPlaced, 2);
+  assert.equal(mat.totals.doubleChestsPlaced, 1);
+
+  const shulkPlan = packContainers(mat.placedItems, { container: 'shulker', mode: 'placed', label: 'Nave' });
+  assert.equal(shulkPlan.totalContainers, 2);
+  assert.equal(shulkPlan.totalSlots, 28);
+  assert.equal(shulkPlan.containers[0].usedSlots, 27);
+  assert.equal(shulkPlan.containers[1].usedSlots, 1);
+  assert.ok(shulkPlan.containers[0].anvilName.length <= 35);
+
+  const dcPlan = packContainers(mat.placedItems, { container: 'double_chest', mode: 'placed', label: 'Nave' });
+  assert.equal(dcPlan.totalContainers, 1);
+  assert.equal(dcPlan.containers[0].usedSlots, 28);
+
+  // Per-section vs combined packing on multi-section build
+  const v = makeMultiSectionVoxels();
+  const sections = computeSectionMaterials(v, { useStonecutter: true });
+  const whole = computeMaterials(summarize(v, BLOCKS.length), { useStonecutter: true });
+
+  const perSec = packSectionsIntoContainers(sections, whole, { container: 'shulker', mode: 'placed', strategy: 'per-section' });
+  assert.equal(perSec.groups.length, 3);
+  assert.equal(perSec.totalContainers, 3);
+  assert.equal(perSec.totalItems, whole.totals.placed);
+
+  const combined = packSectionsIntoContainers(sections, whole, { container: 'shulker', mode: 'placed', strategy: 'combined' });
+  assert.equal(combined.groups.length, 1);
+  assert.equal(combined.totalContainers, 1);
+  assert.equal(combined.totalItems, whole.totals.placed);
+});
+
+test('computeSurvivalPrep calculates Furnace fuel, Silk Touch alerts, Scaffolding, and Workstations', () => {
+  const sum = makeSummary({
+    perMatMap: {
+      smooth_stone: { full: 40, slab: 0, stair: 0 }, // 80 smelt ops (Cobble->Stone->Smooth)
+      deepslate_bricks: { full: 20, slab: 0, stair: 16 }, // Stonecutter savings
+    },
+    perCustom: [
+      ['minecraft:purple_stained_glass', 24], // 24 smelt ops + Silk Touch
+      ['minecraft:deepslate', 10],            // Silk Touch
+    ],
+  });
+  const mat = computeMaterials(sum, { useStonecutter: true });
+  const prep = computeSurvivalPrep(mat, { useStonecutter: true, maxHeight: 32, sectionName: 'Towers' });
+
+  assert.equal(prep.smeltTotal, 104);
+  assert.equal(prep.coalNeeded, Math.ceil(104 / 8));
+  assert.equal(prep.blazeRodsNeeded, Math.ceil(104 / 12));
+  assert.equal(prep.lavaBucketsNeeded, Math.ceil(104 / 100));
+  assert.equal(prep.needsSilkTouch, true);
+  assert.ok(prep.silkTouchBlocks.includes('Deepslate'));
+  assert.ok(prep.silkTouchBlocks.includes('Purple Stained Glass'));
+  assert.equal(prep.highAltitude, true);
+  assert.ok(prep.scaffoldingBlocks >= 64);
+  assert.ok(prep.workstations.includes('Stonecutter'));
+  assert.ok(prep.workstations.includes('Furnace'));
+});
+
 

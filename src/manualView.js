@@ -9,7 +9,7 @@ import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
 import { computePartStats, buildManualSteps } from './manual.js';
-import { blockTextureInfo, mcIconHTML } from './materials.js';
+import { blockTextureInfo, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
 const $ = (id) => document.getElementById(id);
@@ -21,11 +21,12 @@ function escHtml(s) {
 }
 
 export class ManualView {
-  constructor({ onLayerChange = null, onBuiltChange = null, getBuilt = () => new Set(), getSummary = () => null } = {}) {
+  constructor({ onLayerChange = null, onBuiltChange = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
     this.onLayerChange = onLayerChange;
     this.onBuiltChange = onBuiltChange;
     this.getBuilt = getBuilt;
     this.getSummary = getSummary;
+    this.onOpenSectionMaterials = onOpenSectionMaterials;
 
     this.v = null;
     this.active = false;
@@ -35,11 +36,14 @@ export class ManualView {
     this.showContext = true;
     this.groupIdentical = true;
     this.showCounts = true;
+    this.paletteScope = 'step'; // 'step' | 'section'
     this.highlightKey = null;
     this.cameraPreset = 'se';
     this.colorMode = 'material';
 
     this.partStats = [];
+    this.sectionMats = [];
+    this.wholeMats = null;
     this.stepPlan = { steps: [], totalActiveBlocks: 0, yMin: 0, yMax: 0 };
     this.stepIdx = 0;
     this.layer = 0;
@@ -133,6 +137,25 @@ export class ManualView {
     $('manual-next').onclick = () => this.stepBy(1);
     $('manual-play').onclick = () => this.togglePlay();
     $('manual-step-built').onclick = () => this.toggleCurrentStepBuilt();
+
+    // Palette scope toggle (This Layer vs Entire Section across all layers)
+    document.querySelectorAll('#manual-pal-scope button').forEach((b) => {
+      b.onclick = () => this.setPaletteScope(b.dataset.pscope);
+    });
+    const shulkerBtn = $('manual-open-shulkers');
+    if (shulkerBtn) {
+      shulkerBtn.onclick = () => {
+        if (!this.onOpenSectionMaterials) return;
+        const activePart = (this.partMode !== 'all' && this.partStats.length > 1) ? this.partIndex : null;
+        this.onOpenSectionMaterials(activePart, 'packer');
+      };
+    }
+  }
+
+  setPaletteScope(scope) {
+    if (scope !== 'step' && scope !== 'section') return;
+    this.paletteScope = scope;
+    this._renderFooter();
   }
 
   _on3DHover(hit, e) {
@@ -199,6 +222,8 @@ export class ManualView {
     this.highlightKey = null;
     if (!v) {
       this.partStats = [];
+      this.sectionMats = [];
+      this.wholeMats = null;
       this.stepPlan = { steps: [], totalActiveBlocks: 0, yMin: 0, yMax: 0 };
       this.stepIdx = 0;
       this.view3d.setVoxels(null);
@@ -208,6 +233,9 @@ export class ManualView {
       return;
     }
     this.partStats = computePartStats(v);
+    this.sectionMats = computeSectionMaterials(v);
+    const sum = this.getSummary();
+    this.wholeMats = sum ? computeMaterials(sum) : (this.sectionMats.length === 1 ? this.sectionMats[0].materials : null);
     if (this.partIndex > this.partStats.length || !this.partStats.some((p) => p.partIndex === this.partIndex)) {
       this.partIndex = this.partStats.length ? this.partStats[0].partIndex : 1;
     }
@@ -452,6 +480,13 @@ export class ManualView {
     }
   }
 
+  _activeSectionMat() {
+    if (this.partMode !== 'all' && this.sectionMats.length > 1) {
+      return this.sectionMats.find((s) => s.partIndex === this.partIndex) || null;
+    }
+    return null;
+  }
+
   _renderPartsBar() {
     const bar = $('manual-parts-bar');
     if (!bar) return;
@@ -468,6 +503,7 @@ export class ManualView {
     const chips = $('manual-part-chips');
     chips.innerHTML = '';
     const built = this.getBuilt();
+    const secByPart = new Map(this.sectionMats.map((s) => [s.partIndex, s]));
     this.partStats.forEach((p, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -475,8 +511,12 @@ export class ManualView {
       const isDone = p.yMax >= p.yMin && Array.from({ length: p.yMax - p.yMin + 1 }, (_, k) => p.yMin + k).every((y) => built.has(y));
       btn.className = 'part-chip' + (isSelected ? ' active' : '') + (isDone ? ' done' : '');
       const yTxt = p.yMin === p.yMax ? `y${p.yMin + 1}` : `y${p.yMin + 1}–${p.yMax + 1}`;
-      btn.innerHTML = `<span class="pc-num">${idx + 1}</span><span>${escHtml(p.name)}</span><small>${yTxt}</small>`;
-      btn.title = `${p.name}: ${p.count.toLocaleString()} blocks (${yTxt}). Click to focus this phase.`;
+      const sm = secByPart.get(p.partIndex);
+      const dyeDot = sm ? `<i class="pc-dye" style="background:${sm.dye.hex}" title="${escHtml(sm.dye.name)} Shulker kit"></i>` : '';
+      const typesTxt = sm ? ` · ${sm.materials.totals.uniquePlaced} types` : '';
+      const shulkTxt = sm ? ` · ${sm.materials.totals.shulkersPlaced} shulker${sm.materials.totals.shulkersPlaced === 1 ? '' : 's'}` : '';
+      btn.innerHTML = `<span class="pc-num">${idx + 1}</span>${dyeDot}<span>${escHtml(p.name)}</span><small>${yTxt}</small>`;
+      btn.title = `${p.name}: ${p.count.toLocaleString()} blocks across ${yTxt}${typesTxt}${shulkTxt}. Click to focus this section.`;
       btn.onclick = () => this.selectPart(p.partIndex);
       chips.appendChild(btn);
     });
@@ -488,6 +528,8 @@ export class ManualView {
     const titleEl = $('manual-step-title');
     const subEl = $('manual-step-sub');
     const palEl = $('manual-step-palette');
+    const metaEl = $('manual-pal-meta');
+    const shulkerBtn = $('manual-open-shulkers');
     const builtBtn = $('manual-step-built');
     const prevBtn = $('manual-prev');
     const nextBtn = $('manual-next');
@@ -495,9 +537,25 @@ export class ManualView {
     if (prevBtn) prevBtn.disabled = !total || this.stepIdx <= 0;
     if (nextBtn) nextBtn.disabled = !total || this.stepIdx >= total - 1;
 
+    const activeSec = this._activeSectionMat();
+    const scopeName = activeSec ? activeSec.name : 'Whole Build';
+    const scopeMats = activeSec ? activeSec.materials : this.wholeMats;
+
+    document.querySelectorAll('#manual-pal-scope button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.pscope === this.paletteScope);
+      if (b.dataset.pscope === 'section') {
+        b.textContent = activeSec ? `Entire ${activeSec.name} (All Layers)` : 'Whole Build (All Layers)';
+      }
+    });
+    if (shulkerBtn) {
+      shulkerBtn.disabled = !this.v;
+      shulkerBtn.textContent = activeSec ? `🧰 Prep ${activeSec.name} Shulkers` : '🧰 Prep Shulkers';
+    }
+
     if (!st) {
       if (titleEl) titleEl.textContent = 'No blocks in this view';
       if (subEl) subEl.textContent = '';
+      if (metaEl) metaEl.textContent = '';
       if (palEl) palEl.innerHTML = '';
       if (builtBtn) builtBtn.disabled = true;
       return;
@@ -518,6 +576,22 @@ export class ManualView {
       builtBtn.textContent = done ? '✓ Step built' : 'Mark built';
     }
 
+    if (metaEl) {
+      if (this.paletteScope === 'section' && scopeMats && scopeMats.totals.placed) {
+        const t = scopeMats.totals;
+        const ySpan = activeSec
+          ? ` (y${activeSec.yMin + 1}–${activeSec.yMax + 1})`
+          : (this.v ? ` (${this.v.H} layers)` : '');
+        const dyeDot = activeSec ? `<i class="pc-dye" style="background:${activeSec.dye.hex}"></i>` : '';
+        metaEl.innerHTML = `${dyeDot}<b>${escHtml(scopeName)}</b>${ySpan}: <b>${t.uniquePlaced}</b> unique blocks · <b>${t.placed.toLocaleString()}</b> total · <b>${t.shulkersPlaced}</b> shulker${t.shulkersPlaced === 1 ? '' : 's'} (${t.slotsPlaced} slots)`;
+      } else {
+        const secHint = (scopeMats && scopeMats.totals.placed)
+          ? ` · ${escHtml(scopeName)} total: ${scopeMats.totals.uniquePlaced} unique (${scopeMats.totals.placed.toLocaleString()} blocks)`
+          : '';
+        metaEl.innerHTML = `<b>${st.palette.length}</b> block type${st.palette.length === 1 ? '' : 's'} on this step${secHint}`;
+      }
+    }
+
     if (palEl) {
       palEl.innerHTML = '';
       if (this.highlightKey) {
@@ -529,15 +603,42 @@ export class ManualView {
         clr.onclick = () => this.toggleHighlight(null);
         palEl.appendChild(clr);
       }
-      for (const item of st.palette) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'pal-chip' + (this.highlightKey === item.key ? ' active' : '');
-        const icon = mcIconHTML(blockTextureInfo(item.blockId || item.label), 16);
-        b.innerHTML = `${icon}<span>${escHtml(item.label)}</span><b>×${item.count}</b>`;
-        b.title = `Click to spotlight only ${item.label} on this step` + (st.count > 1 ? ` (${item.perLayer} per layer × ${st.count} layers)` : '');
-        b.onclick = () => this.toggleHighlight(item.key);
-        palEl.appendChild(b);
+
+      if (this.paletteScope === 'section' && scopeMats && scopeMats.placedItems.length) {
+        const stepByBlockId = new Map();
+        for (const sp of st.palette) {
+          if (sp.blockId) stepByBlockId.set(cleanBlockId(sp.blockId), sp);
+        }
+        for (const item of scopeMats.placedItems) {
+          const onStep = stepByBlockId.get(item.id) || null;
+          const b = document.createElement('button');
+          b.type = 'button';
+          const isSpot = onStep && this.highlightKey === onStep.key;
+          b.className = 'pal-chip pal-section-chip' + (isSpot ? ' active' : '') + (onStep ? ' on-layer' : ' off-layer');
+          const icon = mcIconHTML(item, 16);
+          const stacksSub = item.count >= 64 ? `<small class="pal-stacks">${formatStacks(item.count)}</small>` : '';
+          const hereBadge = onStep ? `<small class="pal-here" title="${onStep.count} on this layer">●${onStep.count}</small>` : '';
+          b.innerHTML = `${icon}<span>${escHtml(item.name)}</span><b>×${item.count.toLocaleString()}</b>${stacksSub}${hereBadge}`;
+          if (onStep) {
+            b.title = `${item.name}: ${item.count.toLocaleString()} total in ${scopeName} (${formatStacks(item.count)}). ${onStep.count} on this layer — click to spotlight.`;
+            b.onclick = () => this.toggleHighlight(onStep.key);
+          } else {
+            b.title = `${item.name}: ${item.count.toLocaleString()} total in ${scopeName} (${formatStacks(item.count)}). Used on other layers of ${scopeName}.`;
+            b.disabled = true;
+          }
+          palEl.appendChild(b);
+        }
+      } else {
+        for (const item of st.palette) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'pal-chip' + (this.highlightKey === item.key ? ' active' : '');
+          const icon = mcIconHTML(blockTextureInfo(item.blockId || item.label), 16);
+          b.innerHTML = `${icon}<span>${escHtml(item.label)}</span><b>×${item.count}</b>`;
+          b.title = `Click to spotlight only ${item.label} on this step` + (st.count > 1 ? ` (${item.perLayer} per layer × ${st.count} layers)` : '');
+          b.onclick = () => this.toggleHighlight(item.key);
+          palEl.appendChild(b);
+        }
       }
     }
   }
@@ -561,19 +662,41 @@ export class ManualView {
     // Header summary strip inside the booklet
     const head = document.createElement('div');
     head.className = 'booklet-head';
-    const partName = this.partMode !== 'all' && this.partStats.length > 1
-      ? (this.partStats.find((p) => p.partIndex === this.partIndex) || {}).name || ''
-      : 'Whole Building';
+    const activeSec = this._activeSectionMat();
+    const scopeMats = activeSec ? activeSec.materials : this.wholeMats;
+    const partName = activeSec ? activeSec.name : 'Whole Building';
     head.innerHTML = `
       <div>
         <b>📖 ${escHtml(partName)} — ${this.stepPlan.steps.length} Visual Steps</b>
-        <small>${this.stepPlan.totalActiveBlocks.toLocaleString()} blocks · Ground-up from above + 2D blueprint · Click any step to inspect interactively</small>
+        <small>${this.stepPlan.totalActiveBlocks.toLocaleString()} blocks${scopeMats ? ` · ${scopeMats.totals.uniquePlaced} unique block types · ${scopeMats.totals.shulkersPlaced} shulker${scopeMats.totals.shulkersPlaced === 1 ? '' : 's'}` : ''} · Ground-up from above + 2D blueprint</small>
       </div>
       <div class="booklet-actions">
+        <button type="button" id="bk-shulkers">🧰 Prep Shulkers</button>
         <button type="button" class="primary" id="bk-print">🖨 Print booklet</button>
       </div>`;
     head.querySelector('#bk-print').onclick = () => this.printManual();
+    head.querySelector('#bk-shulkers').onclick = () => {
+      if (this.onOpenSectionMaterials) {
+        this.onOpenSectionMaterials(activeSec ? activeSec.partIndex : null, 'packer');
+      }
+    };
     wrap.appendChild(head);
+
+    // Full unique-blocks preparation box across ALL layers of this section
+    if (scopeMats && scopeMats.placedItems.length) {
+      const secBox = document.createElement('div');
+      secBox.className = 'booklet-sec-mats';
+      const dyeDot = activeSec ? `<i class="pc-dye" style="background:${activeSec.dye.hex}"></i>` : '';
+      const chipsHtml = scopeMats.placedItems.map((it) =>
+        `<span class="sc-part">${mcIconHTML(it, 16)}${escHtml(it.name)} <b>×${it.count.toLocaleString()}</b>${it.count >= 64 ? ` <small>(${formatStacks(it.count)})</small>` : ''}</span>`
+      ).join('');
+      secBox.innerHTML = `
+        <div class="bsm-head">
+          <span>${dyeDot}<b>All Unique Blocks Needed for ${escHtml(partName)}</b> <small>(${scopeMats.totals.uniquePlaced} types · ${scopeMats.totals.placed.toLocaleString()} total · ${scopeMats.totals.slotsPlaced} slots / ${scopeMats.totals.shulkersPlaced} shulker${scopeMats.totals.shulkersPlaced === 1 ? '' : 's'})</small></span>
+        </div>
+        <div class="sc-parts">${chipsHtml}</div>`;
+      wrap.appendChild(secBox);
+    }
 
     const grid = document.createElement('div');
     grid.className = 'booklet-grid';
@@ -682,21 +805,22 @@ export class ManualView {
     const rot = PRESET_TO_ROT[this.cameraPreset] ?? 0;
 
     // Build chapters: if in Build Order with multiple parts, print all phases in construction order!
+    const secByPart = new Map(this.sectionMats.map((s) => [s.partIndex, s]));
     const chapters = [];
     if (this.partMode === 'phase' && this.partStats.length > 1) {
       this.partStats.forEach((p, idx) => {
         const filter = { mode: 'phase', partIndex: p.partIndex, showContext: true };
         const plan = buildManualSteps(v, { filter, groupIdentical: this.groupIdentical });
-        if (plan.steps.length) chapters.push({ title: `Phase ${idx + 1}: ${p.name}`, filter, plan });
+        if (plan.steps.length) chapters.push({ title: `Phase ${idx + 1}: ${p.name}`, filter, plan, secMat: secByPart.get(p.partIndex) || null });
       });
     } else if (this.partMode === 'isolate' && this.partStats.length > 1) {
       const p = this.partStats.find((x) => x.partIndex === this.partIndex);
       const filter = this.filter;
       const plan = buildManualSteps(v, { filter, groupIdentical: this.groupIdentical });
-      chapters.push({ title: `Part: ${p ? p.name : 'Selected'}`, filter, plan });
+      chapters.push({ title: `Part: ${p ? p.name : 'Selected'}`, filter, plan, secMat: p ? (secByPart.get(p.partIndex) || null) : null });
     } else {
       const plan = buildManualSteps(v, { filter: null, groupIdentical: this.groupIdentical });
-      chapters.push({ title: 'Ground-Up Build Steps', filter: null, plan });
+      chapters.push({ title: 'Ground-Up Build Steps', filter: null, plan, secMat: null });
     }
 
     const renderIsoUrl = (st, filter) => {
@@ -740,6 +864,9 @@ export class ManualView {
 
     let globalStep = 0;
     const chaptersHtml = chapters.map((ch) => {
+      const secMatsHtml = ch.secMat
+        ? `<div class="parts" style="margin-bottom:10px"><b>Section blocks (${ch.secMat.materials.totals.uniquePlaced} unique · ${ch.secMat.materials.totals.placed.toLocaleString()} total · ${ch.secMat.materials.totals.shulkersPlaced} shulker${ch.secMat.materials.totals.shulkersPlaced === 1 ? '' : 's'}):</b> ${ch.secMat.materials.placedItems.map((it) => `<span class="part"><i style="background:${it.color}"></i>${escHtml(it.name)} <b>×${it.count.toLocaleString()}</b>${it.count >= 64 ? ` <small>(${formatStacks(it.count)})</small>` : ''}</span>`).join('')}</div>`
+        : '';
       const cards = ch.plan.steps.map((st) => {
         globalStep++;
         const layerTxt = st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (Repeat ×${st.count} tall)` : `Layer ${st.yStart + 1} (y +${st.yStart})`;
@@ -760,7 +887,7 @@ export class ManualView {
             <div class="parts">${partsHtml}</div>
           </article>`;
       }).join('');
-      return `<section class="chapter"><h2>${escHtml(ch.title)}</h2><div class="grid">${cards}</div></section>`;
+      return `<section class="chapter"><h2>${escHtml(ch.title)}</h2>${secMatsHtml}<div class="grid">${cards}</div></section>`;
     }).join('');
 
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Shape Layers Building Manual — ${v.W}×${v.H}×${v.D}</title>

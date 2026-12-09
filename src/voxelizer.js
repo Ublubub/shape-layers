@@ -350,28 +350,42 @@ export function hollowOut(kind, W, H, D) {
       }
 }
 
-export function summarize(v, materialCount) {
+export function summarizeFiltered(v, materialCount, { partIndex = null, yStart = null, yEnd = null } = {}) {
   const perMat = Array.from({ length: materialCount }, () => ({ full: 0, slab: 0, stair: 0 }));
   const perCustom = new Map(); // block id -> count
   const perLayer = [];
+  if (!v) return { full: 0, slab: 0, stair: 0, custom: 0, perMat, perCustom, perLayer };
   const WD = v.W * v.D;
+  const y0 = yStart === null ? 0 : Math.max(0, Math.min(v.H - 1, yStart));
+  const y1 = yEnd === null ? v.H - 1 : Math.max(y0, Math.min(v.H - 1, yEnd));
+  const partArr = v.part;
   let full = 0, slab = 0, stair = 0, custom = 0;
   for (let y = 0; y < v.H; y++) {
     let lf = 0, ls = 0, lt = 0, lc = 0;
-    for (let i = y * WD, e = i + WD; i < e; i++) {
-      const k = v.kind[i];
-      if (!k) continue;
-      if (k === CUSTOM) {
-        lc++;
-        const id = String(v.custom[v.meta[i]]).split('[')[0];
-        perCustom.set(id, (perCustom.get(id) || 0) + 1);
-        continue;
+    if (y >= y0 && y <= y1) {
+      for (let i = y * WD, e = i + WD; i < e; i++) {
+        const k = v.kind[i];
+        if (!k) continue;
+        if (partIndex !== null) {
+          const p = (partArr ? partArr[i] : 1) || 1;
+          if (p !== partIndex) continue;
+        }
+        if (k === CUSTOM) {
+          lc++;
+          const id = String(v.custom[v.meta[i]]).split('[')[0];
+          perCustom.set(id, (perCustom.get(id) || 0) + 1);
+          continue;
+        }
+        const m = perMat[v.mat[i]];
+        if (k === FULL) { lf++; m.full++; } else if (k === STAIR) { lt++; m.stair++; } else { ls++; m.slab++; }
       }
-      const m = perMat[v.mat[i]];
-      if (k === FULL) { lf++; m.full++; } else if (k === STAIR) { lt++; m.stair++; } else { ls++; m.slab++; }
     }
     perLayer.push({ full: lf, slab: ls, stair: lt, custom: lc });
     full += lf; slab += ls; stair += lt; custom += lc;
   }
   return { full, slab, stair, custom, perMat, perCustom, perLayer };
+}
+
+export function summarize(v, materialCount) {
+  return summarizeFiltered(v, materialCount);
 }

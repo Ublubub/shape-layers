@@ -193,13 +193,25 @@ const manualView = new ManualView({
   },
   getBuilt: () => built,
   getSummary: () => summary,
+  onOpenSectionMaterials: (partIndex, mode = 'packer') => {
+    materialsView.focusSection(partIndex, { mode });
+    setView('materials');
+  },
 });
 const materialsView = new MaterialsView({
   getSummary: () => summary,
+  getVoxels: () => voxels,
   getDims: () => voxels && [voxels.W, voxels.H, voxels.D],
   getGathered: () => gathered,
   onGatheredChange: () => save(),
   onOpenTab: () => setView('materials'),
+  onJumpToSection: (partIndex) => {
+    setView('layers');
+    if (partIndex !== null && partIndex !== undefined) {
+      manualView.setPartMode('isolate');
+      manualView.selectPart(partIndex);
+    }
+  },
 });
 const litematicaView = new LitematicaView({
   getVoxels: () => voxels,

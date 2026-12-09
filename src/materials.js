@@ -1,7 +1,7 @@
 // Authentic Minecraft 1.21.4 block textures + Survival gathering & crafting calculator.
 // Pure JS (no DOM / Three.js) so it works in Node tests and the browser.
 
-import { BLOCKS } from './blocks.js';
+import { BLOCKS, FULL, STAIR, CUSTOM } from './blocks.js';
 import { parseState, stateColor } from './blockstates.js';
 
 export const MC_TEXTURE_VERSION = '1.21.4';
@@ -691,6 +691,8 @@ export function computeMaterials(summary, { useStonecutter = true } = {}) {
   const placedTotal = placedItems.reduce((s, x) => s + x.count, 0);
   const rawTotal = survivalItems.reduce((s, x) => s + x.totalRaw, 0);
   const stonecutterSavings = survivalItems.reduce((s, x) => s + x.stonecutterSaved, 0);
+  const slotsPlaced = placedItems.reduce((s, x) => s + Math.ceil(x.count / 64), 0);
+  const slotsSurvival = survivalItems.reduce((s, x) => s + Math.ceil(x.totalRaw / 64), 0);
 
   return {
     totals: {
@@ -699,9 +701,461 @@ export function computeMaterials(summary, { useStonecutter = true } = {}) {
       stonecutterSavings,
       uniquePlaced: placedItems.length,
       uniqueRaw: survivalItems.length,
+      slotsPlaced,
+      slotsSurvival,
+      shulkersPlaced: Math.ceil(slotsPlaced / 27),
+      shulkersSurvival: Math.ceil(slotsSurvival / 27),
+      doubleChestsPlaced: Math.ceil(slotsPlaced / 54),
+      doubleChestsSurvival: Math.ceil(slotsSurvival / 54),
     },
     placedItems,
     survivalItems,
+  };
+}
+
+// Authentic Minecraft Shulker Box dye palette for color-coded Survival organization.
+export const SHULKER_COLORS = [
+  { id: 'gray',       name: 'Gray',       hex: '#474f52' },
+  { id: 'light_gray', name: 'Light Gray', hex: '#9d9d97' },
+  { id: 'cyan',       name: 'Cyan',       hex: '#169c9c' },
+  { id: 'blue',       name: 'Blue',       hex: '#3c44aa' },
+  { id: 'purple',     name: 'Purple',     hex: '#8932b8' },
+  { id: 'brown',      name: 'Brown',      hex: '#835432' },
+  { id: 'green',      name: 'Green',      hex: '#5e7c16' },
+  { id: 'light_blue', name: 'Light Blue', hex: '#3ab3da' },
+  { id: 'orange',     name: 'Orange',     hex: '#f9801d' },
+  { id: 'red',        name: 'Red',        hex: '#b02e26' },
+  { id: 'yellow',     name: 'Yellow',     hex: '#fed83d' },
+  { id: 'magenta',    name: 'Magenta',    hex: '#c74ebd' },
+];
+
+export function shulkerDyeForSection(name = '', index = 0) {
+  const n = String(name).toLowerCase();
+  if (/foundation|plinth|base|terrace|ishigaki/.test(n)) return SHULKER_COLORS[0]; // Gray
+  if (/nave|hall|keep|main|curtain|wall/.test(n)) return SHULKER_COLORS[1];       // Light Gray
+  if (/transept|wing|chancel|apse/.test(n)) return SHULKER_COLORS[2];             // Cyan
+  if (/roof|eave|gable|dome/.test(n)) return SHULKER_COLORS[3];                   // Blue
+  if (/framing|truss|beam|timber|interior|wood/.test(n)) return SHULKER_COLORS[5];// Brown
+  if (/opening|portal|window|rose|glass|detail|exterior/.test(n)) return SHULKER_COLORS[4]; // Purple
+  if (/tower|turret|belfry|gate/.test(n)) return SHULKER_COLORS[7];               // Light Blue
+  if (/spire|fl[eè]che|crown|finial/.test(n)) return SHULKER_COLORS[11];          // Magenta
+  return SHULKER_COLORS[index % SHULKER_COLORS.length];
+}
+
+export function shulkerDyeForCategory(category = '') {
+  if (category === 'Wood & Timber') return SHULKER_COLORS[5];    // Brown
+  if (category === 'Glass & Lighting') return SHULKER_COLORS[4]; // Purple
+  if (category === 'Metal & Hardware') return SHULKER_COLORS[7]; // Light Blue
+  return SHULKER_COLORS[0];                                      // Gray (Stone & Masonry)
+}
+
+export function computeSlotCount(items, mode = 'survival') {
+  let slots = 0;
+  for (const it of items || []) {
+    const qty = mode === 'survival' ? (it.totalRaw || 0) : (it.count || 0);
+    if (qty > 0) slots += Math.ceil(qty / 64);
+  }
+  return slots;
+}
+
+/**
+ * Single-pass per-subsection material analysis over a voxel grid.
+ * Returns one rich record per non-empty subsection (e.g. Foundation, Nave, Transept, Roof, Towers, Spires)
+ * covering ALL levels of that subsection, plus exact unique block counts, real slot counts, and a 9-slot hotbar.
+ */
+export function computeSectionMaterials(v, { useStonecutter = true } = {}) {
+  if (!v) return [];
+  const names = (Array.isArray(v.parts) && v.parts.length) ? v.parts : ['Structure'];
+  const nParts = names.length;
+  const matLen = BLOCKS.length;
+
+  const buckets = names.map((name, idx) => ({
+    partIndex: idx + 1,
+    name,
+    yMin: Infinity,
+    yMax: -1,
+    activeLayerSet: new Set(),
+    full: 0,
+    slab: 0,
+    stair: 0,
+    custom: 0,
+    perMat: Array.from({ length: matLen }, () => ({ full: 0, slab: 0, stair: 0 })),
+    perCustom: new Map(),
+  }));
+
+  const { W, H, D, kind, mat, meta, custom, part } = v;
+  const WD = W * D;
+  for (let y = 0; y < H; y++) {
+    const yBase = y * WD;
+    const yEnd = yBase + WD;
+    for (let i = yBase; i < yEnd; i++) {
+      const k = kind[i];
+      if (!k) continue;
+      const pi = Math.max(1, Math.min(nParts, (part ? part[i] : 1) || 1)) - 1;
+      const b = buckets[pi];
+      if (y < b.yMin) b.yMin = y;
+      if (y > b.yMax) b.yMax = y;
+      b.activeLayerSet.add(y);
+      if (k === CUSTOM) {
+        b.custom++;
+        const id = String(custom[meta[i]] || '').split('[')[0];
+        b.perCustom.set(id, (b.perCustom.get(id) || 0) + 1);
+      } else {
+        const m = b.perMat[mat[i]];
+        if (k === FULL) { b.full++; m.full++; }
+        else if (k === STAIR) { b.stair++; m.stair++; }
+        else { b.slab++; m.slab++; }
+      }
+    }
+  }
+
+  return buckets
+    .filter((b) => (b.full + b.slab + b.stair + b.custom) > 0)
+    .map((b, ordIdx) => {
+      const summary = {
+        full: b.full,
+        slab: b.slab,
+        stair: b.stair,
+        custom: b.custom,
+        perMat: b.perMat,
+        perCustom: b.perCustom,
+        perLayer: [],
+      };
+      const materials = computeMaterials(summary, { useStonecutter });
+      return {
+        partIndex: b.partIndex,
+        orderIndex: ordIdx + 1,
+        name: b.name,
+        dye: shulkerDyeForSection(b.name, ordIdx),
+        yMin: b.yMin,
+        yMax: b.yMax,
+        layerSpan: b.yMax - b.yMin + 1,
+        activeLayers: b.activeLayerSet.size,
+        summary,
+        materials,
+        hotbar: materials.placedItems.slice(0, 9),
+      };
+    });
+}
+
+/**
+ * Pack a list of materials into real Minecraft Shulker Boxes (27 slots) or Chests (27 / 54 slots).
+ * Every distinct item occupies exact 64-item stacks (never merging different block types into one slot).
+ */
+export function packContainers(items, {
+  container = 'shulker',
+  mode = 'survival',
+  label = '',
+  sectionKey = 'all',
+  dye = null,
+  groupByCategory = true,
+} = {}) {
+  const capacity = container === 'double_chest' ? 54 : 27;
+  const containerLabel = container === 'double_chest' ? 'Double Chest' : container === 'chest' ? 'Chest' : 'Shulker';
+
+  // Build ordered item entries (grouped by category if requested, largest stacks first within each group)
+  const catOrder = ['Stone & Masonry', 'Wood & Timber', 'Glass & Lighting', 'Metal & Hardware'];
+  const entries = (items || [])
+    .map((it) => ({
+      id: it.id,
+      name: it.name,
+      category: it.category || blockCategory(it.id),
+      qty: mode === 'survival' ? (it.totalRaw || 0) : (it.count || 0),
+      url: it.url,
+      shape: it.shape,
+      color: it.color,
+    }))
+    .filter((e) => e.qty > 0);
+
+  entries.sort((a, b) => {
+    if (groupByCategory) {
+      const ca = catOrder.indexOf(a.category);
+      const cb = catOrder.indexOf(b.category);
+      if (ca !== cb) return (ca < 0 ? 99 : ca) - (cb < 0 ? 99 : cb);
+    }
+    return b.qty - a.qty || a.name.localeCompare(b.name);
+  });
+
+  // Expand items into real 64-item stacks
+  const allStacks = [];
+  for (const e of entries) {
+    let rem = e.qty;
+    while (rem > 0) {
+      const take = Math.min(64, rem);
+      allStacks.push({ id: e.id, name: e.name, category: e.category, qty: take, url: e.url, shape: e.shape, color: e.color });
+      rem -= take;
+    }
+  }
+
+  if (!allStacks.length) {
+    return { container, capacity, containers: [], totalContainers: 0, totalSlots: 0, totalItems: 0, utilizationPct: 0 };
+  }
+
+  const boxes = [];
+  let cur = [];
+  const flush = () => {
+    if (!cur.length) return;
+    const catCounts = new Map();
+    const itemMap = new Map();
+    let totalItems = 0;
+    for (const s of cur) {
+      totalItems += s.qty;
+      catCounts.set(s.category, (catCounts.get(s.category) || 0) + 1);
+      let rec = itemMap.get(s.id);
+      if (!rec) {
+        rec = { id: s.id, name: s.name, category: s.category, qty: 0, slots: 0, url: s.url, shape: s.shape, color: s.color };
+        itemMap.set(s.id, rec);
+      }
+      rec.qty += s.qty;
+      rec.slots++;
+    }
+    const topCats = [...catCounts.entries()].sort((a, b) => b[1] - a[1]);
+    const mainCat = topCats[0][0];
+    const shortCat = mainCat.split(' ')[0];
+    const boxNum = boxes.length + 1;
+    const boxDye = dye || shulkerDyeForCategory(mainCat);
+    const titlePrefix = label ? `${label} ` : '';
+    const boxLabel = `${titlePrefix}${containerLabel} #${boxNum}`;
+    const anvilName = label ? `${label} #${boxNum} (${shortCat})` : `${containerLabel} #${boxNum} (${shortCat})`;
+
+    boxes.push({
+      id: `${sectionKey}:${container}:${mode}:${boxNum}`,
+      index: boxNum,
+      sectionName: label || 'Whole Build',
+      container,
+      label: boxLabel,
+      anvilName: anvilName.slice(0, 35), // Minecraft Anvil name limit is 35–50 chars; keep crisp!
+      dye: boxDye,
+      capacity,
+      usedSlots: cur.length,
+      totalItems,
+      uniqueTypes: itemMap.size,
+      mainCategory: mainCat,
+      categorySummary: topCats.map(([c]) => c.split(' ')[0]).join(' + '),
+      slots: cur,
+      itemTotals: [...itemMap.values()].sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name)),
+    });
+    cur = [];
+  };
+
+  for (const st of allStacks) {
+    if (cur.length >= capacity) flush();
+    cur.push(st);
+  }
+  flush();
+
+  const totalSlots = allStacks.length;
+  const totalItems = allStacks.reduce((s, x) => s + x.qty, 0);
+  const totalCap = boxes.length * capacity;
+  return {
+    container,
+    capacity,
+    containers: boxes,
+    totalContainers: boxes.length,
+    totalSlots,
+    totalItems,
+    utilizationPct: totalCap ? Math.round((totalSlots / totalCap) * 100) : 0,
+  };
+}
+
+/**
+ * Pack either per-section (each architectural section gets its own color-coded Shulker/Chest kit)
+ * or combined across all sections into the fewest containers.
+ */
+export function packSectionsIntoContainers(sections, wholeMatData, {
+  container = 'shulker',
+  mode = 'survival',
+  strategy = 'per-section', // 'per-section' | 'combined'
+  selectedPartIndex = null,
+} = {}) {
+  const capacity = container === 'double_chest' ? 54 : 27;
+  if (selectedPartIndex !== null) {
+    const sec = (sections || []).find((s) => s.partIndex === selectedPartIndex);
+    if (!sec) return { container, capacity, groups: [], totalContainers: 0, totalSlots: 0, totalItems: 0, utilizationPct: 0 };
+    const items = mode === 'survival' ? sec.materials.survivalItems : sec.materials.placedItems;
+    const plan = packContainers(items, {
+      container, mode, label: sec.name, sectionKey: `p${sec.partIndex}`, dye: sec.dye, groupByCategory: true,
+    });
+    return {
+      container,
+      capacity,
+      groups: [{
+        partIndex: sec.partIndex,
+        name: sec.name,
+        dye: sec.dye,
+        yMin: sec.yMin,
+        yMax: sec.yMax,
+        uniqueTypes: items.length,
+        hotbar: sec.hotbar,
+        ...plan,
+      }],
+      totalContainers: plan.totalContainers,
+      totalSlots: plan.totalSlots,
+      totalItems: plan.totalItems,
+      utilizationPct: plan.utilizationPct,
+    };
+  }
+
+  if (strategy === 'combined' || !sections || sections.length <= 1) {
+    const items = wholeMatData ? (mode === 'survival' ? wholeMatData.survivalItems : wholeMatData.placedItems) : [];
+    const only = sections && sections.length === 1 ? sections[0] : null;
+    const plan = packContainers(items, {
+      container,
+      mode,
+      label: only ? only.name : '',
+      sectionKey: 'all',
+      dye: null,
+      groupByCategory: true,
+    });
+    return {
+      container,
+      capacity,
+      groups: plan.containers.length ? [{
+        partIndex: only ? only.partIndex : null,
+        name: only ? only.name : 'Whole Build (Compact)',
+        dye: only ? only.dye : SHULKER_COLORS[0],
+        yMin: only ? only.yMin : 0,
+        yMax: only ? only.yMax : 0,
+        uniqueTypes: items.length,
+        hotbar: wholeMatData ? wholeMatData.placedItems.slice(0, 9) : [],
+        ...plan,
+      }] : [],
+      totalContainers: plan.totalContainers,
+      totalSlots: plan.totalSlots,
+      totalItems: plan.totalItems,
+      utilizationPct: plan.utilizationPct,
+    };
+  }
+
+  // Per-section kit packing (each building section like Foundation, Nave, Roof gets its own color-coded kit!)
+  const groups = [];
+  let totalContainers = 0, totalSlots = 0, totalItems = 0;
+  for (const sec of sections) {
+    const items = mode === 'survival' ? sec.materials.survivalItems : sec.materials.placedItems;
+    const plan = packContainers(items, {
+      container, mode, label: sec.name, sectionKey: `p${sec.partIndex}`, dye: sec.dye, groupByCategory: true,
+    });
+    if (!plan.containers.length) continue;
+    groups.push({
+      partIndex: sec.partIndex,
+      name: sec.name,
+      dye: sec.dye,
+      yMin: sec.yMin,
+      yMax: sec.yMax,
+      uniqueTypes: items.length,
+      hotbar: sec.hotbar,
+      ...plan,
+    });
+    totalContainers += plan.totalContainers;
+    totalSlots += plan.totalSlots;
+    totalItems += plan.totalItems;
+  }
+  const totalCap = totalContainers * capacity;
+  return {
+    container,
+    capacity,
+    groups,
+    totalContainers,
+    totalSlots,
+    totalItems,
+    utilizationPct: totalCap ? Math.round((totalSlots / totalCap) * 100) : 0,
+  };
+}
+
+/**
+ * Survival Prep Kit & Logistics advisor:
+ * Calculates Furnace smelting fuel (Coal / Blaze Rods / Lava Buckets), Silk Touch requirements,
+ * Scaffolding height estimate, and recommended on-site workstations for a build or subsection.
+ */
+export function computeSurvivalPrep(matData, { useStonecutter = true, maxHeight = 0, sectionName = null } = {}) {
+  if (!matData || !matData.totals.placed) {
+    return {
+      smeltTotal: 0, smeltItems: [], coalNeeded: 0, blazeRodsNeeded: 0, lavaBucketsNeeded: 0,
+      needsSilkTouch: false, silkTouchBlocks: [],
+      scaffoldingBlocks: 0, highAltitude: false,
+      workstations: [], tips: [],
+    };
+  }
+
+  let smeltTotal = 0;
+  const smeltItems = [];
+  const silkTouchBlocks = [];
+  let hasWood = false;
+  let hasStoneCutting = false;
+
+  for (const it of matData.survivalItems) {
+    const short = (it.id.split(':')[1] || '').replace(/^waxed_/, '');
+    const qty = it.totalRaw || 0;
+    if (!qty) continue;
+    if (it.category === 'Wood & Timber') hasWood = true;
+    if (it.stonecutterSaved > 0 || it.usedFor.some((u) => /Stonecutter/.test(u.method))) hasStoneCutting = true;
+
+    // Silk Touch saves huge mining/smelting effort on these blocks
+    if (short === 'deepslate' || short === 'stone' || short === 'glass' || short.endsWith('_stained_glass')) {
+      silkTouchBlocks.push(it.name);
+    }
+
+    // Blocks that require furnace smelting in Survival (from cobble/sand/clay/bricks/stone bricks)
+    let smeltOps = 0;
+    let smeltReason = '';
+    if (short === 'smooth_stone') { smeltOps = qty * 2; smeltReason = 'Cobble→Stone→Smooth'; }
+    else if (short === 'stone' || short.startsWith('cracked_') || short === 'smooth_sandstone' || short === 'smooth_red_sandstone') {
+      smeltOps = qty; smeltReason = 'Furnace smelt';
+    } else if (short === 'bricks') { smeltOps = qty * 4; smeltReason = '4 Clay→4 Brick'; }
+    else if (short === 'nether_bricks') { smeltOps = qty * 4; smeltReason = '4 Netherrack→4 Brick'; }
+    else if (short === 'nether_brick') { smeltOps = qty; smeltReason = 'Netherrack→Brick'; }
+    else if (short === 'glass' || short.endsWith('_stained_glass')) { smeltOps = qty; smeltReason = 'Sand→Glass'; }
+
+    if (smeltOps > 0) {
+      smeltTotal += smeltOps;
+      smeltItems.push({ name: it.name, qty, smeltOps, reason: smeltReason });
+    }
+  }
+
+  const coalNeeded = smeltTotal > 0 ? Math.ceil(smeltTotal / 8) : 0;
+  const blazeRodsNeeded = smeltTotal > 0 ? Math.ceil(smeltTotal / 12) : 0;
+  const lavaBucketsNeeded = smeltTotal > 0 ? Math.ceil(smeltTotal / 100) : 0;
+
+  const h = Math.max(0, Math.round(maxHeight || 0));
+  const scaffoldingBlocks = h >= 5 ? Math.min(256, Math.ceil((h * 2.2) / 16) * 16) : 0;
+  const highAltitude = h >= 14;
+
+  const workstations = ['Crafting Table'];
+  if (hasStoneCutting || matData.totals.stonecutterSavings > 0) workstations.push('Stonecutter');
+  if (smeltTotal > 0) workstations.push(smeltTotal >= 256 ? 'Super Smelter / Furnaces' : 'Furnace');
+  if (matData.totals.shulkersSurvival >= 2) workstations.push('Ender Chest');
+
+  const tips = [];
+  if (matData.totals.stonecutterSavings > 0) {
+    tips.push(useStonecutter
+      ? `Bring a Stonecutter on-site — saves ${matData.totals.stonecutterSavings.toLocaleString()} stone blocks on stairs, slabs & walls.`
+      : `Turn on Stonecutter to save ${matData.totals.stonecutterSavings.toLocaleString()} stone blocks!`);
+  }
+  if (silkTouchBlocks.length) {
+    tips.push(`Silk Touch Pickaxe recommended for ${silkTouchBlocks.slice(0, 3).join(', ')}${silkTouchBlocks.length > 3 ? ` (+${silkTouchBlocks.length - 3} more)` : ''}.`);
+  }
+  if (highAltitude) {
+    tips.push(`Reaches height y +${h} — pack ~${formatStacks(scaffoldingBlocks)} Scaffolding + Feather Falling or a Water Bucket.`);
+  } else if (scaffoldingBlocks > 0) {
+    tips.push(`Pack ~${formatStacks(scaffoldingBlocks)} Scaffolding for clean upper courses (y +${h}).`);
+  }
+  if (hasWood) {
+    tips.push('Bring an Efficiency Axe for stripping logs & trimming timber frames.');
+  }
+
+  return {
+    sectionName,
+    smeltTotal,
+    smeltItems: smeltItems.sort((a, b) => b.smeltOps - a.smeltOps),
+    coalNeeded,
+    blazeRodsNeeded,
+    lavaBucketsNeeded,
+    needsSilkTouch: silkTouchBlocks.length > 0,
+    silkTouchBlocks,
+    scaffoldingBlocks,
+    highAltitude,
+    workstations,
+    tips,
   };
 }
 

@@ -1470,3 +1470,690 @@ dialog.lit-dialog::backdrop {
   .lit-grid { grid-template-columns: 1fr; }
 }
 
+/* ================= Section Materials, Survival Prep & Shulker Packer ================= */
+
+/* Color-coded Minecraft Shulker Dye indicator dot */
+.pc-dye {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+  border: 1px solid rgba(0, 0, 0, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+/* Layers Footer: This Layer vs Entire Section bar */
+.manual-pal-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.manual-pal-scope { margin: 0; flex: none; }
+.manual-pal-scope button {
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.manual-pal-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  flex: 1;
+  min-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.manual-pal-meta b { color: var(--text); font-weight: 600; }
+.manual-shulker-btn {
+  flex: none;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel-2));
+  color: var(--accent);
+}
+.manual-shulker-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, var(--panel-2));
+  border-color: var(--accent);
+}
+
+/* Section palette chips in Layers footer */
+.pal-section-chip.on-layer {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.pal-section-chip.off-layer {
+  opacity: 0.62;
+  cursor: default;
+}
+.pal-section-chip.off-layer:hover {
+  border-color: var(--border);
+}
+.pal-stacks {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pal-here {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Booklet all-layers section materials box */
+.booklet-sec-mats {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bsm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.bsm-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bsm-head small { color: var(--muted); font-size: 11.5px; }
+.booklet-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Right Sidebar compact Section selector */
+.sb-mat-sec-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+}
+.sb-mat-sec-row[hidden] { display: none; }
+.sb-mat-sec-row label {
+  color: var(--muted);
+  flex: none;
+  font-weight: 600;
+}
+.sb-mat-sec-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.sb-sec-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-bottom: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+/* Full Materials Tab: Subsection Selector Strip */
+.mat-sections-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.mat-sections-bar[hidden] { display: none; }
+.ms-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.ms-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  transition: border-color .12s, background .12s;
+}
+.ms-pill:hover { border-color: var(--accent); }
+.ms-pill small {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ms-pill.active {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel-2));
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.ms-pill.active small { color: var(--text); }
+
+/* Survival Prep Kit + Authentic 9-Slot Minecraft Hotbar */
+.mat-prep-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 11px 13px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  align-items: center;
+}
+.mat-prep-bar[hidden] { display: none; }
+.prep-kit-col,
+.prep-hotbar-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.prep-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.prep-title small {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.prep-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.prep-chip.smelt {
+  border-color: color-mix(in srgb, #f97316 55%, var(--border));
+  background: color-mix(in srgb, #f97316 12%, var(--panel-2));
+}
+.prep-chip.silk {
+  border-color: color-mix(in srgb, #a855f7 55%, var(--border));
+  background: color-mix(in srgb, #a855f7 12%, var(--panel-2));
+}
+.prep-chip.scaff {
+  border-color: color-mix(in srgb, #eab308 55%, var(--border));
+  background: color-mix(in srgb, #eab308 11%, var(--panel-2));
+}
+.prep-chip.stations {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.mc-hotbar {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 4px;
+  padding: 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 70%, var(--panel-2));
+  border: 1px solid var(--border);
+  max-width: 440px;
+}
+.hb-slot {
+  position: relative;
+  aspect-ratio: 1;
+  min-width: 34px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.22);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+.hb-slot.empty {
+  opacity: 0.48;
+  border-style: dashed;
+}
+.hb-num {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1;
+  pointer-events: none;
+}
+.hb-qty {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 1px 0 0 rgba(0, 0, 0, 0.85);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Shulker & Chest Packer Controls */
+.mat-packer-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.mat-packer-controls[hidden] { display: none; }
+.mp-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.mp-group[hidden] { display: none; }
+.mp-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.mp-group .seg { margin: 0; }
+.mp-group .seg button {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* Packer Section Groups & Realistic Minecraft Inventory Grids */
+.mat-packer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.packer-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.pg-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pg-title h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.pg-dye {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  display: inline-block;
+  flex: none;
+}
+.pg-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.pg-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pg-meta b { color: var(--text); }
+.pg-jump-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+.packer-boxes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(390px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.packer-boxes.double-chest-grid {
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+}
+
+.shulker-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--shulk-hex, var(--accent));
+  border-radius: 11px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 12px;
+  transition: opacity .15s, border-color .15s;
+}
+.shulker-card.packed {
+  opacity: 0.58;
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
+}
+.sh-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.sh-pack-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.sh-pack-chk input { margin: 0; cursor: pointer; }
+.shulker-card.packed .sh-pack-chk {
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel-2));
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.sh-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.sh-title b {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.sh-title small {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.sh-anvil-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--panel-2);
+  border: 1px dashed var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.sh-anvil-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Authentic 9-column Minecraft Shulker (9×3) / Double Chest (9×6) slot grid */
+.mc-inv-grid {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 3px;
+  padding: 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 75%, var(--panel-2));
+  border: 1px solid var(--border);
+}
+.mc-slot {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 4px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.24);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.mc-slot.empty {
+  opacity: 0.34;
+}
+.mc-slot.filled:hover {
+  border-color: var(--accent);
+}
+.mc-slot-qty {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92), 1px 0 0 rgba(0, 0, 0, 0.85);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.sh-contents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sh-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.sh-item b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+/* By Section Overview Grid */
+.mat-sections-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.sec-overview-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--shulk-hex, var(--accent));
+  border-radius: 11px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.soc-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.soc-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.soc-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  flex: none;
+}
+.soc-title h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.soc-title small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.soc-title small b { color: var(--text); }
+.soc-share-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.soc-share-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--shulk-hex, var(--accent));
+  border-radius: 999px;
+}
+
+.soc-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.soc-stats > div {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.soc-stats span {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.soc-stats b {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.soc-stats small {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.soc-blocks-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.soc-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 7px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+.sec-blk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.sec-blk-chip b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.sec-blk-chip small {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.soc-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.soc-actions button {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+@media (max-width: 980px) {
+  .mat-prep-bar { grid-template-columns: 1fr; }
+  .packer-boxes,
+  .packer-boxes.double-chest-grid,
+  .mat-sections-grid { grid-template-columns: 1fr; }
+  .soc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+
