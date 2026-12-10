@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { voxelize } from '../src/voxelizer.js';
-import { FULL, BOTTOM, TOP, STAIR, CUSTOM } from '../src/blocks.js';
+import { FULL, BOTTOM, TOP, STAIR, CUSTOM, BLOCKS, blockIndex } from '../src/blocks.js';
 import {
   orderBuildParts,
   cellRole,
@@ -16,6 +16,11 @@ import {
   presetCameraOffset,
   formatWorldCoords,
   computeMeasureStats,
+  clampSplitRatio,
+  findWalkSpawn,
+  expandFamilySwaps,
+  getSwapCandidates,
+  applyBlockSwaps,
 } from '../src/manual.js';
 
 function invBox(cx, cy, cz, sx, sy, sz) {
@@ -286,6 +291,119 @@ test('computeMeasureStats calculates inclusive block counts, axis deltas, and di
   assert.equal(side.spanV, 8);
   assert.equal(side.label, '8 blocks (Δy 7)');
 });
+
+test('clampSplitRatio constrains pane ratio safely and handles invalid input', () => {
+  assert.equal(clampSplitRatio(0.5), 0.5);
+  assert.equal(clampSplitRatio(0.05), 0.22);
+  assert.equal(clampSplitRatio(0.95), 0.78);
+  assert.equal(clampSplitRatio(NaN), 0.5);
+});
+
+test('findWalkSpawn places player at eye-height on a walkable interior floor and falls back outside solid volumes', () => {
+  const tower = makeMultiPartTower();
+  const sp = findWalkSpawn(tower);
+  // Tower has solid foundation y=0..1 and hollow interior at y=2..7 -> stands on y=1 with eye height 2 + 1.62 = 3.62
+  assert.ok(sp.cell && sp.cell.y >= 2 && sp.cell.y <= 4, `expected interior floor spawn, got ${JSON.stringify(sp)}`);
+  assert.ok(Math.abs(sp.y - (sp.cell.y + 1.62)) < 1e-6);
+
+  // Completely solid 4x4x4 cube has no interior standable floor -> falls back outside south face
+  const solid = {
+    W: 4, H: 4, D: 4,
+    kind: new Uint8Array(64).fill(FULL),
+    mat: new Uint8Array(64).fill(1),
+    meta: new Uint16Array(64),
+    custom: [],
+  };
+  const fallback = findWalkSpawn(solid);
+  assert.ok(fallback.z > solid.D / 2, 'expected fallback spawn outside south face');
+});
+
+test('expandFamilySwaps maps matching architectural families and respects wall-less stone families', () => {
+  const stone = expandFamilySwaps('stone_bricks', 'deepslate_bricks');
+  assert.equal(stone.stone_bricks, 'deepslate_bricks');
+  assert.equal(stone.stone_brick_stairs, 'deepslate_brick_stairs');
+  assert.equal(stone.stone_brick_slab, 'deepslate_brick_slab');
+  assert.equal(stone.stone_brick_wall, 'deepslate_brick_wall');
+
+  // Smooth sandstone has no wall block, so stone_brick_wall should not be mapped to a non-existent smooth_sandstone_wall
+  const noWall = expandFamilySwaps('stone_bricks', 'smooth_sandstone');
+  assert.equal(noWall.stone_bricks, 'smooth_sandstone');
+  assert.equal(noWall.stone_brick_stairs, 'smooth_sandstone_stairs');
+  assert.equal(noWall.stone_brick_wall, undefined);
+
+  const wood = expandFamilySwaps('spruce_stairs', 'dark_oak_stairs');
+  assert.equal(wood.spruce_planks, 'dark_oak_planks');
+  assert.equal(wood.spruce_fence, 'dark_oak_fence');
+  assert.equal(wood.spruce_trapdoor, 'dark_oak_trapdoor');
+
+  const glass = expandFamilySwaps('blue_stained_glass_pane', 'purple_stained_glass_pane');
+  assert.equal(glass.blue_stained_glass, 'purple_stained_glass');
+  assert.equal(glass.blue_stained_glass_pane, 'purple_stained_glass_pane');
+});
+
+test('getSwapCandidates returns form-appropriate replacement blocks excluding the source block', () => {
+  const stairs = getSwapCandidates('stone_brick_stairs');
+  assert.ok(stairs.length > 10 && stairs.every((id) => id.endsWith('_stairs')));
+  assert.ok(!stairs.includes('stone_brick_stairs'));
+
+  const slabs = getSwapCandidates('spruce_slab');
+  assert.ok(slabs.length > 10 && slabs.every((id) => id.endsWith('_slab')));
+
+  const walls = getSwapCandidates('deepslate_brick_wall');
+  assert.ok(walls.length > 5 && walls.every((id) => id.endsWith('_wall')));
+
+  const panes = getSwapCandidates('blue_stained_glass_pane');
+  assert.ok(panes.includes('purple_stained_glass_pane') && panes.includes('iron_bars'));
+
+  const full = getSwapCandidates('stone_bricks');
+  assert.ok(full.includes('deepslate_bricks') && full.includes('tuff_bricks'));
+});
+
+test('applyBlockSwaps remaps standard & custom blocks without mutating source and preserves orientations & parts', () => {
+  const sbIdx = blockIndex('stone_bricks');
+  const dbIdx = blockIndex('deepslate_bricks');
+  const src = {
+    W: 5, H: 1, D: 1,
+    kind: new Uint8Array([FULL, BOTTOM, TOP, STAIR, CUSTOM]),
+    mat: new Uint8Array([sbIdx, sbIdx, sbIdx, sbIdx, 0]),
+    meta: new Uint16Array([0, 0, 0, 0x3f, 0]),
+    custom: ['minecraft:stone_brick_wall[east=low,up=true,waterlogged=false]'],
+    part: new Uint8Array([1, 1, 2, 2, 3]),
+    parts: ['Foundation', 'Walls', 'Trim'],
+  };
+
+  const swaps = expandFamilySwaps('stone_bricks', 'deepslate_bricks');
+  const out = applyBlockSwaps(src, swaps);
+
+  // Source grid must remain untouched
+  assert.equal(src.mat[0], sbIdx);
+  assert.equal(src.custom[0], 'minecraft:stone_brick_wall[east=low,up=true,waterlogged=false]');
+
+  // Standard full/slab/stair remapped cleanly to deepslate_bricks material index while preserving kind & stair meta
+  assert.equal(out.kind[0], FULL);
+  assert.equal(out.mat[0], dbIdx);
+  assert.equal(out.kind[1], BOTTOM);
+  assert.equal(out.mat[1], dbIdx);
+  assert.equal(out.kind[2], TOP);
+  assert.equal(out.mat[2], dbIdx);
+  assert.equal(out.kind[3], STAIR);
+  assert.equal(out.mat[3], dbIdx);
+  assert.equal(out.meta[3], 0x3f);
+
+  // Custom block remapped while keeping all blockstate properties intact
+  assert.equal(out.kind[4], CUSTOM);
+  assert.equal(out.custom[out.meta[4]], 'deepslate_brick_wall[east=low,up=true,waterlogged=false]');
+
+  // Architectural parts preserved
+  assert.deepEqual(Array.from(out.part), [1, 1, 2, 2, 3]);
+  assert.deepEqual(out.parts, ['Foundation', 'Walls', 'Trim']);
+
+  // Swapping a standard stair to a non-BLOCKS stair converts cleanly to CUSTOM preserving facing/half/shape
+  const customOut = applyBlockSwaps(src, { stone_brick_stairs: 'bamboo_mosaic_stairs' });
+  assert.equal(customOut.kind[3], CUSTOM);
+  assert.ok(customOut.custom[customOut.meta[3]].startsWith('bamboo_mosaic_stairs[facing='));
+});
+
 
 
 

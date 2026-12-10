@@ -59,6 +59,8 @@ export class MaterialsView {
     onGatheredChange = null,
     onOpenTab = null,
     onJumpToSection = null,
+    onRequestSwap = null,
+    getBlockSwaps = () => ({}),
   } = {}) {
     this.getSummary = getSummary;
     this.getVoxels = getVoxels;
@@ -67,6 +69,8 @@ export class MaterialsView {
     this.onGatheredChange = onGatheredChange;
     this.onOpenTab = onOpenTab;
     this.onJumpToSection = onJumpToSection;
+    this.onRequestSwap = onRequestSwap;
+    this.getBlockSwaps = getBlockSwaps;
 
     this.mode = 'placed';            // 'placed' | 'survival' | 'packer' | 'sections'
     this.sidebarMode = 'placed';     // 'placed' | 'survival'
@@ -199,6 +203,8 @@ export class MaterialsView {
     if (copyBtn) copyBtn.onclick = () => this.copyChecklist(copyBtn);
     const csvBtn = $('mat-csv-btn');
     if (csvBtn) csvBtn.onclick = () => this.exportCSV();
+    const swapBtn = $('mat-swap-btn');
+    if (swapBtn) swapBtn.onclick = () => this.onRequestSwap && this.onRequestSwap(null);
   }
 
   focusSection(partIndex, { mode = 'packer' } = {}) {
@@ -323,6 +329,13 @@ export class MaterialsView {
     const copyBtn = $('mat-copy-btn');
     if (copyBtn && !copyBtn.dataset.flash) {
       copyBtn.textContent = this.mode === 'packer' ? '📋 Copy Shulker plan' : '📋 Copy checklist';
+    }
+    const swapBtn = $('mat-swap-btn');
+    if (swapBtn) {
+      const swaps = this.getBlockSwaps ? this.getBlockSwaps() : null;
+      const n = swaps ? Object.keys(swaps).length : 0;
+      swapBtn.classList.toggle('active', n > 0);
+      swapBtn.textContent = n > 0 ? `⇄ Swap blocks (${n})` : '⇄ Swap blocks';
     }
   }
 
@@ -810,15 +823,23 @@ export class MaterialsView {
                 <span class="mat-big">${item.count.toLocaleString()}</span>
                 <span class="mat-stacks">${item.stacksText}</span>
                 <span class="mat-shulk">${plural(slots, 'slot')}</span>
+                ${this.onRequestSwap ? '<button type="button" class="mat-card-swap" title="Swap this block across the entire build">⇄ Swap</button>' : ''}
               </div>
             </div>
           </div>`;
+        const swBtn = card.querySelector('.mat-card-swap');
+        if (swBtn) {
+          swBtn.onclick = (e) => {
+            e.stopPropagation();
+            this.onRequestSwap(item.id);
+          };
+        }
       }
 
       const chk = card.querySelector('input[type="checkbox"]');
       chk.onchange = () => this.toggleGathered(ck);
       card.querySelector('.mat-card-head').onclick = (e) => {
-        if (e.target.tagName === 'INPUT' || e.target.closest('label')) return;
+        if (e.target.tagName === 'INPUT' || e.target.closest('label') || e.target.closest('button')) return;
         chk.checked = !chk.checked;
         this.toggleGathered(ck);
       };

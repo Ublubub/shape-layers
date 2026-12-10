@@ -2,7 +2,7 @@
 // per-step block callout palettes, and straight wall-length run detection for 2D blueprints.
 // No DOM / Three.js dependency so it can be unit-tested in Node.
 
-import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM } from './blocks.js';
+import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo } from './blocks.js';
 import { stateColor } from './blockstates.js';
 
 // Natural ground-up construction phase ordering for architectural part names.
@@ -411,5 +411,350 @@ export function computeMeasureStats(a, b, mode = 'top') {
   }
   return { du, dv, spanU, spanV, diag, blocks: spanU * spanV, axisU, axisV, label };
 }
+
+// Clamp the Split-mode 2D/3D divider ratio to a safe usable range [0.22, 0.78].
+export function clampSplitRatio(ratio) {
+  const n = Number(ratio);
+  if (!Number.isFinite(n)) return 0.5;
+  return Math.max(0.22, Math.min(0.78, n));
+}
+
+// Find a walkable ground-floor eye-height (1.62m) spawn point for First-Person Walkthrough mode.
+// Prefers a hollow ground-floor interior spot near the entrance looking toward the center of the build.
+export function findWalkSpawn(v) {
+  if (!v || !v.W || !v.H || !v.D) return { x: 0, y: 2.62, z: 12, yaw: 0, pitch: 0 };
+  const { W, H, D, kind } = v;
+  const WD = W * D;
+  const at = (x, y, z) => {
+    if (x < 0 || x >= W || y < 0 || y >= H || z < 0 || z >= D) return 0;
+    return kind[x + z * W + y * WD];
+  };
+  const cx = Math.floor(W / 2);
+  const cz = Math.floor(D / 2);
+
+  // Search from south-center inward, then radially around center, for a solid floor at y in [0..4]
+  // with at least 2 air blocks above it.
+  const isStandable = (x, y, z) => at(x, y, z) && !at(x, y + 1, z) && !at(x, y + 2, z);
+
+  // 1) Try near the southern interior / entrance corridor (facing north toward center)
+  for (let z = Math.min(D - 2, cz + Math.ceil(D * 0.35)); z >= 1; z--) {
+    for (let dx = 0; dx <= Math.min(6, Math.floor(W / 2)); dx++) {
+      for (const sx of dx === 0 ? [0] : [-dx, dx]) {
+        const x = cx + sx;
+        if (x < 1 || x >= W - 1) continue;
+        for (let y = 0; y <= Math.min(3, H - 3); y++) {
+          if (isStandable(x, y, z)) {
+            const wx = x - W / 2 + 0.5;
+            const wy = y + 1 + 1.62;
+            const wz = z - D / 2 + 0.5;
+            const yaw = Math.atan2(-(0 - wx), -(0 - wz));
+            return { x: wx, y: wy, z: wz, yaw, pitch: 0.04, cell: { x, y: y + 1, z } };
+          }
+        }
+      }
+    }
+  }
+
+  // 2) Fallback: just outside the south front looking directly at the center
+  return {
+    x: 0,
+    y: 2.62,
+    z: D / 2 + 4,
+    yaw: 0,
+    pitch: 0.08,
+    cell: { x: cx, y: 1, z: D - 1 },
+  };
+}
+
+function cleanIdSimple(raw) {
+  return String(raw || '').replace(/^minecraft:/, '').split('[')[0].trim();
+}
+
+const WOOD_STEMS = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'bamboo', 'crimson', 'warped', 'pale_oak'];
+const STONE_FAMILY_STEMS = [
+  ['stone_bricks', 'stone_brick'],
+  ['mossy_stone_bricks', 'mossy_stone_brick'],
+  ['deepslate_bricks', 'deepslate_brick'],
+  ['deepslate_tiles', 'deepslate_tile'],
+  ['cobbled_deepslate', 'cobbled_deepslate'],
+  ['polished_deepslate', 'polished_deepslate'],
+  ['polished_blackstone_bricks', 'polished_blackstone_brick'],
+  ['polished_blackstone', 'polished_blackstone'],
+  ['blackstone', 'blackstone'],
+  ['tuff_bricks', 'tuff_brick'],
+  ['polished_tuff', 'polished_tuff'],
+  ['tuff', 'tuff'],
+  ['cobblestone', 'cobblestone'],
+  ['mossy_cobblestone', 'mossy_cobblestone'],
+  ['andesite', 'andesite'],
+  ['polished_andesite', 'polished_andesite'],
+  ['diorite', 'diorite'],
+  ['polished_diorite', 'polished_diorite'],
+  ['granite', 'granite'],
+  ['polished_granite', 'polished_granite'],
+  ['sandstone', 'sandstone'],
+  ['smooth_sandstone', 'smooth_sandstone'],
+  ['red_sandstone', 'red_sandstone'],
+  ['bricks', 'brick'],
+  ['mud_bricks', 'mud_brick'],
+  ['nether_bricks', 'nether_brick'],
+  ['red_nether_bricks', 'red_nether_brick'],
+  ['end_stone_bricks', 'end_stone_brick'],
+  ['prismarine_bricks', 'prismarine_brick'],
+  ['prismarine', 'prismarine'],
+  ['quartz_block', 'quartz'],
+  ['purpur_block', 'purpur'],
+  ['waxed_cut_copper', 'waxed_cut_copper'],
+  ['waxed_exposed_cut_copper', 'waxed_exposed_cut_copper'],
+  ['waxed_weathered_cut_copper', 'waxed_weathered_cut_copper'],
+  ['waxed_oxidized_cut_copper', 'waxed_oxidized_cut_copper'],
+];
+
+const GLASS_COLORS = [
+  'white', 'light_gray', 'gray', 'black', 'brown', 'red', 'orange', 'yellow',
+  'lime', 'green', 'cyan', 'light_blue', 'blue', 'purple', 'magenta', 'pink',
+];
+
+function familyForBlock(id) {
+  const cid = cleanIdSimple(id);
+  for (const [full, stem] of STONE_FAMILY_STEMS) {
+    if (cid === full || cid === `${stem}_stairs` || cid === `${stem}_slab` || cid === `${stem}_wall`) {
+      return { kind: 'stone', full, stem };
+    }
+  }
+  for (const w of WOOD_STEMS) {
+    if (
+      cid === `${w}_planks` || cid === `${w}_stairs` || cid === `${w}_slab` ||
+      cid === `${w}_fence` || cid === `${w}_fence_gate` || cid === `${w}_trapdoor` || cid === `${w}_door`
+    ) {
+      return { kind: 'wood', full: `${w}_planks`, stem: w };
+    }
+  }
+  const glassMatch = cid.match(/^([a-z_]+)_stained_glass(_pane)?$/);
+  if (glassMatch) {
+    return { kind: 'glass', color: glassMatch[1], full: `${glassMatch[1]}_stained_glass`, stem: `${glassMatch[1]}_stained_glass` };
+  }
+  return null;
+}
+
+// Expand a single swap (fromId -> toId) into matching family variants (full, stairs, slab, wall / fence / pane)
+// when both blocks belong to compatible architectural families.
+export function expandFamilySwaps(fromId, toId) {
+  const f = cleanIdSimple(fromId);
+  const t = cleanIdSimple(toId);
+  const out = {};
+  if (!f || !t || f === t) return out;
+  out[f] = t;
+
+  const ff = familyForBlock(f);
+  const tf = familyForBlock(t);
+  if (!ff || !tf || ff.kind !== tf.kind) return out;
+
+  if (ff.kind === 'stone') {
+    out[ff.full] = tf.full;
+    out[`${ff.stem}_stairs`] = `${tf.stem}_stairs`;
+    out[`${ff.stem}_slab`] = `${tf.stem}_slab`;
+    // Only map walls when target stem is a wall-bearing stone family
+    const noWall = new Set(['polished_andesite', 'polished_diorite', 'polished_granite', 'smooth_sandstone', 'quartz', 'purpur', 'prismarine_brick', 'waxed_cut_copper', 'waxed_exposed_cut_copper', 'waxed_weathered_cut_copper', 'waxed_oxidized_cut_copper']);
+    if (!noWall.has(ff.stem) && !noWall.has(tf.stem)) {
+      out[`${ff.stem}_wall`] = `${tf.stem}_wall`;
+    }
+  } else if (ff.kind === 'wood') {
+    out[`${ff.stem}_planks`] = `${tf.stem}_planks`;
+    out[`${ff.stem}_stairs`] = `${tf.stem}_stairs`;
+    out[`${ff.stem}_slab`] = `${tf.stem}_slab`;
+    out[`${ff.stem}_fence`] = `${tf.stem}_fence`;
+    out[`${ff.stem}_fence_gate`] = `${tf.stem}_fence_gate`;
+    out[`${ff.stem}_trapdoor`] = `${tf.stem}_trapdoor`;
+    out[`${ff.stem}_door`] = `${tf.stem}_door`;
+  } else if (ff.kind === 'glass') {
+    out[`${ff.color}_stained_glass`] = `${tf.color}_stained_glass`;
+    out[`${ff.color}_stained_glass_pane`] = `${tf.color}_stained_glass_pane`;
+  }
+  return out;
+}
+
+// Return curated replacement block IDs matching a source block's form (full, stair, slab, wall, fence, glass, etc.).
+export function getSwapCandidates(fromId) {
+  const cid = cleanIdSimple(fromId);
+  const seen = new Set();
+  const list = [];
+  const add = (id) => {
+    const c = cleanIdSimple(id);
+    if (!c || c === cid || seen.has(c)) return;
+    seen.add(c);
+    list.push(c);
+  };
+
+  if (cid.endsWith('_stained_glass_pane') || cid === 'glass_pane') {
+    add('glass_pane');
+    for (const c of GLASS_COLORS) add(`${c}_stained_glass_pane`);
+    add('iron_bars');
+    return list;
+  }
+  if (cid.endsWith('_stained_glass') || cid === 'glass' || cid === 'tinted_glass') {
+    add('glass'); add('tinted_glass');
+    for (const c of GLASS_COLORS) add(`${c}_stained_glass`);
+    return list;
+  }
+  if (cid.endsWith('_stairs')) {
+    for (const b of BLOCKS) if (b.stairs) add(b.stairs);
+    for (const [, stem] of STONE_FAMILY_STEMS) add(`${stem}_stairs`);
+    for (const w of WOOD_STEMS) add(`${w}_stairs`);
+    return list;
+  }
+  if (cid.endsWith('_slab')) {
+    for (const b of BLOCKS) if (b.slab) add(b.slab);
+    for (const [, stem] of STONE_FAMILY_STEMS) add(`${stem}_slab`);
+    for (const w of WOOD_STEMS) add(`${w}_slab`);
+    return list;
+  }
+  if (cid.endsWith('_wall')) {
+    const noWall = new Set(['polished_andesite', 'polished_diorite', 'polished_granite', 'smooth_sandstone', 'quartz', 'purpur', 'prismarine_brick', 'waxed_cut_copper', 'waxed_exposed_cut_copper', 'waxed_weathered_cut_copper', 'waxed_oxidized_cut_copper']);
+    for (const [, stem] of STONE_FAMILY_STEMS) if (!noWall.has(stem)) add(`${stem}_wall`);
+    return list;
+  }
+  if (cid.endsWith('_fence_gate')) {
+    for (const w of WOOD_STEMS) add(`${w}_fence_gate`);
+    return list;
+  }
+  if (cid.endsWith('_fence')) {
+    for (const w of WOOD_STEMS) add(`${w}_fence`);
+    add('nether_brick_fence');
+    return list;
+  }
+  if (cid.endsWith('_trapdoor')) {
+    for (const w of WOOD_STEMS) add(`${w}_trapdoor`);
+    add('iron_trapdoor'); add('copper_trapdoor');
+    return list;
+  }
+  if (cid.endsWith('_door')) {
+    for (const w of WOOD_STEMS) add(`${w}_door`);
+    add('iron_door');
+    return list;
+  }
+  if (cid.includes('lantern')) {
+    add('lantern'); add('soul_lantern'); add('sea_lantern'); add('shroomlight'); add('glowstone');
+    return list;
+  }
+
+  // Full blocks: all BLOCKS + extra popular stone/wood/building blocks
+  for (const b of BLOCKS) add(b.full);
+  for (const [full] of STONE_FAMILY_STEMS) add(full);
+  for (const w of WOOD_STEMS) {
+    add(`${w}_planks`);
+    add(`stripped_${w}_log`);
+  }
+  for (const extra of ['calcite', 'basalt', 'polished_basalt', 'smooth_basalt', 'dripstone_block', 'amethyst_block', 'white_concrete', 'light_gray_concrete', 'gray_concrete', 'black_concrete', 'white_terracotta', 'gray_terracotta', 'cyan_terracotta', 'obsidian', 'crying_obsidian', 'gilded_blackstone', 'cracked_stone_bricks', 'cracked_deepslate_bricks', 'cracked_deepslate_tiles', 'cracked_polished_blackstone_bricks', 'chiseled_polished_blackstone', 'chiseled_nether_bricks']) {
+    add(extra);
+  }
+  return list;
+}
+
+// Apply a `{ [fromBlockId]: toBlockId }` swap map to a voxel grid without mutating the source grid.
+// Preserves all block orientations, slab halves, stair shapes, wall connections, and architectural part IDs.
+export function applyBlockSwaps(v, swaps) {
+  if (!v || !swaps || typeof swaps !== 'object') return v;
+  const entries = Object.entries(swaps)
+    .map(([from, to]) => [cleanIdSimple(from), cleanIdSimple(to)])
+    .filter(([from, to]) => from && to && from !== to);
+  if (!entries.length) return v;
+
+  const swapMap = new Map(entries);
+  const fullToMat = new Map();
+  const slabToMat = new Map();
+  const stairToMat = new Map();
+  BLOCKS.forEach((b, idx) => {
+    const fId = cleanIdSimple(b.full);
+    const sId = cleanIdSimple(b.slab);
+    const stId = cleanIdSimple(b.stairs);
+    if (fId && !fullToMat.has(fId)) fullToMat.set(fId, idx);
+    if (sId && !slabToMat.has(sId)) slabToMat.set(sId, idx);
+    if (stId && !stairToMat.has(stId)) stairToMat.set(stId, idx);
+  });
+
+  const kind = new Uint8Array(v.kind);
+  const mat = new Uint8Array(v.mat);
+  const meta = new Uint16Array(v.meta);
+  const custom = (v.custom || []).slice();
+  const customIndex = new Map();
+  custom.forEach((st, i) => customIndex.set(st, i));
+  const ensureCustom = (st) => {
+    let idx = customIndex.get(st);
+    if (idx === undefined) {
+      idx = custom.length;
+      custom.push(st);
+      customIndex.set(st, idx);
+    }
+    return idx;
+  };
+
+  // Remap existing custom palette entries directly when their base block ID is swapped
+  let customChanged = false;
+  for (let i = 0; i < custom.length; i++) {
+    const raw = custom[i];
+    const br = raw.indexOf('[');
+    const name = cleanIdSimple(br < 0 ? raw : raw.slice(0, br));
+    const target = swapMap.get(name);
+    if (target) {
+      const props = br < 0 ? '' : raw.slice(br);
+      custom[i] = target + props;
+      customChanged = true;
+    }
+  }
+  if (customChanged) {
+    customIndex.clear();
+    custom.forEach((st, i) => { if (!customIndex.has(st)) customIndex.set(st, i); });
+  }
+
+  // Remap standard voxel cells (FULL / BOTTOM / TOP / STAIR)
+  let anyChanged = customChanged;
+  for (let i = 0; i < kind.length; i++) {
+    const k = kind[i];
+    if (!k || k === CUSTOM) continue;
+    const b = BLOCKS[mat[i]] || BLOCKS[0];
+    if (k === FULL) {
+      const target = swapMap.get(cleanIdSimple(b.full));
+      if (!target) continue;
+      anyChanged = true;
+      const newMat = fullToMat.get(target);
+      if (newMat !== undefined) {
+        mat[i] = newMat;
+      } else {
+        kind[i] = CUSTOM;
+        meta[i] = ensureCustom(target);
+      }
+    } else if (k === BOTTOM || k === TOP) {
+      const slabId = cleanIdSimple(b.slab || b.full);
+      const target = swapMap.get(slabId);
+      if (!target) continue;
+      anyChanged = true;
+      const newMat = slabToMat.get(target);
+      if (newMat !== undefined) {
+        mat[i] = newMat;
+      } else {
+        kind[i] = CUSTOM;
+        meta[i] = ensureCustom(target.endsWith('_slab') ? `${target}[type=${k === BOTTOM ? 'bottom' : 'top'}]` : target);
+      }
+    } else if (k === STAIR) {
+      const stairId = cleanIdSimple(b.stairs || b.full);
+      const target = swapMap.get(stairId);
+      if (!target) continue;
+      anyChanged = true;
+      const newMat = stairToMat.get(target);
+      if (newMat !== undefined) {
+        mat[i] = newMat;
+      } else {
+        const s = stairInfo(meta[i]);
+        kind[i] = CUSTOM;
+        meta[i] = ensureCustom(target.endsWith('_stairs') ? `${target}[facing=${s.facing},half=${s.half},shape=${s.shape}]` : target);
+      }
+    }
+  }
+
+  if (!anyChanged) return v;
+  return { ...v, kind, mat, meta, custom };
+}
+
 
 

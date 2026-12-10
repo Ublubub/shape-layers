@@ -1,16 +1,70 @@
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo, blockLabel } from './blocks.js';
 import { parseState, shapeFamily, stateMask, stateColor, stateLabel } from './blockstates.js';
 import { cellRole, cellBlockKey, computeRunLengths, formatWorldCoords, computeMeasureStats } from './manual.js';
+import { blockTextureInfo } from './materials.js';
+
+const tex2DCache = new Map();
+function get2DTexture(url, onLoad) {
+  if (!url || typeof Image === 'undefined') return null;
+  let entry = tex2DCache.get(url);
+  if (entry) {
+    if (entry.state === 'ready') return entry.img;
+    if (entry.state === 'loading' && onLoad) entry.waiters.add(onLoad);
+    return null;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  entry = { img, state: 'loading', waiters: new Set(onLoad ? [onLoad] : []) };
+  tex2DCache.set(url, entry);
+  img.onload = () => {
+    entry.state = 'ready';
+    for (const fn of entry.waiters) fn();
+    entry.waiters.clear();
+  };
+  img.onerror = () => {
+    entry.state = 'err';
+    entry.waiters.clear();
+  };
+  img.src = url;
+  return null;
+}
+
+function drawBlockTex(ctx, blockId, dx, dy, dw, dh, onTexLoad, sub = null) {
+  const info = blockTextureInfo(blockId);
+  const img = info && info.texUrl ? get2DTexture(info.texUrl, onTexLoad) : null;
+  if (!img || !img.naturalWidth) return false;
+  const swFull = img.naturalWidth;
+  const shFull = img.naturalHeight > img.naturalWidth ? img.naturalWidth : img.naturalHeight;
+  const prev = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = false;
+  if (sub) {
+    ctx.drawImage(
+      img,
+      sub.sx * swFull, sub.sy * shFull, sub.sw * swFull, sub.sh * shFull,
+      dx, dy, dw, dh,
+    );
+  } else {
+    ctx.drawImage(img, 0, 0, swFull, shFull, dx, dy, dw, dh);
+  }
+  ctx.imageSmoothingEnabled = prev;
+  return true;
+}
 
 const DIRS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
-function drawArrow(ctx, x, y, r, facing, color) {
+function drawArrow(ctx, x, y, r, facing, color, outline = false) {
   const [dx, dy] = DIRS[facing];
-  ctx.fillStyle = color;
   ctx.beginPath();
   ctx.moveTo(x + dx * r, y + dy * r);
   ctx.lineTo(x - dx * r * 0.6 - dy * r * 0.7, y - dy * r * 0.6 + dx * r * 0.7);
   ctx.lineTo(x - dx * r * 0.6 + dy * r * 0.7, y - dy * r * 0.6 - dx * r * 0.7);
   ctx.closePath();
+  if (outline) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.72)';
+    ctx.lineWidth = Math.max(1.5, r * 0.45);
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+  ctx.fillStyle = color;
   ctx.fill();
 }
 
@@ -35,10 +89,12 @@ export function drawLayer(ctx, v, y, opts) {
   const {
     cs, ox = 0, oy = 0, ghost = true, grid = true, theme,
     filter = null, highlightKey = null, showCounts = false, hoverCell = null,
+    showTextures = false, onTexLoad = null,
   } = opts;
   const { W, D, kind, mat } = v;
   const WD = W * D;
   const base = y * WD;
+  const useTex = showTextures && cs >= 8;
 
   ctx.fillStyle = theme.bg;
   ctx.fillRect(ox, oy, W * cs, D * cs);
@@ -88,62 +144,101 @@ export function drawLayer(ctx, v, y, opts) {
         const h = cs / 2;
         if (fam === 'post') {
           const pw = st.name.endsWith('_wall') ? cs * 0.5 : st.name.endsWith('_fence') ? cs * 0.3 : cs * 0.2;
-          ctx.fillRect(px + h - pw / 2, py + h - pw / 2, pw, pw);
           const armW = st.name.endsWith('_wall') ? cs * 0.36 : cs * 0.16;
-          if (st.props.north && st.props.north !== 'none' && st.props.north !== 'false') ctx.fillRect(px + h - armW / 2, py, armW, h);
-          if (st.props.south && st.props.south !== 'none' && st.props.south !== 'false') ctx.fillRect(px + h - armW / 2, py + h, armW, h);
-          if (st.props.west && st.props.west !== 'none' && st.props.west !== 'false') ctx.fillRect(px, py + h - armW / 2, h, armW);
-          if (st.props.east && st.props.east !== 'none' && st.props.east !== 'false') ctx.fillRect(px + h, py + h - armW / 2, h, armW);
+          const drawPart = (rx, ry, rw, rh) => {
+            if (!useTex || !drawBlockTex(ctx, st.name, rx, ry, rw, rh, onTexLoad)) {
+              ctx.fillRect(rx, ry, rw, rh);
+            }
+          };
+          drawPart(px + h - pw / 2, py + h - pw / 2, pw, pw);
+          if (st.props.north && st.props.north !== 'none' && st.props.north !== 'false') drawPart(px + h - armW / 2, py, armW, h);
+          if (st.props.south && st.props.south !== 'none' && st.props.south !== 'false') drawPart(px + h - armW / 2, py + h, armW, h);
+          if (st.props.west && st.props.west !== 'none' && st.props.west !== 'false') drawPart(px, py + h - armW / 2, h, armW);
+          if (st.props.east && st.props.east !== 'none' && st.props.east !== 'false') drawPart(px + h, py + h - armW / 2, h, armW);
         } else if (fam === 'small') {
-          const r = cs * 0.24;
-          ctx.beginPath(); ctx.arc(px + h, py + h, r, 0, Math.PI * 2); ctx.fill();
+          const r = cs * 0.26;
+          if (!useTex || !drawBlockTex(ctx, st.name, px + h - r, py + h - r, r * 2, r * 2, onTexLoad)) {
+            ctx.beginPath(); ctx.arc(px + h, py + h, r, 0, Math.PI * 2); ctx.fill();
+          }
         } else {
           const m = stateMask(v.custom[v.meta[i]]);
-          ctx.globalAlpha = isDimmed ? 0.08 : 0.4;
-          ctx.fillRect(px, py, cs, cs);
+          ctx.globalAlpha = isDimmed ? 0.08 : 0.42;
+          if (!useTex || !drawBlockTex(ctx, st.name, px, py, cs, cs, onTexLoad)) ctx.fillRect(px, py, cs, cs);
           ctx.globalAlpha = isDimmed ? 0.18 : 1;
           for (let qi = 0; qi < 4; qi++) {
-            if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) ctx.fillRect(px + (qi & 1) * h, py + (qi >> 1) * h, h, h);
+            if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) {
+              const qx = px + (qi & 1) * h, qy = py + (qi >> 1) * h;
+              if (!useTex || !drawBlockTex(ctx, st.name, qx, qy, h, h, onTexLoad, { sx: (qi & 1) * 0.5, sy: (qi >> 1) * 0.5, sw: 0.5, sh: 0.5 })) {
+                ctx.fillRect(qx, qy, h, h);
+              }
+            }
           }
         }
         if (cs >= 12 && !isDimmed) {
-          ctx.fillStyle = theme.slabText;
           ctx.font = `bold ${Math.floor(cs * 0.36)}px system-ui, sans-serif`;
           ctx.textAlign = 'left'; ctx.textBaseline = 'top';
           const tag = st.name.endsWith('_fence') ? 'F' : st.name.endsWith('_wall') ? 'W' : (st.name === 'chain' || st.name.endsWith('_chain')) ? 'C' : st.name.includes('glass') ? 'G' : st.name.replace('stripped_', '')[0].toUpperCase();
+          if (useTex) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+            ctx.lineWidth = 2.4;
+            ctx.strokeText(tag, px + 2, py + 1);
+            ctx.fillStyle = '#ffffff';
+          } else {
+            ctx.fillStyle = theme.slabText;
+          }
           ctx.fillText(tag, px + 2, py + 1);
-          if (st.props.facing && DIRS[st.props.facing]) drawArrow(ctx, px + h, py + h, cs * 0.25, st.props.facing, theme.slabMark);
+          if (st.props.facing && DIRS[st.props.facing]) drawArrow(ctx, px + h, py + h, cs * 0.25, st.props.facing, theme.slabMark, useTex);
         }
         ctx.strokeStyle = theme.custom; ctx.lineWidth = 1;
         ctx.strokeRect(px + 0.5, py + 0.5, cs - 1, cs - 1);
       } else if (k === FULL) {
-        ctx.fillRect(px, py, cs, cs);
+        if (!useTex || !drawBlockTex(ctx, BLOCKS[mat[i]].full, px, py, cs, cs, onTexLoad)) {
+          ctx.fillRect(px, py, cs, cs);
+        }
       } else if (k === STAIR) {
         const m = v.meta[i];
-        ctx.globalAlpha = isDimmed ? 0.08 : 0.4;
-        ctx.fillRect(px, py, cs, cs);
+        const stairId = BLOCKS[mat[i]].stairs || BLOCKS[mat[i]].full;
+        ctx.globalAlpha = isDimmed ? 0.08 : 0.42;
+        if (!useTex || !drawBlockTex(ctx, stairId, px, py, cs, cs, onTexLoad)) ctx.fillRect(px, py, cs, cs);
         ctx.globalAlpha = isDimmed ? 0.18 : 1;
         const h = cs / 2;
         for (let qi = 0; qi < 4; qi++) {
-          if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) ctx.fillRect(px + (qi & 1) * h, py + (qi >> 1) * h, h, h);
+          if ((m >> qi) & 1 && (m >> (qi + 4)) & 1) {
+            const qx = px + (qi & 1) * h, qy = py + (qi >> 1) * h;
+            if (!useTex || !drawBlockTex(ctx, stairId, qx, qy, h, h, onTexLoad, { sx: (qi & 1) * 0.5, sy: (qi >> 1) * 0.5, sw: 0.5, sh: 0.5 })) {
+              ctx.fillRect(qx, qy, h, h);
+            }
+          }
         }
         const s = stairInfo(m);
         if (s.half === 'top' && cs >= 6 && !isDimmed) {
           ctx.strokeStyle = theme.center; ctx.lineWidth = Math.max(1, cs / 12);
           ctx.strokeRect(px + ctx.lineWidth / 2, py + ctx.lineWidth / 2, cs - ctx.lineWidth, cs - ctx.lineWidth);
         }
-        if (cs >= 12 && !isDimmed) drawArrow(ctx, px + h, py + h, cs * 0.3, s.facing, theme.slabMark);
+        if (cs >= 12 && !isDimmed) drawArrow(ctx, px + h, py + h, cs * 0.3, s.facing, theme.slabMark, useTex);
       } else {
-        ctx.globalAlpha = (k === BOTTOM ? 0.45 : 0.7) * (isDimmed ? 0.25 : 1);
-        ctx.fillRect(px, py, cs, cs);
+        const slabId = BLOCKS[mat[i]].slab || BLOCKS[mat[i]].full;
+        ctx.globalAlpha = (k === BOTTOM ? (useTex ? 0.62 : 0.45) : (useTex ? 0.88 : 0.7)) * (isDimmed ? 0.25 : 1);
+        if (!useTex || !drawBlockTex(ctx, slabId, px, py, cs, cs, onTexLoad)) {
+          ctx.fillRect(px, py, cs, cs);
+        }
         ctx.globalAlpha = isDimmed ? 0.18 : 1;
         if (cs >= 10) {
-          ctx.fillStyle = theme.slabText;
           ctx.font = `bold ${Math.floor(cs * 0.5)}px system-ui, sans-serif`;
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(k === BOTTOM ? 'b' : 't', px + cs / 2, py + cs / 2 + 1);
+          const ch = k === BOTTOM ? 'b' : 't';
+          if (useTex) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.78)';
+            ctx.lineWidth = Math.max(2, cs * 0.14);
+            ctx.lineJoin = 'round';
+            ctx.strokeText(ch, px + cs / 2, py + cs / 2 + 1);
+            ctx.fillStyle = '#ffffff';
+          } else {
+            ctx.fillStyle = theme.slabText;
+          }
+          ctx.fillText(ch, px + cs / 2, py + cs / 2 + 1);
         } else {
-          ctx.fillStyle = theme.slabText;
+          ctx.fillStyle = useTex ? '#ffffff' : theme.slabText;
           ctx.fillRect(px + cs * 0.3, py + (k === BOTTOM ? cs * 0.6 : cs * 0.2), cs * 0.4, cs * 0.2);
         }
       }
@@ -560,6 +655,12 @@ export class LayerView {
     this.zoom = 0; this.pan = { x: 0, y: 0 };
     this.ghost = true;
     this.showCounts = true;
+    this.showTextures = true;
+    this._texRaf = 0;
+    this._onTexLoad = () => {
+      if (this._texRaf) return;
+      this._texRaf = requestAnimationFrame(() => { this._texRaf = 0; this.draw(); });
+    };
     this.filter = null;
     this.highlightKey = null;
     this.hoverCell = null;
@@ -694,6 +795,7 @@ export class LayerView {
   setFilter(filter) { this.filter = filter; this.draw(); }
   setHighlightKey(key) { this.highlightKey = key; this.draw(); }
   setShowCounts(on) { this.showCounts = on; this.draw(); }
+  setShowTextures(on) { this.showTextures = !!on; this.draw(); }
   setHoverCell(cell) { this.hoverCell = cell; this.draw(); }
   setSlice(k) {
     if (this.mode === 'top' || !this.v) return;
@@ -794,6 +896,7 @@ export class LayerView {
         cs, ox, oy, ghost: this.ghost, theme: t,
         filter: this.filter, highlightKey: this.highlightKey,
         showCounts: this.showCounts, hoverCell: this.hoverCell,
+        showTextures: this.showTextures, onTexLoad: this._onTexLoad,
       });
       ctx.save();
       ctx.setLineDash([6, 4]); ctx.strokeStyle = t.center; ctx.lineWidth = 1.2;

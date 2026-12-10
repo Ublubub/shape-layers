@@ -8,7 +8,7 @@ import { BLOCKS } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
-import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords } from './manual.js';
+import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio } from './manual.js';
 import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
@@ -37,6 +37,9 @@ export class ManualView {
     this.showContext = true;
     this.groupIdentical = true;
     this.showCounts = true;
+    this.showTextures2D = true;
+    this.footerCollapsed = false;
+    this.splitRatio = 0.5;
     this.paletteScope = 'step'; // 'step' | 'section'
     this.paletteForm = 'all';   // 'all' | 'full' | 'slab' | 'stair' | 'wall_fence' | 'detail'
     this.highlightKey = null;
@@ -47,6 +50,12 @@ export class ManualView {
     try {
       const savedBelow = localStorage.getItem('shape-layers:belowMode');
       if (savedBelow === 'dim' || savedBelow === 'solid' || savedBelow === 'hide') this.belowMode = savedBelow;
+      const savedTex2D = localStorage.getItem('shape-layers:tex2d');
+      if (savedTex2D !== null) this.showTextures2D = savedTex2D === '1';
+      const savedFooter = localStorage.getItem('shape-layers:footerCollapsed');
+      if (savedFooter !== null) this.footerCollapsed = savedFooter === '1';
+      const savedSplit = localStorage.getItem('shape-layers:splitRatio');
+      if (savedSplit !== null) this.splitRatio = clampSplitRatio(parseFloat(savedSplit));
     } catch { /* ignore */ }
 
     this.partStats = [];
@@ -68,11 +77,15 @@ export class ManualView {
         }
       },
     });
+    this.layerView.setShowTextures(this.showTextures2D);
     this.view3d = new Manual3DView($('manual-3d-canvas'), {
       onHoverCell: (hit, e) => this._on3DHover(hit, e),
+      onWalkChange: (on) => this._syncWalkUI(on),
     });
 
     this._bindUI();
+    this._applySplitRatio(this.splitRatio, false);
+    this._applyFooterCollapsed(this.footerCollapsed, false);
     this._applyViewModeUI();
   }
 
@@ -171,17 +184,74 @@ export class ManualView {
       this.layerView.setShowCounts(this.showCounts);
       if (this.viewMode === 'booklet') this._renderBooklet();
     };
-    $('manual-fit-btn').onclick = () => {
-      this.layerView.fit(this.focusBox);
-      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox, { preserveView: false });
-    };
+    const tex2dChk = $('manual-tex2d-chk');
+    if (tex2dChk) {
+      tex2dChk.checked = this.showTextures2D;
+      tex2dChk.onchange = (e) => {
+        this.showTextures2D = e.target.checked;
+        this.layerView.setShowTextures(this.showTextures2D);
+        try { localStorage.setItem('shape-layers:tex2d', this.showTextures2D ? '1' : '0'); } catch { /* ignore */ }
+      };
+    }
+    $('manual-fit-btn').onclick = () => this.fitViews();
     $('manual-print-btn').onclick = () => this.printManual();
+
+    // Resizable Split-Pane Divider (drag left/right, double-click resets 50/50)
+    const splitter = $('manual-splitter');
+    const body = $('manual-body');
+    if (splitter && body) {
+      let dragging = false;
+      splitter.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || this.viewMode !== 'split') return;
+        e.preventDefault();
+        dragging = true;
+        splitter.classList.add('dragging');
+        splitter.setPointerCapture(e.pointerId);
+      });
+      splitter.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const rect = body.getBoundingClientRect();
+        if (!rect.width) return;
+        const ratio = clampSplitRatio((e.clientX - rect.left) / rect.width);
+        this._applySplitRatio(ratio, false);
+        this.layerView.resize();
+        this.view3d.resize();
+      });
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        splitter.classList.remove('dragging');
+        this._applySplitRatio(this.splitRatio, true);
+        this.layerView.resize();
+        this.view3d.resize();
+      };
+      splitter.addEventListener('pointerup', endDrag);
+      splitter.addEventListener('pointercancel', endDrag);
+      splitter.addEventListener('dblclick', () => {
+        this._applySplitRatio(0.5, true);
+        requestAnimationFrame(() => { this.layerView.resize(); this.view3d.resize(); });
+      });
+    }
+
+    // First-Person Walkthrough controls inside 3D pane
+    const walkBtn = $('manual-walk-btn');
+    if (walkBtn) walkBtn.onclick = () => this.toggleWalk();
+    const walkExit = $('manual-walk-exit');
+    if (walkExit) walkExit.onclick = () => this.exitWalk();
+    const walkReset = $('manual-walk-reset');
+    if (walkReset) walkReset.onclick = () => this.view3d.resetWalkSpawn();
 
     // Step navigation & timelapse play
     $('manual-prev').onclick = () => this.stepBy(-1);
     $('manual-next').onclick = () => this.stepBy(1);
     $('manual-play').onclick = () => this.togglePlay();
     $('manual-step-built').onclick = () => this.toggleCurrentStepBuilt();
+
+    // Collapsible bottom block-chip drawer
+    const footerToggle = $('manual-footer-toggle');
+    if (footerToggle) {
+      footerToggle.onclick = () => this._applyFooterCollapsed(!this.footerCollapsed, true);
+    }
 
     // Palette scope toggle (This Layer vs Entire Section across all layers)
     document.querySelectorAll('#manual-pal-scope button').forEach((b) => {
@@ -195,6 +265,98 @@ export class ManualView {
         this.onOpenSectionMaterials(activePart, 'packer');
       };
     }
+  }
+
+  get isWalking() { return this.view3d.isWalking; }
+
+  toggleWalk() {
+    if (!this.v) return;
+    if (this.viewMode !== 'split' && this.viewMode !== '3d') {
+      this.setViewMode('3d');
+    }
+    this.stopPlay();
+    this.view3d.toggleWalk();
+  }
+
+  exitWalk() {
+    this.view3d.exitWalk();
+  }
+
+  _syncWalkUI(on) {
+    const btn = $('manual-walk-btn');
+    if (btn) {
+      btn.classList.toggle('active', !!on);
+      btn.textContent = on ? '✕ Exit Walk' : '🚶 Walk';
+    }
+    const hud = $('manual-walk-hud');
+    if (hud) hud.hidden = !on;
+    const hint = $('manual-3d-hint');
+    if (hint) hint.hidden = !!on;
+  }
+
+  _applySplitRatio(ratio, persist = false) {
+    this.splitRatio = clampSplitRatio(ratio);
+    const body = $('manual-body');
+    if (body) body.style.setProperty('--split-left', (this.splitRatio * 100).toFixed(2) + '%');
+    if (persist) {
+      try { localStorage.setItem('shape-layers:splitRatio', String(this.splitRatio)); } catch { /* ignore */ }
+    }
+  }
+
+  _applyFooterCollapsed(collapsed, persist = false) {
+    this.footerCollapsed = !!collapsed;
+    const footer = $('manual-footer');
+    if (footer) footer.classList.toggle('collapsed', this.footerCollapsed);
+    this._updateFooterToggleLabel();
+    if (persist) {
+      try { localStorage.setItem('shape-layers:footerCollapsed', this.footerCollapsed ? '1' : '0'); } catch { /* ignore */ }
+    }
+    requestAnimationFrame(() => {
+      if (this.active && (this.viewMode === 'split' || this.viewMode === '2d')) this.layerView.resize();
+      if (this.active && (this.viewMode === 'split' || this.viewMode === '3d')) this.view3d.resize();
+    });
+  }
+
+  _updateFooterToggleLabel() {
+    const btn = $('manual-footer-toggle');
+    if (!btn) return;
+    const st = this.currentStep;
+    const n = st && st.palette ? st.palette.length : 0;
+    btn.textContent = this.footerCollapsed ? (n ? `▸ Blocks (${n})` : '▸ Blocks') : '▾ Blocks';
+    btn.title = this.footerCollapsed ? 'Expand block chips & section palette drawer' : 'Collapse block chips for more canvas space';
+  }
+
+  fitViews() {
+    this.layerView.fit(this.focusBox);
+    if (this.view3d.isWalking) this.view3d.resetWalkSpawn();
+    else this.view3d.setCameraPreset(this.cameraPreset, this.focusBox, { preserveView: false });
+  }
+
+  cyclePart(delta) {
+    if (!this.partStats || this.partStats.length <= 1) return;
+    const list = this.partStats;
+    if (this.partMode === 'all') {
+      const target = delta > 0 ? list[0] : list[list.length - 1];
+      this.selectPart(target.partIndex, { mode: 'phase' });
+      return;
+    }
+    const idx = list.findIndex((p) => p.partIndex === this.partIndex);
+    const next = ((idx < 0 ? 0 : idx) + delta + list.length) % list.length;
+    this.selectPart(list[next].partIndex);
+  }
+
+  toggleGhostContext() {
+    if (this.partMode === 'isolate' && this.partStats.length > 1) {
+      this.showContext = !this.showContext;
+      const chk = $('manual-ghost-ctx');
+      if (chk) chk.checked = this.showContext;
+      this._refreshVisuals();
+      return;
+    }
+    const next = !this.layerView.ghost;
+    this.setGhost(next);
+    const lg = $('layer-ghost');
+    if (lg) lg.checked = next;
   }
 
   setBelowMode(mode) {
@@ -262,6 +424,7 @@ export class ManualView {
     this.active = on;
     if (!on) {
       this.stopPlay();
+      this.exitWalk();
       this.view3d.stop();
       return;
     }
@@ -277,6 +440,7 @@ export class ManualView {
     if (this.active && (this.viewMode === 'split' || this.viewMode === '3d')) {
       this.view3d.start();
     } else {
+      this.exitWalk();
       this.view3d.stop();
     }
   }
@@ -384,6 +548,8 @@ export class ManualView {
     const body = $('manual-body');
     if (body) body.dataset.layout = this.viewMode;
     $('manual-2d-pane').hidden = !(this.viewMode === 'split' || this.viewMode === '2d');
+    const splitter = $('manual-splitter');
+    if (splitter) splitter.hidden = this.viewMode !== 'split';
     $('manual-3d-pane').hidden = !(this.viewMode === 'split' || this.viewMode === '3d');
     $('manual-booklet').hidden = this.viewMode !== 'booklet';
     $('manual-footer').hidden = this.viewMode === 'booklet';
@@ -619,7 +785,45 @@ export class ManualView {
     return form === this.paletteForm;
   }
 
+  _renderProgressBar() {
+    const bar = $('manual-progress-bar');
+    const fill = $('manual-progress-fill');
+    const txt = $('manual-progress-text');
+    if (!bar || !fill || !txt) return;
+    if (!this.v) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const built = this.getBuilt();
+    const activeSec = this._activeSectionMat();
+    let totalLayers = this.v.H;
+    let builtLayers = 0;
+    let scopeLabel = 'Build';
+    if (activeSec && this.partMode !== 'all') {
+      scopeLabel = activeSec.name;
+      const ys = new Set();
+      for (const st of this.stepPlan.steps) {
+        for (let y = st.yStart; y <= st.yEnd; y++) ys.add(y);
+      }
+      totalLayers = ys.size || Math.max(1, activeSec.yMax - activeSec.yMin + 1);
+      if (ys.size) {
+        for (const y of ys) if (built.has(y)) builtLayers++;
+      } else {
+        for (let y = activeSec.yMin; y <= activeSec.yMax; y++) if (built.has(y)) builtLayers++;
+      }
+    } else {
+      for (let y = 0; y < this.v.H; y++) if (built.has(y)) builtLayers++;
+    }
+    const pct = totalLayers ? Math.round((builtLayers / totalLayers) * 100) : 0;
+    fill.style.width = `${pct}%`;
+    bar.classList.toggle('complete', totalLayers > 0 && builtLayers >= totalLayers);
+    txt.textContent = `${scopeLabel}: ${builtLayers} / ${totalLayers} layers built · ${pct}%`;
+  }
+
   _renderFooter() {
+    this._renderProgressBar();
+    this._updateFooterToggleLabel();
     const st = this.currentStep;
     const steps = this.stepPlan.steps;
     const total = steps.length;

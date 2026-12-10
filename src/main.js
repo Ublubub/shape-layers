@@ -14,12 +14,13 @@ import { PillarBuilder } from './pillarBuilder.js';
 import { newWall, wallToStamp, PRESET_PROFILES } from './wallData.js';
 import { clonePresets } from './palettes.js';
 import { summarize, vaultProfile } from './voxelizer.js';
-import { drawLayer, drawSection, viewDims, LIGHT_THEME } from './layerView.js';
+import { drawLayer, drawSection, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { ManualView } from './manualView.js';
 import { MaterialsView } from './materialsView.js';
 import { LitematicaView } from './litematicaView.js';
-import { orderBuildParts, formatWorldCoords } from './manual.js';
+import { orderBuildParts, formatWorldCoords, applyBlockSwaps, expandFamilySwaps, getSwapCandidates } from './manual.js';
+import { computeMaterials, mcIconHTML, blockTextureInfo, prettyBlockName } from './materials.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
 import { getStyle, getPalette, buildLayout, applyPaletteTexturing } from './layouts.js';
@@ -28,6 +29,7 @@ import { EAST_ASIAN_FRAME_PALETTES } from './eastAsianDetails.js';
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'shape-layers:v1';
+const SAVED_BUILDS_KEY = 'saved-builds';
 const MAX_CELLS = 16_000_000;
 const DEG = Math.PI / 180;
 
@@ -37,6 +39,7 @@ const defaultSettings = () => ({
   slabs: true, topSlabs: true, stairs: true, stairCorners: true, hollow: false,
   wallTexturing: true, threshold: 0.5, quality: 'normal', auto: true,
   worldOrigin: { x: 0, y: 0, z: 0 },
+  blockSwaps: {},
 });
 const defaultRepeat = () => ({ count: 1, axis: 'z', spacing: 6 });
 const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -46,11 +49,12 @@ let settings = defaultSettings();
 let built = new Set();
 let gathered = new Set();
 let buildName = 'Shape Layers Build';
+let activeSavedBuildId = null;
 let activeLayout = null;       // { layoutId, styleId, paletteId, size, opts } when loaded from Layouts
 let selectedId = null;
 let nextId = 1;
 let view = 'design';
-let voxels = null, summary = null;
+let rawVoxels = null, voxels = null, summary = null;
 let layer = 0;
 let stamps = [];          // stamp library (part of the project)
 let overlayOn = false;    // show converted blocks over the shapes in Design view
@@ -181,7 +185,9 @@ tc.addEventListener('mouseDown', () => {
   dragStart = s ? { base: s.position[1] - Math.abs(s.scale[1]) / 2 } : null;
 });
 
-const blockView = new BlockView(canvas);
+const blockView = new BlockView(canvas, {
+  onWalkChange: (on) => syncBlocksWalkUI(on),
+});
 const manualView = new ManualView({
   onLayerChange: (y) => {
     layer = y;
@@ -217,6 +223,8 @@ const materialsView = new MaterialsView({
       manualView.selectPart(partIndex, { mode: 'isolate' });
     }
   },
+  onRequestSwap: (fromId) => openBlockSwapper(fromId),
+  getBlockSwaps: () => settings.blockSwaps || {},
 });
 const litematicaView = new LitematicaView({
   getVoxels: () => voxels,
@@ -551,27 +559,38 @@ function onWorkerMessage(e) {
   setVoxels(d.result);
 }
 
-function setVoxels(v) {
-  voxels = v;
+function setVoxels(v, { keepCamera = false } = {}) {
+  rawVoxels = v;
   if (!v) {
+    voxels = null;
     summary = null;
+    if (blockView.isWalking) blockView.exitWalk({ restoreControlsEnabled: false });
     manualView.setVoxels(null);
-    renderMaterials(); updateLayerUI(); updateOverlay();
+    renderMaterials(); updateLayerUI(); updateOverlay(); syncSwapButtons();
     return;
   }
-  summary = summarize(v, BLOCKS.length);
-  const refit = !lastDims || lastDims.join() !== [v.W, v.H, v.D].join();
-  lastDims = [v.W, v.H, v.D];
-  layer = Math.min(layer, v.H - 1);
-  $('layer-slider').max = v.H - 1;
-  blockView.setVoxels(v, refit);
-  blockView.setLayer($('layer-all').checked ? v.H - 1 : layer);
-  manualView.setVoxels(v, refit);
+  const swaps = settings.blockSwaps && Object.keys(settings.blockSwaps).length ? settings.blockSwaps : null;
+  const effective = swaps ? applyBlockSwaps(v, swaps) : v;
+  voxels = effective;
+  summary = summarize(effective, BLOCKS.length);
+  const refit = !keepCamera && (!lastDims || lastDims.join() !== [effective.W, effective.H, effective.D].join());
+  lastDims = [effective.W, effective.H, effective.D];
+  layer = Math.min(layer, effective.H - 1);
+  $('layer-slider').max = effective.H - 1;
+  blockView.setVoxels(effective, refit);
+  blockView.setLayer($('layer-all').checked ? effective.H - 1 : layer);
+  manualView.setVoxels(effective, refit);
   manualView.setLayer(layer, { silent: true });
   updateOverlay();
   updateLayerUI();
   renderMaterials();
+  syncSwapButtons();
   litematicaView.onVoxelsUpdated();
+}
+
+function reapplyBlockSwaps() {
+  if (!rawVoxels) { syncSwapButtons(); return; }
+  setVoxels(rawVoxels, { keepCamera: true });
 }
 
 function updateOverlay() {
@@ -1530,14 +1549,32 @@ function initLayers() {
 }
 
 // ---------------------------------------------------------------- views
+function syncBlocksWalkUI(on) {
+  const btn = $('btn-blocks-walk');
+  if (btn) {
+    btn.classList.toggle('active', !!on);
+    btn.textContent = on ? '✕ Exit Walk' : '🚶 Walk';
+  }
+  const hud = $('blocks-walk-hud');
+  if (hud) hud.hidden = !on || view !== 'blocks';
+  if (on) {
+    $('block-tip').hidden = true;
+    blockView.clearPick();
+  }
+}
+
 function setView(v) {
   const wasFullTab = view === 'layouts' || view === 'materials';
+  if (v !== 'blocks' && blockView.isWalking) {
+    blockView.exitWalk({ restoreControlsEnabled: false });
+  }
   view = v;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
   $('workspace').hidden = v === 'layouts' || v === 'materials';
   if ($('btn-focus')) $('btn-focus').hidden = v === 'layouts' || v === 'materials';
   $('layouts-view').hidden = v !== 'layouts';
   $('materials-view').hidden = v !== 'materials';
+  if ($('blocks-walk-hud')) $('blocks-walk-hud').hidden = v !== 'blocks' || !blockView.isWalking;
   if (v === 'layouts' || v === 'materials') {
     $('block-tip').hidden = true;
     blockView.clearPick();
@@ -1562,7 +1599,7 @@ function setView(v) {
   blockView.clearPick();
   if (overlayGroup) overlayGroup.visible = v === 'design';
   orbit.enabled = v === 'design';
-  blockView.controls.enabled = v === 'blocks';
+  blockView.controls.enabled = v === 'blocks' && !blockView.isWalking;
   tc.enabled = v === 'design';
   if (v === 'design' && selected()) tc.attach(meshes.get(selectedId)); else tc.detach();
   if (v !== 'design' && (!voxels || !settings.auto)) convert();
@@ -1581,6 +1618,8 @@ function loadArchitecturalLayout(plan, { targetView = 'layers', replace = true, 
     nextId = 1;
     built = new Set();
     gathered = new Set();
+    settings.blockSwaps = {};
+    activeSavedBuildId = null;
     buildName = (plan.meta && plan.meta.planName) ? `${plan.layout.name} (${plan.meta.planName})` : plan.layout.name;
     activeLayout = {
       layoutId: plan.layout.id,
@@ -1645,9 +1684,20 @@ function initViews() {
   let savedMode = 'material';
   try { savedMode = localStorage.getItem('shape-layers:colorMode') || 'material'; } catch { /* ignore */ }
   setColorMode(savedMode);
+
+  if ($('btn-blocks-walk')) {
+    $('btn-blocks-walk').onclick = () => {
+      if (!voxels) { convert(); return; }
+      blockView.toggleWalk();
+    };
+  }
+  if ($('blocks-walk-reset')) $('blocks-walk-reset').onclick = () => blockView.resetWalkSpawn();
+  if ($('blocks-walk-exit')) $('blocks-walk-exit').onclick = () => blockView.exitWalk();
+  if ($('btn-blocks-swap')) $('btn-blocks-swap').onclick = () => openBlockSwapper();
+
   // hover a block in the Blocks view to see exactly what it is
   canvas.addEventListener('pointermove', (e) => {
-    if (view !== 'blocks' || e.buttons) { $('block-tip').hidden = true; return; }
+    if (view !== 'blocks' || e.buttons || blockView.isWalking) { $('block-tip').hidden = true; return; }
     const r = canvas.getBoundingClientRect();
     const hit = blockView.pick(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
     const tip = $('block-tip');
@@ -1659,7 +1709,7 @@ function initViews() {
     tip.style.top = (e.clientY - r.top + 14) + 'px';
   });
   canvas.addEventListener('dblclick', (e) => {
-    if (view !== 'blocks') return;
+    if (view !== 'blocks' || blockView.isWalking) return;
     const r = canvas.getBoundingClientRect();
     const hit = blockView.pick(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
     if (hit) blockView.focusOnCell(hit);
@@ -1794,14 +1844,14 @@ function commit() {
 
 function restore(json) {
   const d = JSON.parse(json);
-  shapes = d.shapes; settings = { ...defaultSettings(), ...d.settings };
+  shapes = d.shapes; settings = { ...defaultSettings(), ...d.settings, blockSwaps: { ...(d.settings?.blockSwaps || {}) } };
   activeLayout = d.activeLayout || null;
   if (d.stamps) stamps = d.stamps;
   palettes = d.palettes || clonePresets(); profiles = d.profiles || []; palRev++;
   gothicCache.clear();
   renderStampList();
   nextId = shapes.reduce((m, s) => Math.max(m, s.id), 0) + 1;
-  rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); fillProps(); updateDims();
+  rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); fillProps(); updateDims(); syncSwapButtons();
   save(); scheduleConvert();
 }
 function undo() { if (hIndex > 0) { hIndex--; restore(history[hIndex]); } }
@@ -1820,7 +1870,7 @@ function save() {
 function loadProject(d) {
   if (!d || !Array.isArray(d.shapes)) throw new Error('Not a Shape Layers project');
   shapes = d.shapes.map((s) => ({ visible: true, mode: 'add', material: 'stone', rotation: [0, 0, 0], repeat: defaultRepeat(), ...s, params: { ...defaultParams(s.type), ...(s.params || {}) } }));
-  settings = { ...defaultSettings(), ...(d.settings || {}) };
+  settings = { ...defaultSettings(), ...(d.settings || {}), blockSwaps: { ...(d.settings?.blockSwaps || {}) } };
   built = new Set(d.built || []);
   gathered = new Set(d.gathered || []);
   buildName = (typeof d.buildName === 'string' && d.buildName.trim()) ? d.buildName.trim() : 'Shape Layers Build';
@@ -1844,7 +1894,7 @@ function loadProject(d) {
 function initFile() {
   $('btn-new').onclick = () => {
     if (!confirm('Start a new project? Unsaved changes in this one will be replaced.')) return;
-    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; selectedId = null; nextId = 1; lastDims = null;
+    shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; activeSavedBuildId = null; selectedId = null; nextId = 1; lastDims = null;
     rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps(); setVoxels(null); commit();
   };
   $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, buildName, activeLayout, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
@@ -1852,8 +1902,9 @@ function initFile() {
   $('file-input').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
+      activeSavedBuildId = null;
       loadProject(JSON.parse(await f.text()));
-      rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); renderStampList(); fillProps(); commit(); frameDesign();
+      rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); renderStampList(); fillProps(); syncSwapButtons(); commit(); frameDesign();
     } catch (err) { alert('Could not open file: ' + err.message); }
     e.target.value = '';
   };
@@ -2087,6 +2138,8 @@ async function handleSchematicFileImport(file, { fromDrop = false, preferStamp =
       nextId = 1;
       built = new Set();
       gathered = new Set();
+      settings.blockSwaps = {};
+      activeSavedBuildId = null;
       soloGroup = null;
       selectedGroup = null;
       selectedId = null;
@@ -2685,7 +2738,7 @@ function updateGuidance() {
 }
 
 function loadFresh(withExample) {
-  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
+  shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; activeSavedBuildId = null; selectedId = null; selectedGroup = null; soloGroup = null; nextId = 1; lastDims = null;
   if (withExample) defaultProject();
   rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps();
   if (!withExample) setVoxels(null);
@@ -2697,6 +2750,11 @@ function loadFresh(withExample) {
 function openWelcome() {
   $('w-close').textContent = shapes.length ? 'Continue my build' : 'Close';
   $('welcome').showModal();
+}
+
+function openShortcuts() {
+  const dlg = $('shortcuts-dialog');
+  if (dlg && !dlg.open) dlg.showModal();
 }
 
 function initUX() {
@@ -2733,6 +2791,16 @@ function initUX() {
   $('empty-hall').onclick = () => $('btn-hall').click();
   $('btn-layouts').onclick = () => setView('layouts');
 
+  // Keyboard shortcuts modal
+  const scDlg = $('shortcuts-dialog');
+  if ($('btn-shortcuts')) $('btn-shortcuts').onclick = openShortcuts;
+  if ($('shortcuts-close') && scDlg) $('shortcuts-close').onclick = () => scDlg.close();
+  if (scDlg) {
+    scDlg.addEventListener('click', (e) => {
+      if (e.target === scDlg) scDlg.close();
+    });
+  }
+
   // Welcome / help
   const w = $('welcome');
   const done = () => { try { localStorage.setItem('shape-layers:welcomed', '1'); } catch { /* ignore */ } w.close(); };
@@ -2750,12 +2818,432 @@ function initUX() {
   };
   window.addEventListener('keydown', (e) => {
     const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
-    if (e.key === '?' && !typing && !document.querySelector('dialog[open]')) openWelcome();
+    if (e.key === '?' && !typing && !document.querySelector('dialog[open]')) {
+      e.preventDefault();
+      openShortcuts();
+    }
   });
   let seen = false;
   try { seen = localStorage.getItem('shape-layers:welcomed') === '1'; } catch { /* ignore */ }
   if (!seen) openWelcome();
   updateGuidance();
+}
+
+// ---------------------------------------------------------------- One-Click Block Swapper
+const cleanSwapId = (raw) => String(raw || '').replace(/^minecraft:/, '').split('[')[0].trim().toLowerCase();
+const escHtmlMain = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function syncSwapButtons() {
+  const n = Object.keys(settings.blockSwaps || {}).length;
+  const bBtn = $('btn-blocks-swap');
+  if (bBtn) {
+    bBtn.classList.toggle('active', n > 0);
+    bBtn.textContent = n ? `⇄ Swaps (${n})` : '⇄ Swap blocks';
+  }
+}
+
+let swapCtrl = null;
+function openBlockSwapper(preselectId = null) {
+  if (!voxels) {
+    convert();
+    alert('Converting build to blocks first — click Swap again in a moment.');
+    return;
+  }
+  if (swapCtrl) swapCtrl.open(preselectId);
+}
+
+function initBlockSwapper() {
+  const dlg = $('swap-dialog');
+  if (!dlg) return;
+  const srcSel = $('swap-source');
+  const famChk = $('swap-family');
+  const searchIn = $('swap-search');
+  const candWrap = $('swap-candidates');
+  const customIn = $('swap-custom-id');
+  const customBtn = $('swap-apply-custom');
+  const activeSec = $('swap-active-sec');
+  const activeTitle = $('swap-active-title');
+  const activeList = $('swap-active-list');
+  const clearAllBtn = $('swap-clear-all');
+
+  const rawBlockSet = () => {
+    if (!rawVoxels) return new Set();
+    const rawSum = summarize(rawVoxels, BLOCKS.length);
+    const mats = computeMaterials(rawSum);
+    return new Set(mats.placedItems.map((it) => cleanSwapId(it.id)));
+  };
+
+  const applySwapPairs = (pairs) => {
+    const next = { ...(settings.blockSwaps || {}) };
+    const origSet = rawBlockSet();
+    for (const [rawFrom, rawTo] of Object.entries(pairs)) {
+      const from = cleanSwapId(rawFrom);
+      const to = cleanSwapId(rawTo);
+      if (!from || !to || from === to) continue;
+      let chained = false;
+      for (const [k, v] of Object.entries(next)) {
+        if (cleanSwapId(v) === from) {
+          chained = true;
+          if (k === to) delete next[k];
+          else next[k] = to;
+        }
+      }
+      if (!chained || origSet.has(from)) {
+        next[from] = to;
+      }
+    }
+    settings.blockSwaps = next;
+    reapplyBlockSwaps();
+    save();
+  };
+
+  const populateSource = (preferredId = null) => {
+    const mats = computeMaterials(summary);
+    const items = mats.placedItems || [];
+    const prev = cleanSwapId(preferredId || srcSel.value);
+    srcSel.innerHTML = '';
+    for (const it of items) {
+      const cid = cleanSwapId(it.id);
+      const opt = document.createElement('option');
+      opt.value = cid;
+      opt.textContent = `${it.name}  (×${it.count.toLocaleString()})`;
+      srcSel.appendChild(opt);
+    }
+    if (prev && [...srcSel.options].some((o) => o.value === prev)) {
+      srcSel.value = prev;
+    }
+  };
+
+  const renderCandidates = () => {
+    const fromId = cleanSwapId(srcSel.value);
+    const q = (searchIn.value || '').trim().toLowerCase();
+    candWrap.innerHTML = '';
+    if (!fromId) {
+      candWrap.innerHTML = '<div class="muted" style="padding:10px;font-size:12px;">No blocks in build yet.</div>';
+      return;
+    }
+    const cands = getSwapCandidates(fromId).filter((cid) => {
+      if (!q) return true;
+      return cid.includes(q) || prettyBlockName(cid).toLowerCase().includes(q);
+    });
+    if (!cands.length) {
+      candWrap.innerHTML = '<div class="muted" style="padding:10px;font-size:12px;">No preset matches — type any vanilla block ID below.</div>';
+      return;
+    }
+    for (const cid of cands) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'swap-cand';
+      const name = prettyBlockName(cid);
+      btn.title = `Replace ${prettyBlockName(fromId)} with ${name} (${cid})`;
+      btn.innerHTML = `${mcIconHTML(blockTextureInfo(cid), 22)}<span>${escHtmlMain(name)}</span>`;
+      btn.onclick = () => performSwap(fromId, cid);
+      candWrap.appendChild(btn);
+    }
+  };
+
+  const renderActive = () => {
+    const entries = Object.entries(settings.blockSwaps || {});
+    activeSec.hidden = entries.length === 0;
+    if (!entries.length) return;
+    activeTitle.textContent = `Active swaps (${entries.length})`;
+    activeList.innerHTML = '';
+    for (const [fromId, toId] of entries) {
+      const pill = document.createElement('span');
+      pill.className = 'swap-pill';
+      pill.innerHTML = `${mcIconHTML(blockTextureInfo(fromId), 15)}<span>${escHtmlMain(prettyBlockName(fromId))}</span>` +
+        `<span class="sp-arrow">→</span>${mcIconHTML(blockTextureInfo(toId), 15)}<span>${escHtmlMain(prettyBlockName(toId))}</span>` +
+        `<button type="button" title="Undo this swap">✕</button>`;
+      pill.querySelector('button').onclick = () => {
+        const next = { ...(settings.blockSwaps || {}) };
+        delete next[fromId];
+        settings.blockSwaps = next;
+        reapplyBlockSwaps();
+        save();
+        populateSource(fromId);
+        renderCandidates();
+        renderActive();
+      };
+      activeList.appendChild(pill);
+    }
+  };
+
+  const performSwap = (fromId, toId) => {
+    const f = cleanSwapId(fromId);
+    const t = cleanSwapId(toId);
+    if (!f || !t || f === t) return;
+    const pairs = famChk.checked ? expandFamilySwaps(f, t) : { [f]: t };
+    applySwapPairs(pairs);
+    populateSource(t);
+    searchIn.value = '';
+    customIn.value = '';
+    renderCandidates();
+    renderActive();
+  };
+
+  srcSel.onchange = () => {
+    searchIn.value = '';
+    renderCandidates();
+  };
+  searchIn.oninput = renderCandidates;
+  customBtn.onclick = () => {
+    const t = cleanSwapId(customIn.value);
+    if (t) performSwap(srcSel.value, t);
+  };
+  customIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      customBtn.click();
+    }
+  });
+  clearAllBtn.onclick = () => {
+    settings.blockSwaps = {};
+    reapplyBlockSwaps();
+    save();
+    populateSource();
+    renderCandidates();
+    renderActive();
+  };
+  $('swap-close').onclick = () => dlg.close();
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg) dlg.close();
+  });
+
+  swapCtrl = {
+    open(preselectId = null) {
+      populateSource(preselectId);
+      searchIn.value = '';
+      customIn.value = '';
+      renderCandidates();
+      renderActive();
+      if (!dlg.open) dlg.showModal();
+    },
+  };
+  syncSwapButtons();
+}
+
+// ---------------------------------------------------------------- Saved Builds Drawer (IndexedDB)
+function serializeCurrentProject(nameOverride = null) {
+  return JSON.parse(JSON.stringify({
+    version: 3,
+    buildName: nameOverride || buildName,
+    activeLayout,
+    shapes,
+    settings,
+    stamps,
+    palettes,
+    profiles,
+    built: [...built],
+    gathered: [...gathered],
+  }));
+}
+
+function generateBuildThumbnail(v) {
+  if (!v || !v.W || !v.H || !v.D) return '';
+  try {
+    const c = document.createElement('canvas');
+    c.width = 192;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    const light = document.documentElement.dataset.resolvedTheme === 'light';
+    drawIsometricStep(ctx, v, {
+      width: 192,
+      height: 128,
+      yStart: 0,
+      yEnd: v.H - 1,
+      rot: 0,
+      theme: light ? LIGHT_THEME : DARK_THEME,
+    });
+    return c.toDataURL('image/png');
+  } catch {
+    return '';
+  }
+}
+
+let buildsCtrl = null;
+function closeBuildsDrawer() {
+  if (buildsCtrl) buildsCtrl.close();
+}
+
+function initSavedBuilds() {
+  const drawer = $('builds-drawer');
+  const backdrop = $('builds-backdrop');
+  const nameIn = $('builds-name-input');
+  const saveNewBtn = $('builds-save-new');
+  const saveUpdateBtn = $('builds-save-update');
+  const listEl = $('builds-list');
+  if (!drawer || !backdrop || !listEl) return;
+
+  let savedBuilds = [];
+
+  const loadList = async () => {
+    try {
+      const raw = await idbGet(SAVED_BUILDS_KEY);
+      savedBuilds = Array.isArray(raw) ? raw : [];
+    } catch {
+      savedBuilds = [];
+    }
+  };
+  const persistList = async () => {
+    try { await idbSet(SAVED_BUILDS_KEY, savedBuilds); } catch { /* ignore */ }
+  };
+
+  const makeEntry = (id, name) => {
+    const v = voxels;
+    const totalBlocks = summary ? (summary.full + summary.slab + summary.stair + summary.custom) : 0;
+    const totalLayers = v ? v.H : 0;
+    const builtLayers = v ? [...built].filter((y) => y >= 0 && y < v.H).length : built.size;
+    return {
+      id,
+      name,
+      updatedAt: Date.now(),
+      dims: v ? [v.W, v.H, v.D] : null,
+      blockCount: totalBlocks,
+      builtLayers,
+      totalLayers,
+      thumb: generateBuildThumbnail(v),
+      data: serializeCurrentProject(name),
+    };
+  };
+
+  const formatRelTime = (ts) => {
+    const diff = Math.max(0, Date.now() - (ts || 0));
+    const min = Math.floor(diff / 60000);
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min}m ago`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}h ago`;
+    const d = Math.floor(hr / 24);
+    if (d < 30) return `${d}d ago`;
+    return new Date(ts).toLocaleDateString();
+  };
+
+  const renderList = () => {
+    const hasActive = !!activeSavedBuildId && savedBuilds.some((b) => b.id === activeSavedBuildId);
+    saveUpdateBtn.hidden = !hasActive;
+    listEl.innerHTML = '';
+    if (!savedBuilds.length) {
+      listEl.innerHTML = '<div class="bd-empty">No saved builds yet.<br>Type a name above and click <b>＋ Save as new</b> to keep this build in your browser library.</div>';
+      return;
+    }
+    for (const entry of savedBuilds) {
+      const isAct = entry.id === activeSavedBuildId;
+      const card = document.createElement('div');
+      card.className = 'bd-card' + (isAct ? ' active' : '');
+      const dimsTxt = entry.dims ? `${entry.dims.join('×')}` : `${(entry.data?.shapes || []).length} shapes`;
+      const blkTxt = entry.blockCount ? ` · ${entry.blockCount.toLocaleString()} blocks` : '';
+      const pct = entry.totalLayers ? Math.min(100, Math.round((entry.builtLayers / entry.totalLayers) * 100)) : 0;
+      const progTxt = entry.totalLayers ? ` · ${pct}% built` : '';
+      const thumbHtml = entry.thumb
+        ? `<img class="bd-thumb" src="${entry.thumb}" alt="" />`
+        : `<div class="bd-thumb"></div>`;
+      card.innerHTML = `
+        <div class="bd-card-top">
+          ${thumbHtml}
+          <div class="bd-info">
+            <b title="${escHtmlMain(entry.name)}">${escHtmlMain(entry.name)}</b>
+            <small>${dimsTxt}${blkTxt}</small>
+            <small>Saved ${formatRelTime(entry.updatedAt)}${progTxt}</small>
+            ${entry.totalLayers ? `<div class="bd-prog"><span style="width:${pct}%"></span></div>` : ''}
+          </div>
+        </div>
+        <div class="bd-card-actions">
+          <button type="button" class="bd-load primary" data-act="load">${isAct ? '↺ Reload' : 'Open build'}</button>
+          <button type="button" data-act="rename" title="Rename">✎</button>
+          <button type="button" data-act="dup" title="Duplicate">⧉</button>
+          <button type="button" class="danger" data-act="del" title="Delete">✕</button>
+        </div>`;
+      card.onclick = async (e) => {
+        const act = e.target.dataset && e.target.dataset.act;
+        if (!act) return;
+        if (act === 'load') {
+          try {
+            loadProject(JSON.parse(JSON.stringify(entry.data)));
+            activeSavedBuildId = entry.id;
+            rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); renderStampList(); fillProps(); syncSwapButtons();
+            commit();
+            convert();
+            frameDesign();
+            close();
+          } catch (err) {
+            alert('Could not open saved build: ' + (err?.message || err));
+          }
+        } else if (act === 'rename') {
+          const next = prompt('Rename saved build:', entry.name);
+          if (!next || !next.trim()) return;
+          entry.name = next.trim();
+          if (entry.data) entry.data.buildName = entry.name;
+          if (isAct) {
+            buildName = entry.name;
+            nameIn.value = entry.name;
+            save();
+          }
+          await persistList();
+          renderList();
+        } else if (act === 'dup') {
+          const copy = JSON.parse(JSON.stringify(entry));
+          copy.id = 'bld_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+          copy.name = entry.name + ' (Copy)';
+          copy.updatedAt = Date.now();
+          if (copy.data) copy.data.buildName = copy.name;
+          const idx = savedBuilds.indexOf(entry);
+          savedBuilds.splice(idx + 1, 0, copy);
+          await persistList();
+          renderList();
+        } else if (act === 'del') {
+          if (!confirm(`Delete saved build "${entry.name}"?`)) return;
+          savedBuilds = savedBuilds.filter((b) => b.id !== entry.id);
+          if (activeSavedBuildId === entry.id) activeSavedBuildId = null;
+          await persistList();
+          renderList();
+        }
+      };
+      listEl.appendChild(card);
+    }
+  };
+
+  const open = async () => {
+    await loadList();
+    nameIn.value = buildName || 'Shape Layers Build';
+    renderList();
+    backdrop.hidden = false;
+    drawer.hidden = false;
+  };
+  const close = () => {
+    backdrop.hidden = true;
+    drawer.hidden = true;
+  };
+
+  if ($('btn-builds')) $('btn-builds').onclick = open;
+  if ($('builds-close')) $('builds-close').onclick = close;
+  backdrop.onclick = close;
+
+  saveNewBtn.onclick = async () => {
+    const name = (nameIn.value || '').trim() || buildName || 'Untitled Build';
+    buildName = name;
+    const id = 'bld_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const entry = makeEntry(id, name);
+    savedBuilds.unshift(entry);
+    activeSavedBuildId = id;
+    await persistList();
+    save();
+    renderList();
+  };
+
+  saveUpdateBtn.onclick = async () => {
+    const idx = savedBuilds.findIndex((b) => b.id === activeSavedBuildId);
+    if (idx < 0) return;
+    const name = (nameIn.value || '').trim() || savedBuilds[idx].name;
+    buildName = name;
+    const updated = makeEntry(activeSavedBuildId, name);
+    savedBuilds.splice(idx, 1);
+    savedBuilds.unshift(updated);
+    await persistList();
+    save();
+    renderList();
+  };
+
+  buildsCtrl = { open, close, isOpen: () => !drawer.hidden };
 }
 
 // ---------------------------------------------------------------- theme & keys
@@ -2772,21 +3260,52 @@ function applyTheme(t) {
 function initKeys() {
   window.addEventListener('keydown', (e) => {
     const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && document.activeElement.type !== 'range' && document.activeElement.type !== 'checkbox';
+    if (e.key === 'Escape' && buildsCtrl && buildsCtrl.isOpen()) {
+      e.preventDefault();
+      closeBuildsDrawer();
+      return;
+    }
+    if (document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); redo(); return; }
     if (mod && e.key.toLowerCase() === 'd' && !typing) { e.preventDefault(); duplicate(false); return; }
     if (typing || mod) return;
     const k = e.key.toLowerCase();
+
+    // While in First-Person Walkthrough mode, only Esc / V (exit) and R (reset spawn) are handled here;
+    // WASD, Space, Shift, and arrow keys belong exclusively to FirstPersonWalk movement.
+    const walkingBlocks = view === 'blocks' && blockView.isWalking;
+    const walkingLayers = view === 'layers' && manualView.isWalking;
+    if (walkingBlocks || walkingLayers) {
+      if (k === 'escape' || k === 'v') {
+        e.preventDefault();
+        if (walkingBlocks) blockView.exitWalk();
+        else manualView.exitWalk();
+      } else if (k === 'r') {
+        e.preventDefault();
+        if (walkingBlocks) blockView.resetWalkSpawn();
+        else manualView.view3d.resetWalkSpawn();
+      }
+      return;
+    }
+
     if (k === 'l') setView('layouts');
     else if (k === '1') setView('design');
     else if (k === '2') setView('blocks');
     else if (k === '3') setView('layers');
     else if (k === '4' || k === 'm') setView('materials');
+    else if (k === 'v' && view === 'blocks') { if (voxels) blockView.toggleWalk(); }
+    else if (k === 'v' && view === 'layers') { if (voxels) manualView.toggleWalk(); }
     else if (view === 'design' && k === 'w') setGizmo('translate');
     else if (view === 'design' && k === 'e') setGizmo('rotate');
     else if (view === 'design' && k === 'r') setGizmo('scale');
     else if (view === 'design' && k === 'f') frameDesign();
+    else if (view === 'blocks' && k === 'f') blockView.frame();
+    else if (view === 'layers' && k === 'f') manualView.fitViews();
+    else if (view === 'layers' && k === 'b') manualView.toggleCurrentStepBuilt();
+    else if (view === 'layers' && (e.key === '[' || e.key === ']')) manualView.cyclePart(e.key === '[' ? -1 : 1);
+    else if (view === 'layers' && k === 'g') manualView.toggleGhostContext();
     else if (view === 'design' && (k === 'delete' || k === 'backspace')) deleteSelected();
     else if (view === 'design' && k === 'escape') select(null);
     else if (view === 'layers' && k === 'escape') {
@@ -2794,11 +3313,11 @@ function initKeys() {
       const f3Pop = $('manual-f3-pop');
       if (f3Pop) f3Pop.hidden = true;
     }
-    else if (e.key === 'Tab' && !e.shiftKey && !document.querySelector('dialog[open]') && view !== 'layouts' && view !== 'materials') {
+    else if (e.key === 'Tab' && !e.shiftKey && view !== 'layouts' && view !== 'materials') {
       e.preventDefault();
       if (window._toggleFocusMode) window._toggleFocusMode();
     }
-    else if (view === 'layers' && e.key === ' ' && !document.querySelector('dialog[open]')) { e.preventDefault(); manualView.togglePlay(); }
+    else if (view === 'layers' && e.key === ' ') { e.preventDefault(); manualView.togglePlay(); }
     else if (view === 'layers' && manualView.viewMode === '2d' && manualView.mode2D !== 'top' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();
       manualView.setSlice(manualView.slice2D[manualView.mode2D] + (e.key === 'ArrowRight' ? 1 : -1));
@@ -2826,6 +3345,7 @@ function initKeys() {
 
   renderShapeButtons();
   initProps(); initSettings(); initLayers(); initViews(); initFile(); initKeys(); initHall(); initStamps();
+  initBlockSwapper(); initSavedBuilds();
   layoutBrowser = new LayoutBrowser({ onLoad: loadArchitecturalLayout });
   initUX();
   rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); fillProps();

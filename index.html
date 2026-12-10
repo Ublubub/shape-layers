@@ -30,8 +30,10 @@
       <button class="tab tab-materials" data-view="materials" title="Full Materials &amp; Survival gathering checklist (4 / M)"><b>📦</b><span>Materials<small>survival &amp; list</small></span></button>
     </nav>
     <div class="file">
+      <button id="btn-builds" title="Saved Builds library — save, load &amp; switch between builds">🗂 Builds</button>
       <button id="btn-focus" title="Focus / Zen mode — collapse sidebars for full-screen building (Tab)">⛶ Focus</button>
-      <button id="btn-help" title="Getting started (?)">? Help</button>
+      <button id="btn-shortcuts" title="Keyboard shortcuts (?)">⌨</button>
+      <button id="btn-help" title="Getting started">? Help</button>
       <label class="switch" title="Show every setting, including fine-tuning options"><input type="checkbox" id="adv-toggle" /><span class="track"></span> Advanced</label>
       <div class="menu">
         <button id="btn-file">File ▾</button>
@@ -158,6 +160,7 @@
           <div class="manual-tools">
             <label class="chk" title="Collapse identical consecutive layers into one Repeat ×N step"><input type="checkbox" id="manual-group-chk" checked /> Group ×N</label>
             <label class="chk" title="Show straight wall block-run length numbers on the 2D blueprint"><input type="checkbox" id="manual-counts-chk" checked /> 123 Runs</label>
+            <label class="chk" title="Render vanilla Minecraft block textures inside zoomed-in 2D blueprint cells"><input type="checkbox" id="manual-tex2d-chk" checked /> Textures 2D</label>
             <div class="menu f3-menu">
               <button type="button" id="manual-f3-btn" title="Set real Minecraft F3 world coordinates for corner (0, 0, 0)">🧭 F3</button>
               <div class="f3-pop" id="manual-f3-pop" hidden>
@@ -173,7 +176,7 @@
                 </div>
               </div>
             </div>
-            <button type="button" id="manual-fit-btn" title="Refit / recenter views">⌖ Fit</button>
+            <button type="button" id="manual-fit-btn" title="Refit / recenter views (F)">⌖ Fit</button>
             <button type="button" id="manual-print-btn" title="Open printable LEGO-style building manual">🖨 Print</button>
           </div>
         </div>
@@ -184,10 +187,15 @@
             <button type="button" data-pmode="phase" title="Follow architectural phases in construction order (earlier phases stay visible)">Build Order</button>
             <button type="button" data-pmode="isolate" title="Focus on one part at a time">Isolate Part</button>
           </div>
-          <label class="chk manual-ghost-wrap" id="manual-ghost-wrap" hidden title="Show the rest of the building faintly around the isolated part">
+          <label class="chk manual-ghost-wrap" id="manual-ghost-wrap" hidden title="Show the rest of the building faintly around the isolated part (G)">
             <input type="checkbox" id="manual-ghost-ctx" checked /> Ghost context
           </label>
           <div class="manual-part-chips" id="manual-part-chips"></div>
+        </div>
+
+        <div class="manual-progress-bar" id="manual-progress-bar" hidden>
+          <div class="mpb-track"><span id="manual-progress-fill"></span></div>
+          <span class="mpb-text" id="manual-progress-text">0 / 0 layers built · 0%</span>
         </div>
 
         <div class="manual-body" id="manual-body" data-layout="split">
@@ -218,15 +226,25 @@
             </div>
           </div>
 
+          <div class="manual-splitter" id="manual-splitter" title="Drag to resize 2D &amp; 3D panes · Double-click to reset 50/50" role="separator" aria-orientation="vertical"></div>
+
           <div class="manual-pane manual-3d-pane" id="manual-3d-pane">
             <canvas id="manual-3d-canvas"></canvas>
             <div class="manual-3d-badge" id="manual-3d-badge">Layer 1</div>
-            <div class="seg manual-3d-below" id="manual-3d-below" title="How layers below the current step appear in 3D">
-              <button type="button" data-below="dim" class="active" title="Dim lower layers so the active layer pops">Dim below</button>
-              <button type="button" data-below="solid" title="Show all layers up to the current step at full brightness">Solid</button>
-              <button type="button" data-below="hide" title="Show ONLY the active layer / step in 3D">Layer only</button>
+            <div class="manual-3d-top-right">
+              <button type="button" id="manual-walk-btn" class="manual-walk-btn" title="First-Person Walkthrough at eye-height (V)">🚶 Walk</button>
+              <div class="seg manual-3d-below" id="manual-3d-below" title="How layers below the current step appear in 3D">
+                <button type="button" data-below="dim" class="active" title="Dim lower layers so the active layer pops">Dim below</button>
+                <button type="button" data-below="solid" title="Show all layers up to the current step at full brightness">Solid</button>
+                <button type="button" data-below="hide" title="Show ONLY the active layer / step in 3D">Layer only</button>
+              </div>
             </div>
-            <div class="manual-3d-hint">Ground-up 3D · Drag orbit · Dbl-click focus · Scroll zoom</div>
+            <div class="manual-3d-hint" id="manual-3d-hint">Ground-up 3D · Drag orbit · Dbl-click focus · Scroll zoom</div>
+            <div class="walk-hud" id="manual-walk-hud" hidden>
+              <span><b>Walkthrough</b> · WASD move · Drag look · Space/Shift up/down · R spawn</span>
+              <button type="button" id="manual-walk-reset" title="Reset to ground-floor spawn (R)">↺ Spawn</button>
+              <button type="button" id="manual-walk-exit" class="primary" title="Exit walkthrough mode (Esc / V)">✕ Exit</button>
+            </div>
             <div class="tooltip" id="manual-3d-tip" hidden></div>
           </div>
 
@@ -242,19 +260,22 @@
               <button type="button" id="manual-jump-part" class="manual-jump-btn" hidden title="Jump straight to the nearest active layer of this part">Jump ↗</button>
             </div>
             <button type="button" id="manual-next" class="primary" title="Next step (↑ / PageUp)">Next ▶</button>
-            <button type="button" id="manual-play" title="Animate building ground-up step by step">▶ Play</button>
-            <button type="button" id="manual-step-built" title="Mark all layers in this step as built">Mark built</button>
+            <button type="button" id="manual-play" title="Animate building ground-up step by step (Space)">▶ Play</button>
+            <button type="button" id="manual-step-built" title="Mark all layers in this step as built (B)">Mark built</button>
+            <button type="button" id="manual-footer-toggle" class="manual-footer-toggle" title="Collapse block chips for more canvas space">▾ Blocks</button>
           </div>
-          <div class="manual-pal-bar" id="manual-pal-bar">
-            <div class="seg manual-pal-scope" id="manual-pal-scope" role="tablist" aria-label="Material palette scope">
-              <button type="button" data-pscope="step" class="active" title="Show only blocks placed on this layer / step">This Layer</button>
-              <button type="button" data-pscope="section" title="Show ALL unique blocks (including slabs, stairs, walls &amp; details) across every layer of this section">Entire Section</button>
+          <div class="manual-footer-drawer" id="manual-footer-drawer">
+            <div class="manual-pal-bar" id="manual-pal-bar">
+              <div class="seg manual-pal-scope" id="manual-pal-scope" role="tablist" aria-label="Material palette scope">
+                <button type="button" data-pscope="step" class="active" title="Show only blocks placed on this layer / step">This Layer</button>
+                <button type="button" data-pscope="section" title="Show ALL unique blocks (including slabs, stairs, walls &amp; details) across every layer of this section">Entire Section</button>
+              </div>
+              <div class="manual-pal-forms" id="manual-pal-forms" hidden></div>
+              <span class="manual-pal-meta" id="manual-pal-meta"></span>
+              <button type="button" id="manual-open-shulkers" class="manual-shulker-btn" title="Open Shulker Box &amp; Chest Packer pre-filtered to this section (including slabs, stairs &amp; walls)">🧰 Prep Shulkers</button>
             </div>
-            <div class="manual-pal-forms" id="manual-pal-forms" hidden></div>
-            <span class="manual-pal-meta" id="manual-pal-meta"></span>
-            <button type="button" id="manual-open-shulkers" class="manual-shulker-btn" title="Open Shulker Box &amp; Chest Packer pre-filtered to this section (including slabs, stairs &amp; walls)">🧰 Prep Shulkers</button>
+            <div class="manual-step-palette" id="manual-step-palette" title="Click any block to spotlight only that block type on this step"></div>
           </div>
-          <div class="manual-step-palette" id="manual-step-palette" title="Click any block to spotlight only that block type on this step"></div>
         </div>
       </div>
       <div class="toolbar" id="gizmo-bar">
@@ -291,7 +312,15 @@
         </span>
         <span class="sep"></span>
         <label class="chk" title="Blend vertical stone gradients and clustered weathering patches across walls, plinths, and roofs"><input type="checkbox" id="opt-wall-texturing" checked /> Stone variety</label>
+        <span class="sep"></span>
+        <button type="button" id="btn-blocks-walk" title="First-Person Walkthrough at eye-height (V)">🚶 Walk</button>
+        <button type="button" id="btn-blocks-swap" title="Swap any block type across the entire build">⇄ Swap blocks</button>
         <span class="lbl muted-s">Hover a block for details</span>
+      </div>
+      <div class="walk-hud blocks-walk-hud" id="blocks-walk-hud" hidden>
+        <span><b>Walkthrough</b> · WASD move · Drag look · Space/Shift up/down · R spawn</span>
+        <button type="button" id="blocks-walk-reset" title="Reset to ground-floor spawn (R)">↺ Spawn</button>
+        <button type="button" id="blocks-walk-exit" class="primary" title="Exit walkthrough mode (Esc / V)">✕ Exit</button>
       </div>
       <div class="tooltip" id="block-tip" hidden></div>
       <div class="progress" id="progress" hidden><div></div></div>
@@ -443,6 +472,7 @@
           <p class="muted">Inspect total materials per subsection across all levels, pack exact 27-slot Shulker Boxes &amp; Double Chests with Anvil labels, and calculate Survival crafting &amp; smelting fuel.</p>
         </div>
         <div class="mat-header-actions">
+          <button type="button" id="mat-swap-btn" title="Swap any block type across the entire build">⇄ Swap blocks</button>
           <button type="button" id="mat-litematica-btn" class="lit-accent-btn" title="Export build to Litematica (.litematic)">⚡ Send to Litematica</button>
           <button type="button" id="mat-copy-btn" title="Copy current list or Shulker packing plan to clipboard">📋 Copy checklist</button>
           <button type="button" id="mat-csv-btn" class="primary" title="Download CSV spreadsheet">⬇ Export CSV</button>
@@ -828,6 +858,119 @@
       <button type="button" id="import-toast-close" class="icon-btn" title="Dismiss">✕</button>
     </div>
   </div>
+
+  <dialog id="shortcuts-dialog" class="shortcuts-dialog">
+    <div class="dlg-head">
+      <div>
+        <h3>⌨ Keyboard Shortcuts</h3>
+        <p class="muted">Quick navigation &amp; building hotkeys across Shape Layers.</p>
+      </div>
+      <button type="button" id="shortcuts-close" class="icon-btn" title="Close (Esc)">✕</button>
+    </div>
+    <div class="sc-grid">
+      <section class="sc-group">
+        <h4>Navigation &amp; Workspace</h4>
+        <dl>
+          <div><dt><kbd>L</kbd></dt><dd>Layouts browser</dd></div>
+          <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Design / Blocks / Layers / Materials</dd></div>
+          <div><dt><kbd>M</kbd></dt><dd>Jump to Materials</dd></div>
+          <div><dt><kbd>Tab</kbd></dt><dd>Toggle Focus / Zen mode (collapse sidebars)</dd></div>
+          <div><dt><kbd>?</kbd></dt><dd>Open this shortcuts sheet</dd></div>
+          <div><dt><kbd>Esc</kbd></dt><dd>Exit Walkthrough, clear ruler, or close popovers</dd></div>
+        </dl>
+      </section>
+      <section class="sc-group">
+        <h4>3 · Layers Building Manual</h4>
+        <dl>
+          <div><dt><kbd>↑</kbd> / <kbd>↓</kbd> or <kbd>PgUp</kbd> / <kbd>PgDn</kbd></dt><dd>Next / previous build step</dd></div>
+          <div><dt><kbd>Space</kbd></dt><dd>Play / pause ground-up timelapse</dd></div>
+          <div><dt><kbd>B</kbd></dt><dd>Mark current step as built</dd></div>
+          <div><dt><kbd>[</kbd> / <kbd>]</kbd></dt><dd>Cycle architectural parts</dd></div>
+          <div><dt><kbd>G</kbd></dt><dd>Toggle ghost context / layer below</dd></div>
+          <div><dt><kbd>F</kbd></dt><dd>Refit 2D &amp; 3D views</dd></div>
+          <div><dt><kbd>Shift</kbd> + Drag (2D)</dt><dd>Measure distance &amp; span</dd></div>
+          <div><dt>Double-click (2D / 3D)</dt><dd>Focus 3D orbit on that block</dd></div>
+        </dl>
+      </section>
+      <section class="sc-group">
+        <h4>First-Person Walkthrough (2 · Blocks &amp; 3 · Layers)</h4>
+        <dl>
+          <div><dt><kbd>V</kbd></dt><dd>Toggle eye-height Walkthrough mode</dd></div>
+          <div><dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>Walk forward / strafe / back</dd></div>
+          <div><dt>Drag</dt><dd>Look around (yaw &amp; pitch)</dd></div>
+          <div><dt><kbd>Space</kbd> / <kbd>Shift</kbd></dt><dd>Move up / down vertically</dd></div>
+          <div><dt><kbd>R</kbd></dt><dd>Reset to ground-floor spawn</dd></div>
+        </dl>
+      </section>
+      <section class="sc-group">
+        <h4>1 · Design Editor</h4>
+        <dl>
+          <div><dt><kbd>W</kbd> / <kbd>E</kbd> / <kbd>R</kbd></dt><dd>Move / Rotate / Stretch gizmo</dd></div>
+          <div><dt><kbd>F</kbd></dt><dd>Frame selected shape or whole build</dd></div>
+          <div><dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt><dd>Duplicate selected shape</dd></div>
+          <div><dt><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo / Redo</dd></div>
+          <div><dt><kbd>Del</kbd></dt><dd>Delete selected shape</dd></div>
+        </dl>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="swap-dialog" class="swap-dialog">
+    <div class="dlg-head">
+      <div>
+        <h3>⇄ One-Click Block Swapper</h3>
+        <p class="muted">Replace any block across 3D textures, 2D blueprint, Survival materials, and Litematica exports instantly.</p>
+      </div>
+      <button type="button" id="swap-close" class="icon-btn" title="Close (Esc)">✕</button>
+    </div>
+    <div class="swap-body">
+      <div class="swap-source-row">
+        <label class="swap-field">
+          <span>Replace block in build</span>
+          <select id="swap-source"></select>
+        </label>
+        <label class="chk swap-family-chk" title="Also swap matching stairs, slabs, walls, fences, or glass panes in the same material family">
+          <input type="checkbox" id="swap-family" checked />
+          <span>Swap matching block family <small class="muted">(stairs, slabs &amp; walls)</small></span>
+        </label>
+      </div>
+      <div class="swap-picker-head">
+        <span>Choose replacement block</span>
+        <input type="search" id="swap-search" placeholder="Filter replacements or type any vanilla block id…" />
+      </div>
+      <div class="swap-candidates" id="swap-candidates"></div>
+      <div class="swap-custom-row">
+        <input type="text" id="swap-custom-id" placeholder="Or type any vanilla Minecraft block id (e.g. tuff_bricks)…" spellcheck="false" />
+        <button type="button" id="swap-apply-custom" class="primary">Apply swap</button>
+      </div>
+      <div class="swap-active-sec" id="swap-active-sec" hidden>
+        <div class="swap-active-head">
+          <b id="swap-active-title">Active swaps</b>
+          <button type="button" id="swap-clear-all" class="danger">↺ Clear all swaps</button>
+        </div>
+        <div class="swap-active-list" id="swap-active-list"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="builds-backdrop" id="builds-backdrop" hidden></div>
+  <aside class="builds-drawer" id="builds-drawer" hidden aria-label="Saved Builds library">
+    <div class="bd-head">
+      <div>
+        <h3>🗂 Saved Builds</h3>
+        <small class="muted">Stored locally in your browser (IndexedDB)</small>
+      </div>
+      <button type="button" id="builds-close" class="icon-btn" title="Close (Esc)">✕</button>
+    </div>
+    <div class="bd-save-box">
+      <input type="text" id="builds-name-input" placeholder="Build name…" />
+      <div class="bd-save-actions">
+        <button type="button" id="builds-save-new" class="primary">＋ Save as new</button>
+        <button type="button" id="builds-save-update" hidden>💾 Update active</button>
+      </div>
+    </div>
+    <div class="bd-list" id="builds-list"></div>
+  </aside>
 
   <script type="module" src="src/main.js"></script>
 </body>

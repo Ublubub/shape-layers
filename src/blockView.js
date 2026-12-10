@@ -3,8 +3,169 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
 import { stateColor, stateLabel, shapeFamily, parseState } from './blockstates.js';
-import { cellRole, cellBlockKey, presetCameraOffset } from './manual.js';
+import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn } from './manual.js';
 import { fallbackTexture, getBlockMaterial } from './blockTextures.js';
+
+export class FirstPersonWalk {
+  constructor(camera, controls, domElement, { onStateChange = null } = {}) {
+    this.camera = camera;
+    this.controls = controls;
+    this.domElement = domElement;
+    this.onStateChange = onStateChange;
+
+    this.active = false;
+    this.v = null;
+    this.yaw = 0;
+    this.pitch = 0;
+    this.speed = 7.0;
+    this.keys = new Set();
+    this.savedOrbit = null;
+    this._drag = null;
+    this._lastTime = 0;
+
+    this._onKeyDown = (e) => {
+      if (!this.active) return;
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (/INPUT|SELECT|TEXTAREA/.test(tag) || document.querySelector('dialog[open]')) return;
+      const code = e.code;
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE', 'KeyC'].includes(code)) {
+        this.keys.add(code);
+        if (code === 'Space' || code.startsWith('Arrow')) e.preventDefault();
+      } else if (code === 'KeyR' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        this.resetSpawn();
+      }
+    };
+    this._onKeyUp = (e) => { this.keys.delete(e.code); };
+    this._onBlur = () => { this.keys.clear(); this._drag = null; };
+    this._onPointerDown = (e) => {
+      if (!this.active || (e.button !== 0 && e.button !== 2)) return;
+      this._drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
+      try { this.domElement.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    };
+    this._onPointerMove = (e) => {
+      if (!this.active || !this._drag || e.pointerId !== this._drag.id) return;
+      const dx = e.clientX - this._drag.x;
+      const dy = e.clientY - this._drag.y;
+      this.yaw = this._drag.yaw - dx * 0.0046;
+      this.pitch = Math.max(-1.45, Math.min(1.45, this._drag.pitch - dy * 0.0042));
+      this._applyLook();
+    };
+    this._onPointerUp = (e) => {
+      if (this._drag && e.pointerId === this._drag.id) this._drag = null;
+    };
+    this._onWheel = (e) => {
+      if (!this.active) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 1.1 : -1.1;
+      this.camera.position.x += -Math.sin(this.yaw) * step;
+      this.camera.position.z += -Math.cos(this.yaw) * step;
+    };
+  }
+
+  _applyLook() {
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.set(this.pitch, this.yaw, 0);
+  }
+
+  resetSpawn(v = this.v) {
+    if (v) this.v = v;
+    const sp = findWalkSpawn(this.v);
+    this.camera.position.set(sp.x, sp.y, sp.z);
+    this.yaw = sp.yaw;
+    this.pitch = sp.pitch;
+    this._applyLook();
+  }
+
+  enter(v) {
+    if (v) this.v = v;
+    if (this.active) { this.resetSpawn(this.v); return; }
+    this.savedOrbit = {
+      pos: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+      fov: this.camera.fov,
+      near: this.camera.near,
+      controlsEnabled: this.controls.enabled,
+    };
+    this.controls.enabled = false;
+    this.camera.fov = 68;
+    this.camera.near = 0.08;
+    this.camera.updateProjectionMatrix();
+    this.resetSpawn(this.v);
+    this.active = true;
+    this._lastTime = performance.now();
+    this.keys.clear();
+    this._drag = null;
+
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
+    this.domElement.addEventListener('pointerdown', this._onPointerDown);
+    this.domElement.addEventListener('pointermove', this._onPointerMove);
+    this.domElement.addEventListener('pointerup', this._onPointerUp);
+    this.domElement.addEventListener('pointercancel', this._onPointerUp);
+    this.domElement.addEventListener('wheel', this._onWheel, { passive: false });
+    if (this.onStateChange) this.onStateChange(true);
+  }
+
+  exit({ restoreControlsEnabled = null } = {}) {
+    if (!this.active) return;
+    this.active = false;
+    this.keys.clear();
+    this._drag = null;
+
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
+    window.removeEventListener('blur', this._onBlur);
+    this.domElement.removeEventListener('pointerdown', this._onPointerDown);
+    this.domElement.removeEventListener('pointermove', this._onPointerMove);
+    this.domElement.removeEventListener('pointerup', this._onPointerUp);
+    this.domElement.removeEventListener('pointercancel', this._onPointerUp);
+    this.domElement.removeEventListener('wheel', this._onWheel);
+
+    if (this.savedOrbit) {
+      this.camera.fov = this.savedOrbit.fov;
+      this.camera.near = this.savedOrbit.near;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(this.savedOrbit.pos);
+      this.controls.target.copy(this.savedOrbit.target);
+      this.controls.enabled = restoreControlsEnabled !== null ? restoreControlsEnabled : this.savedOrbit.controlsEnabled;
+      this.controls.update();
+      this.savedOrbit = null;
+    }
+    if (this.onStateChange) this.onStateChange(false);
+  }
+
+  tick() {
+    if (!this.active) return false;
+    const now = performance.now();
+    const dt = Math.min(0.05, Math.max(0.001, (now - this._lastTime) / 1000));
+    this._lastTime = now;
+
+    const k = this.keys;
+    let fwd = 0, strafe = 0, vert = 0;
+    if (k.has('KeyW') || k.has('ArrowUp')) fwd += 1;
+    if (k.has('KeyS') || k.has('ArrowDown')) fwd -= 1;
+    if (k.has('KeyD') || k.has('ArrowRight')) strafe += 1;
+    if (k.has('KeyA') || k.has('ArrowLeft')) strafe -= 1;
+    if (k.has('Space') || k.has('KeyE')) vert += 1;
+    if (k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyQ') || k.has('KeyC')) vert -= 1;
+
+    if (fwd || strafe || vert) {
+      const lenH = Math.hypot(fwd, strafe) || 1;
+      const fn = fwd / lenH, sn = strafe / lenH;
+      const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
+      const vx = (-sinY * fn + cosY * sn) * this.speed * dt;
+      const vz = (-cosY * fn - sinY * sn) * this.speed * dt;
+      const vy = vert * (this.speed * 0.72) * dt;
+      this.camera.position.x += vx;
+      this.camera.position.z += vz;
+      this.camera.position.y = Math.max(0.5, this.camera.position.y + vy);
+    }
+    this._applyLook();
+    return true;
+  }
+}
 
 // "Color by shape" palette: each kind of piece gets its own clearly different color.
 export const SHAPE_COLORS = {
@@ -203,7 +364,7 @@ export function disposeBlockGroup(group) {
 
 // 3D preview of the voxelized result, in block units (1 unit = 1 block).
 export class BlockView {
-  constructor(domElement) {
+  constructor(domElement, { onWalkChange = null } = {}) {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
     this.camera.position.set(30, 30, 30);
@@ -212,6 +373,13 @@ export class BlockView {
     this.controls.minDistance = 2;
     this.controls.maxDistance = 1200;
     this.controls.enabled = false;
+    this.onWalkChange = onWalkChange;
+    this.walk = new FirstPersonWalk(this.camera, this.controls, domElement, {
+      onStateChange: (on) => {
+        if (on) { this._focusAnim = null; this.clearPick(); }
+        if (this.onWalkChange) this.onWalkChange(on);
+      },
+    });
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -233,11 +401,17 @@ export class BlockView {
     this.scene.add(this.hoverBox);
   }
 
+  get isWalking() { return this.walk.active; }
+  enterWalk() { if (this.v) this.walk.enter(this.v); }
+  exitWalk(opts) { this.walk.exit(opts); }
+  toggleWalk() { if (this.walk.active) this.exitWalk(); else this.enterWalk(); }
+  resetWalkSpawn() { if (this.walk.active) this.walk.resetSpawn(this.v); }
+
   setColorMode(m) { this.colorMode = m; this.rebuild(); }
 
   // ndc: THREE.Vector2 in [-1, 1]. Returns { label, x, y, z } or null.
   pick(ndc) {
-    if (!this.group) return null;
+    if (!this.group || this.walk.active) return null;
     this.ray.setFromCamera(ndc, this.camera);
     const pickable = this.group.children.filter((c) => !c.userData.ghost);
     const hit = this.ray.intersectObjects(pickable, false)[0];
@@ -252,7 +426,7 @@ export class BlockView {
   clearPick() { this.hoverBox.visible = false; }
 
   focusOnCell(cell, { animate = true } = {}) {
-    if (!cell || !this.v) return;
+    if (!cell || !this.v || this.walk.active) return;
     const { W, D } = this.v;
     const endTarget = new THREE.Vector3(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
     const offset = this.camera.position.clone().sub(this.controls.target);
@@ -286,6 +460,7 @@ export class BlockView {
 
   setVoxels(v, refit) {
     this.v = v;
+    this.walk.v = v;
     this.maxLayer = v.H - 1;
     if (this.grid) { this.scene.remove(this.grid); this.grid.geometry.dispose(); }
     const size = Math.max(v.W, v.D) + 8;
@@ -294,13 +469,14 @@ export class BlockView {
     this.grid.position.set(((v.W + size) % 2) * 0.5, -0.001, ((v.D + size) % 2) * 0.5);
     this.scene.add(this.grid);
     this.rebuild();
-    if (refit) this.frame();
+    if (refit && !this.walk.active) this.frame();
   }
 
   setLayer(y) { this.maxLayer = y; this.rebuild(); }
 
   frame() {
     if (!this.v) return;
+    if (this.walk.active) { this.walk.resetSpawn(this.v); return; }
     this._focusAnim = null;
     const { W, H, D } = this.v;
     const r = Math.max(W, H, D);
@@ -330,15 +506,20 @@ export class BlockView {
   }
 
   resize(w, h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
-  update() { this._tickFocus(); this.controls.update(); }
+  update() {
+    if (this.walk.active) { this.walk.tick(); return; }
+    this._tickFocus();
+    this.controls.update();
+  }
 }
 
 // Dedicated elevated 3D ground-up build-up viewer for the 3 · Layers Building Manual.
 export class Manual3DView {
-  constructor(canvas, { onHoverCell = null, onFocusCell = null } = {}) {
+  constructor(canvas, { onHoverCell = null, onFocusCell = null, onWalkChange = null } = {}) {
     this.canvas = canvas;
     this.onHoverCell = onHoverCell;
     this.onFocusCell = onFocusCell;
+    this.onWalkChange = onWalkChange;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 
@@ -349,6 +530,16 @@ export class Manual3DView {
     this.controls.enableDamping = true;
     this.controls.minDistance = 2;
     this.controls.maxDistance = 1200;
+    this.walk = new FirstPersonWalk(this.camera, this.controls, canvas, {
+      onStateChange: (on) => {
+        if (on) {
+          this._focusAnim = null;
+          this.hoverBox.visible = false;
+          if (this.onHoverCell) this.onHoverCell(null, null);
+        }
+        if (this.onWalkChange) this.onWalkChange(on);
+      },
+    });
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x48566a, 1.55));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -382,7 +573,7 @@ export class Manual3DView {
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
 
     canvas.addEventListener('pointermove', (e) => {
-      if (e.buttons || !this.v || !this.group) return;
+      if (this.walk.active || e.buttons || !this.v || !this.group) return;
       const r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return;
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -390,7 +581,7 @@ export class Manual3DView {
       if (this.onHoverCell) this.onHoverCell(hit, e);
     });
     canvas.addEventListener('dblclick', (e) => {
-      if (!this.v || !this.group) return;
+      if (this.walk.active || !this.v || !this.group) return;
       const r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return;
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -405,6 +596,12 @@ export class Manual3DView {
       if (this.onHoverCell) this.onHoverCell(null, null);
     });
   }
+
+  get isWalking() { return this.walk.active; }
+  enterWalk() { if (this.v) this.walk.enter(this.v); }
+  exitWalk(opts) { this.walk.exit(opts); }
+  toggleWalk() { if (this.walk.active) this.exitWalk(); else this.enterWalk(); }
+  resetWalkSpawn() { if (this.walk.active) this.walk.resetSpawn(this.v); }
 
   applyTheme(light) {
     this.scene.background = new THREE.Color(light ? 0xe7edf3 : 0x15181e);
@@ -422,7 +619,9 @@ export class Manual3DView {
 
   setVoxels(v, refit = true) {
     this.v = v;
+    this.walk.v = v;
     if (!v) {
+      if (this.walk.active) this.walk.exit();
       this.hasFramed = false;
       this._focusAnim = null;
       disposeBlockGroup(this.group);
@@ -432,7 +631,7 @@ export class Manual3DView {
     }
     this._rebuildGrid();
     this.rebuild();
-    if (refit || !this.hasFramed) this.setCameraPreset(this.preset, this.stepOpts.focusBox, { preserveView: false });
+    if (!this.walk.active && (refit || !this.hasFramed)) this.setCameraPreset(this.preset, this.stepOpts.focusBox, { preserveView: false });
   }
 
   setStep(opts) {
@@ -441,7 +640,7 @@ export class Manual3DView {
   }
 
   focusOnCell(cell, { animate = true } = {}) {
-    if (!cell || !this.v) return;
+    if (!cell || !this.v || this.walk.active) return;
     const { W, D } = this.v;
     const endTarget = new THREE.Vector3(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
     const offset = this.camera.position.clone().sub(this.controls.target);
@@ -477,6 +676,7 @@ export class Manual3DView {
   setCameraPreset(preset = 'se', focusBox = this.stepOpts.focusBox, { preserveView = false } = {}) {
     this.preset = preset;
     if (!this.v) return;
+    if (this.walk.active) this.walk.exit();
     this._focusAnim = null;
     if (preserveView && this.hasFramed) {
       const t = this.controls.target;
@@ -579,8 +779,12 @@ export class Manual3DView {
     const tick = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(tick);
-      this._tickFocus();
-      this.controls.update();
+      if (this.walk.active) {
+        this.walk.tick();
+      } else {
+        this._tickFocus();
+        this.controls.update();
+      }
       this.renderer.render(this.scene, this.camera);
     };
     tick();
