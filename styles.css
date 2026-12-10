@@ -890,10 +890,11 @@ details.sub > summary:hover { color: var(--text); }
 .mat-row.gathered .mat-row-top b { text-decoration: line-through; }
 .mat-chk { flex: none; margin: 0; cursor: pointer; }
 .mat-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.mat-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.mat-row-top { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .mat-row-top b {
   font-size: 12.5px; font-weight: 600; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1; min-width: 0;
 }
 .mat-qty {
   font-size: 12px; font-weight: 700; color: var(--accent);
@@ -979,6 +980,12 @@ details.sub > summary:hover { color: var(--text); }
 #mat-search:focus { outline: none; border-color: var(--accent); }
 .mat-hide-chk { margin: 0; font-size: 12.5px; white-space: nowrap; }
 
+.mat-filters-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 14px; flex-wrap: wrap;
+}
+.mat-filters-row[hidden] { display: none; }
+
 .mat-cats { display: flex; gap: 6px; flex-wrap: wrap; }
 .mat-cat-btn {
   display: inline-flex; align-items: center; gap: 6px;
@@ -994,6 +1001,15 @@ details.sub > summary:hover { color: var(--text); }
 }
 .mat-cat-btn.active small {
   background: rgba(0, 0, 0, 0.18); color: var(--accent-ink);
+}
+
+.mat-forms {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+}
+.mat-forms[hidden] { display: none; }
+.mat-forms-lbl {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--muted); margin-right: 2px;
 }
 
 .mat-grid {
@@ -1028,6 +1044,9 @@ details.sub > summary:hover { color: var(--text); }
 .mat-card-name b {
   font-size: 14px; font-weight: 700; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mat-card-tags {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
 }
 .mat-cat-tag {
   font-size: 10px; padding: 1px 7px; border-radius: 999px; flex: none;
@@ -1523,6 +1542,101 @@ dialog.lit-dialog::backdrop {
 .manual-shulker-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 24%, var(--panel-2));
   border-color: var(--accent);
+}
+
+/* Multi-row wrapping palette in Layers -> Entire Section so slabs/stairs/walls are never clipped off-screen */
+.manual-step-palette.scope-section {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  overflow-y: auto;
+  max-height: 98px;
+  align-content: flex-start;
+  padding: 2px 0;
+}
+
+/* Block form filter pills (All, Full, Slabs, Stairs, Walls & Fences, Details) */
+.manual-pal-forms {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.manual-pal-forms[hidden] { display: none; }
+
+.pal-form-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  white-space: nowrap;
+}
+.pal-form-btn:hover {
+  border-color: var(--accent);
+}
+.pal-form-btn small {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pal-form-btn.active {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel-2));
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.pal-form-btn.active small {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Color-coded form badges for non-full blocks (Slab, Stairs, Wall, Fence, Detail) */
+.pal-form-tag {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  line-height: 1.25;
+  flex: none;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.pal-form-tag.form-slab {
+  color: #38bdf8;
+  border-color: color-mix(in srgb, #38bdf8 50%, var(--border));
+  background: color-mix(in srgb, #38bdf8 13%, var(--panel-2));
+}
+.pal-form-tag.form-stair {
+  color: #f59e0b;
+  border-color: color-mix(in srgb, #f59e0b 52%, var(--border));
+  background: color-mix(in srgb, #f59e0b 14%, var(--panel-2));
+}
+.pal-form-tag.form-wall {
+  color: #a78bfa;
+  border-color: color-mix(in srgb, #a78bfa 50%, var(--border));
+  background: color-mix(in srgb, #a78bfa 13%, var(--panel-2));
+}
+.pal-form-tag.form-fence {
+  color: #fb923c;
+  border-color: color-mix(in srgb, #fb923c 50%, var(--border));
+  background: color-mix(in srgb, #fb923c 13%, var(--panel-2));
+}
+.pal-form-tag.form-detail {
+  color: #34d399;
+  border-color: color-mix(in srgb, #34d399 48%, var(--border));
+  background: color-mix(in srgb, #34d399 13%, var(--panel-2));
 }
 
 /* Section palette chips in Layers footer */

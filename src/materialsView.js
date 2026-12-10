@@ -15,6 +15,8 @@ import {
   computeSurvivalPrep,
   mcIconHTML,
   blockTextureInfo,
+  blockForm,
+  blockFormLabel,
   formatStacks,
   formatShulkers,
 } from './materials.js';
@@ -28,6 +30,24 @@ function escHtml(s) {
 
 function plural(n, singular, pluralWord = `${singular}s`) {
   return `${n.toLocaleString()} ${n === 1 ? singular : pluralWord}`;
+}
+
+function formatFormBreakdown(forms) {
+  if (!forms) return '';
+  const ft = forms.types || forms;
+  const parts = [];
+  if (ft.full) parts.push(`${ft.full} full`);
+  if (ft.slab) parts.push(`${ft.slab} slab${ft.slab === 1 ? '' : 's'}`);
+  if (ft.stair) parts.push(`${ft.stair} stair${ft.stair === 1 ? '' : 's'}`);
+  const wf = (ft.wall || 0) + (ft.fence || 0);
+  if (wf) parts.push(`${wf} wall/fence`);
+  if (ft.detail) parts.push(`${ft.detail} detail${ft.detail === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+
+function formTagHtml(form) {
+  if (!form || form === 'full') return '';
+  return `<em class="pal-form-tag form-${form}">${blockFormLabel(form)}</em>`;
 }
 
 export class MaterialsView {
@@ -48,18 +68,19 @@ export class MaterialsView {
     this.onOpenTab = onOpenTab;
     this.onJumpToSection = onJumpToSection;
 
-    this.mode = 'survival';          // 'survival' | 'placed' | 'packer' | 'sections'
-    this.sidebarMode = 'survival';   // 'survival' | 'placed'
+    this.mode = 'placed';            // 'placed' | 'survival' | 'packer' | 'sections'
+    this.sidebarMode = 'placed';     // 'placed' | 'survival'
     this.useStonecutter = true;
     this.selectedPartIndex = null;   // null = All Sections, or 1-based partIndex
     this.category = 'all';
+    this.formFilter = 'all';         // 'all' | 'full' | 'slab' | 'stair' | 'wall' | 'detail'
     this.query = '';
     this.hideGathered = false;
 
     // Shulker / Chest Packer options
     this.packerContainer = 'shulker';     // 'shulker' | 'double_chest' | 'chest'
     this.packerStrategy = 'per-section';  // 'per-section' | 'combined'
-    this.packerItemMode = 'survival';     // 'survival' | 'placed'
+    this.packerItemMode = 'placed';       // 'placed' | 'survival'
 
     this.data = null;
     this.sections = [];
@@ -68,9 +89,15 @@ export class MaterialsView {
     this._bindUI();
   }
 
+  _matchesFormFilter(form) {
+    if (this.formFilter === 'all') return true;
+    if (this.formFilter === 'wall') return form === 'wall' || form === 'fence';
+    return form === this.formFilter;
+  }
+
   _loadPrefs() {
     try {
-      const m = localStorage.getItem('shape-layers:matMode');
+      const m = localStorage.getItem('shape-layers:matModeV2');
       if (m === 'survival' || m === 'placed' || m === 'packer' || m === 'sections') {
         this.mode = m;
         if (m === 'survival' || m === 'placed') this.sidebarMode = m;
@@ -81,18 +108,18 @@ export class MaterialsView {
       if (pc === 'shulker' || pc === 'double_chest' || pc === 'chest') this.packerContainer = pc;
       const ps = localStorage.getItem('shape-layers:packerStrategy');
       if (ps === 'per-section' || ps === 'combined') this.packerStrategy = ps;
-      const pi = localStorage.getItem('shape-layers:packerItemMode');
+      const pi = localStorage.getItem('shape-layers:packerItemModeV2');
       if (pi === 'survival' || pi === 'placed') this.packerItemMode = pi;
     } catch { /* ignore */ }
   }
 
   _savePrefs() {
     try {
-      localStorage.setItem('shape-layers:matMode', this.mode);
+      localStorage.setItem('shape-layers:matModeV2', this.mode);
       localStorage.setItem('shape-layers:stonecutter', this.useStonecutter ? '1' : '0');
       localStorage.setItem('shape-layers:packerContainer', this.packerContainer);
       localStorage.setItem('shape-layers:packerStrategy', this.packerStrategy);
-      localStorage.setItem('shape-layers:packerItemMode', this.packerItemMode);
+      localStorage.setItem('shape-layers:packerItemModeV2', this.packerItemMode);
     } catch { /* ignore */ }
   }
 
@@ -350,10 +377,11 @@ export class MaterialsView {
         `</small>
         <div class="mat-prog-bar"><span style="width:${list.length ? Math.round((doneCount / list.length) * 100) : 0}%"></span></div>`;
     } else {
+      const formSummary = formatFormBreakdown(d.totals.forms);
       statsEl.innerHTML = `
         ${secTag}
         <b>${placed.toLocaleString()}</b> placed blocks
-        <small>${plural(shulkersPlaced, 'shulker')} (${slotsPlaced} slots) · ${d.totals.uniquePlaced} unique block types</small>
+        <small>${plural(shulkersPlaced, 'shulker')} (${slotsPlaced} slots) · ${d.totals.uniquePlaced} unique${formSummary ? ` (${formSummary})` : ''}</small>
         <div class="mat-prog-bar"><span style="width:${list.length ? Math.round((doneCount / list.length) * 100) : 0}%"></span></div>`;
     }
 
@@ -364,6 +392,7 @@ export class MaterialsView {
       li.className = 'mat-row' + (checked ? ' gathered' : '');
 
       const countVal = m === 'survival' ? item.totalRaw : item.count;
+      const form = m === 'placed' ? (item.form || blockForm(item.id)) : 'full';
       let subHtml = `<small>${item.stacksText}`;
       if (m === 'survival') {
         const crafted = item.usedFor.filter((u) => u.id !== item.id || u.method !== 'Placed directly');
@@ -379,7 +408,7 @@ export class MaterialsView {
         <input type="checkbox" class="mat-chk" ${checked ? 'checked' : ''} title="Mark as gathered" />
         ${mcIconHTML(item, 24)}
         <div class="mat-row-body">
-          <div class="mat-row-top"><b>${escHtml(item.name)}</b><span class="mat-qty">${countVal.toLocaleString()}</span></div>
+          <div class="mat-row-top"><b>${escHtml(item.name)}</b>${formTagHtml(form)}<span class="mat-qty">${countVal.toLocaleString()}</span></div>
           ${subHtml}
         </div>`;
 
@@ -399,7 +428,9 @@ export class MaterialsView {
     if (!view) return;
     const grid = $('mat-tab-grid');
     const kpi = $('mat-tab-kpis');
+    const filtersRow = $('mat-filters-row');
     const catsEl = $('mat-tab-cats');
+    const formsEl = $('mat-tab-forms');
     const scHint = $('mat-sc-hint');
     const secBar = $('mat-sections-bar');
     const prepBar = $('mat-prep-bar');
@@ -409,6 +440,8 @@ export class MaterialsView {
     if (!whole || !whole.totals.placed) {
       kpi.innerHTML = '';
       if (catsEl) catsEl.innerHTML = '';
+      if (formsEl) { formsEl.innerHTML = ''; formsEl.hidden = true; }
+      if (filtersRow) filtersRow.hidden = true;
       if (secBar) { secBar.innerHTML = ''; secBar.hidden = true; }
       if (prepBar) { prepBar.innerHTML = ''; prepBar.hidden = true; }
       if (scHint) scHint.textContent = '';
@@ -422,11 +455,7 @@ export class MaterialsView {
 
     const activeSec = this._activeSection();
     const d = activeSec ? activeSec.materials : whole;
-    const {
-      placed, rawBlocks, stonecutterSavings, uniquePlaced, uniqueRaw,
-      slotsPlaced, slotsSurvival, shulkersPlaced, shulkersSurvival,
-      doubleChestsPlaced, doubleChestsSurvival,
-    } = d.totals;
+    const { stonecutterSavings } = d.totals;
 
     // 2. Stonecutter badge
     if (scHint) {
@@ -449,14 +478,19 @@ export class MaterialsView {
 
     // 5. Mode-specific content
     if (this.mode === 'packer') {
+      if (filtersRow) filtersRow.hidden = true;
       if (catsEl) { catsEl.innerHTML = ''; catsEl.hidden = true; }
+      if (formsEl) { formsEl.innerHTML = ''; formsEl.hidden = true; }
       this._renderPackerView(grid);
     } else if (this.mode === 'sections') {
+      if (filtersRow) filtersRow.hidden = true;
       if (catsEl) { catsEl.innerHTML = ''; catsEl.hidden = true; }
+      if (formsEl) { formsEl.innerHTML = ''; formsEl.hidden = true; }
       this._renderSectionsOverview(grid);
     } else {
+      if (filtersRow) filtersRow.hidden = false;
       if (catsEl) catsEl.hidden = false;
-      this._renderItemCardsView(grid, catsEl, d);
+      this._renderItemCardsView(grid, catsEl, formsEl, d);
     }
   }
 
@@ -475,12 +509,15 @@ export class MaterialsView {
     lbl.textContent = 'Section:';
     secBar.appendChild(lbl);
 
+    const useRaw = this.mode === 'survival' || (this.mode === 'packer' && this.packerItemMode === 'survival');
+
     const allBtn = document.createElement('button');
     allBtn.type = 'button';
     allBtn.className = 'ms-pill' + (this.selectedPartIndex === null ? ' active' : '');
     const wt = this.data.totals;
-    allBtn.innerHTML = `<span>All Sections</span><small>${wt.uniquePlaced} types · ${wt.shulkersSurvival} shulk</small>`;
-    allBtn.title = `Whole build across all ${this.sections.length} sections (${wt.placed.toLocaleString()} placed blocks)`;
+    const allSh = useRaw ? wt.shulkersSurvival : wt.shulkersPlaced;
+    allBtn.innerHTML = `<span>All Sections</span><small>${wt.uniquePlaced} types · ${allSh} shulk</small>`;
+    allBtn.title = `Whole build across all ${this.sections.length} sections (${wt.placed.toLocaleString()} placed blocks, ${wt.uniquePlaced} unique incl. slabs/stairs/walls)`;
     allBtn.onclick = () => this.setSelectedSection(null);
     secBar.appendChild(allBtn);
 
@@ -490,10 +527,11 @@ export class MaterialsView {
       const isSel = this.selectedPartIndex === sec.partIndex;
       btn.className = 'ms-pill' + (isSel ? ' active' : '');
       const t = sec.materials.totals;
-      const sh = this.mode === 'placed' ? t.shulkersPlaced : t.shulkersSurvival;
+      const sh = useRaw ? t.shulkersSurvival : t.shulkersPlaced;
       const yTxt = sec.yMin === sec.yMax ? `y${sec.yMin + 1}` : `y${sec.yMin + 1}–${sec.yMax + 1}`;
+      const formTxt = formatFormBreakdown(t.forms);
       btn.innerHTML = `<i class="pc-dye" style="background:${sec.dye.hex}"></i><span>${escHtml(sec.name)}</span><small>${t.uniquePlaced} types · ${sh} shulk</small>`;
-      btn.title = `${sec.name} (${yTxt}): ${t.placed.toLocaleString()} placed blocks, ${t.uniquePlaced} unique types, ${t.rawBlocks.toLocaleString()} raw items (${plural(sh, 'shulker')}).`;
+      btn.title = `${sec.name} (${yTxt}): ${t.placed.toLocaleString()} placed blocks, ${t.uniquePlaced} unique (${formTxt || 'blocks'}), ${plural(sh, 'shulker')}.`;
       btn.onclick = () => this.setSelectedSection(sec.partIndex);
       secBar.appendChild(btn);
     }
@@ -502,7 +540,7 @@ export class MaterialsView {
   _renderKPIs(kpi, activeSec, d) {
     const gathered = this.getGathered();
     const t = d.totals;
-    const isPlaced = this.mode === 'placed' || (this.mode === 'packer' && this.packerItemMode === 'placed');
+    const isPlaced = this.mode === 'placed' || this.mode === 'sections' || (this.mode === 'packer' && this.packerItemMode === 'placed');
     const primaryCount = isPlaced ? t.placed : t.rawBlocks;
     const primarySlots = isPlaced ? t.slotsPlaced : t.slotsSurvival;
     const primaryShulkers = isPlaced ? t.shulkersPlaced : t.shulkersSurvival;
@@ -512,6 +550,7 @@ export class MaterialsView {
     const dimsTxt = activeSec
       ? `y${activeSec.yMin + 1}–${activeSec.yMax + 1} (${activeSec.activeLayers} active layers)`
       : (dims ? `${dims[0]} × ${dims[1]} × ${dims[2]} build` : '');
+    const formTxt = formatFormBreakdown(t.forms);
 
     // 4th KPI adapts cleanly to the active tab mode
     let kpi4Html = '';
@@ -534,7 +573,7 @@ export class MaterialsView {
           <small>${plan.utilizationPct}% slot fill across ${plan.totalSlots} stacks</small>
         </div>`;
     } else {
-      const checkMode = this.mode === 'placed' ? 'placed' : 'survival';
+      const checkMode = this.mode === 'survival' ? 'survival' : 'placed';
       const allItems = checkMode === 'survival' ? d.survivalItems : d.placedItems;
       const doneItems = allItems.filter((it) => gathered.has(this._checkKey(it, checkMode))).length;
       const pct = allItems.length ? Math.round((doneItems / allItems.length) * 100) : 0;
@@ -545,6 +584,10 @@ export class MaterialsView {
           <div class="mat-prog-bar lg"><span style="width:${pct}%"></span></div>
         </div>`;
     }
+
+    const uniqueSub = isPlaced
+      ? (formTxt ? `${formTxt} · ${t.uniqueRaw} raw` : `${t.uniqueRaw} raw resource types in Survival`)
+      : `Crafts into ${t.uniquePlaced} placed${formTxt ? ` (${formTxt})` : ''}`;
 
     kpi.innerHTML = `
       <div class="mat-kpi">
@@ -558,9 +601,9 @@ export class MaterialsView {
         <small>or ${plural(primaryDoubleChests, 'Double Chest')} · ${primarySlots} real slots (${formatShulkers(primaryCount)} vol.)</small>
       </div>
       <div class="mat-kpi">
-        <span class="mk-lbl">Unique Block Types</span>
+        <span class="mk-lbl">${isPlaced ? 'Unique Placed Blocks' : 'Unique Raw Resources'}</span>
         <b class="mk-val">${isPlaced ? t.uniquePlaced : t.uniqueRaw}</b>
-        <small>${isPlaced ? `${t.uniqueRaw} raw resource types in Survival` : `Crafts into ${t.uniquePlaced} placed block types (${t.placed.toLocaleString()} pcs)`}</small>
+        <small>${uniqueSub}</small>
       </div>
       ${kpi4Html}`;
   }
@@ -619,7 +662,7 @@ export class MaterialsView {
       </div>`;
   }
 
-  _renderItemCardsView(grid, catsEl, d) {
+  _renderItemCardsView(grid, catsEl, formsEl, d) {
     grid.className = 'mat-grid';
     const gathered = this.getGathered();
     const allItems = this.mode === 'survival' ? d.survivalItems : d.placedItems;
@@ -643,12 +686,56 @@ export class MaterialsView {
       }
     }
 
+    // Block Form filter pills (Full, Slabs, Stairs, Walls & Fences, Details) in Placed Blocks mode
+    if (formsEl) {
+      if (this.mode !== 'placed') {
+        formsEl.hidden = true;
+        formsEl.innerHTML = '';
+      } else {
+        const ft = (d.totals.forms && d.totals.forms.types) || { full: 0, slab: 0, stair: 0, wall: 0, fence: 0, detail: 0 };
+        const defs = [
+          ['all', 'All Forms', allItems.length],
+          ['full', 'Full', ft.full || 0],
+          ['slab', 'Slabs', ft.slab || 0],
+          ['stair', 'Stairs', ft.stair || 0],
+          ['wall', 'Walls & Fences', (ft.wall || 0) + (ft.fence || 0)],
+          ['detail', 'Details', ft.detail || 0],
+        ].filter(([key, , count]) => key === 'all' || count > 0);
+        if (defs.length <= 2) {
+          this.formFilter = 'all';
+          formsEl.hidden = true;
+          formsEl.innerHTML = '';
+        } else {
+          if (!defs.some(([k]) => k === this.formFilter)) this.formFilter = 'all';
+          formsEl.hidden = false;
+          formsEl.innerHTML = '';
+          const lbl = document.createElement('span');
+          lbl.className = 'mat-forms-lbl';
+          lbl.textContent = 'Form:';
+          formsEl.appendChild(lbl);
+          for (const [key, label, count] of defs) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pal-form-btn' + (this.formFilter === key ? ' active' : '');
+            b.innerHTML = `${escHtml(label)} <small>${count}</small>`;
+            b.onclick = () => { this.formFilter = key; this.renderTab(); };
+            formsEl.appendChild(b);
+          }
+        }
+      }
+    }
+
     // Filter items
     const filtered = allItems.filter((it) => {
       if (this.category !== 'all' && it.category !== this.category) return false;
+      if (this.mode === 'placed') {
+        const form = it.form || blockForm(it.id);
+        if (!this._matchesFormFilter(form)) return false;
+      }
       if (this.hideGathered && gathered.has(this._checkKey(it))) return false;
       if (this.query) {
-        const inName = it.name.toLowerCase().includes(this.query) || it.id.toLowerCase().includes(this.query);
+        const formLbl = this.mode === 'placed' ? blockFormLabel(it.form || blockForm(it.id)).toLowerCase() : '';
+        const inName = it.name.toLowerCase().includes(this.query) || it.id.toLowerCase().includes(this.query) || formLbl.includes(this.query);
         const inUses = this.mode === 'survival' && it.usedFor.some((u) => u.label.toLowerCase().includes(this.query));
         if (!inName && !inUses) return false;
       }
@@ -709,12 +796,16 @@ export class MaterialsView {
           <div class="mc-recipes">${usesHtml}</div>`;
       } else {
         const slots = Math.ceil(item.count / 64);
+        const form = item.form || blockForm(item.id);
         card.innerHTML = `
           <div class="mat-card-head">
             <label class="mat-card-chk" title="Mark as gathered"><input type="checkbox" ${checked ? 'checked' : ''} /></label>
             ${mcIconHTML(item, 44)}
             <div class="mat-card-title">
-              <div class="mat-card-name"><b>${escHtml(item.name)}</b><span class="mat-cat-tag">${escHtml(item.category)}</span></div>
+              <div class="mat-card-name">
+                <b>${escHtml(item.name)}</b>
+                <span class="mat-card-tags">${formTagHtml(form)}<span class="mat-cat-tag">${escHtml(item.category)}</span></span>
+              </div>
               <div class="mat-card-nums">
                 <span class="mat-big">${item.count.toLocaleString()}</span>
                 <span class="mat-stacks">${item.stacksText}</span>
@@ -753,6 +844,7 @@ export class MaterialsView {
 
     const gathered = this.getGathered();
     const contWord = this.packerContainer === 'double_chest' ? 'Double Chest' : this.packerContainer === 'chest' ? 'Chest' : 'Shulker Box';
+    const showForms = this.packerItemMode === 'placed';
     let shownBoxes = 0;
 
     for (const group of plan.groups) {
@@ -807,19 +899,25 @@ export class MaterialsView {
         const slotsHtml = Array.from({ length: box.capacity }, (_, idx) => {
           const s = box.slots[idx];
           if (!s) return `<div class="mc-slot empty" title="Empty slot (${idx + 1}/${box.capacity})"></div>`;
-          return `<div class="mc-slot filled" title="Slot ${idx + 1}/${box.capacity}: ${escHtml(s.name)} ×${s.qty}">
+          const sForm = showForms ? (s.form || blockForm(s.id)) : 'full';
+          const sFormTip = sForm !== 'full' ? ` [${blockFormLabel(sForm)}]` : '';
+          return `<div class="mc-slot filled" title="Slot ${idx + 1}/${box.capacity}: ${escHtml(s.name)}${sFormTip} ×${s.qty}">
             ${mcIconHTML(s, 26)}
             <span class="mc-slot-qty">${s.qty}</span>
           </div>`;
         }).join('');
 
         // Compact unique-item breakdown inside this exact box
-        const contentsHtml = box.itemTotals.map((it) => `
-          <span class="sh-item" title="${escHtml(it.name)}: ${it.qty.toLocaleString()} (${formatStacks(it.qty)}) across ${plural(it.slots, 'slot')}">
-            ${mcIconHTML(it, 15)}
-            <span>${escHtml(it.name)}</span>
-            <b>×${it.qty.toLocaleString()}</b>
-          </span>`).join('');
+        const contentsHtml = box.itemTotals.map((it) => {
+          const itForm = showForms ? (it.form || blockForm(it.id)) : 'full';
+          return `
+            <span class="sh-item" title="${escHtml(it.name)}: ${it.qty.toLocaleString()} (${formatStacks(it.qty)}) across ${plural(it.slots, 'slot')}">
+              ${mcIconHTML(it, 15)}
+              <span>${escHtml(it.name)}</span>
+              ${formTagHtml(itForm)}
+              <b>×${it.qty.toLocaleString()}</b>
+            </span>`;
+        }).join('');
 
         boxEl.innerHTML = `
           <div class="sh-head">
@@ -886,19 +984,24 @@ export class MaterialsView {
       const t = sec.materials.totals;
       const pct = Math.max(1, Math.round((t.placed / Math.max(1, totalBuildPlaced)) * 100));
       const yTxt = sec.yMin === sec.yMax ? `Layer ${sec.yMin + 1}` : `Layers ${sec.yMin + 1}–${sec.yMax + 1} (${sec.activeLayers} active)`;
+      const formTxt = formatFormBreakdown(t.forms);
 
       const card = document.createElement('article');
       card.className = 'sec-overview-card';
       card.style.setProperty('--shulk-hex', sec.dye.hex);
 
-      // Show ALL unique blocks used across all levels of this subsection!
-      const uniqueBlocksHtml = sec.materials.placedItems.map((it) => `
-        <span class="sec-blk-chip" title="${escHtml(it.name)}: ${it.count.toLocaleString()} placed (${formatStacks(it.count)})">
-          ${mcIconHTML(it, 16)}
-          <span>${escHtml(it.name)}</span>
-          <b>×${it.count.toLocaleString()}</b>
-          ${it.count >= 64 ? `<small>${formatStacks(it.count)}</small>` : ''}
-        </span>`).join('');
+      // Show ALL unique blocks (full, slabs, stairs, walls, fences, details) used across all levels of this subsection!
+      const uniqueBlocksHtml = sec.materials.placedItems.map((it) => {
+        const form = it.form || blockForm(it.id);
+        return `
+          <span class="sec-blk-chip" title="${escHtml(it.name)} (${blockFormLabel(form)}): ${it.count.toLocaleString()} placed (${formatStacks(it.count)})">
+            ${mcIconHTML(it, 16)}
+            <span>${escHtml(it.name)}</span>
+            ${formTagHtml(form)}
+            <b>×${it.count.toLocaleString()}</b>
+            ${it.count >= 64 ? `<small>${formatStacks(it.count)}</small>` : ''}
+          </span>`;
+      }).join('');
 
       card.innerHTML = `
         <div class="soc-head">
@@ -916,17 +1019,19 @@ export class MaterialsView {
           <div><span>Placed blocks</span><b>${t.placed.toLocaleString()}</b></div>
           <div><span>Unique types</span><b>${t.uniquePlaced}</b></div>
           <div><span>Raw Survival</span><b>${t.rawBlocks.toLocaleString()}</b></div>
-          <div><span>Shulker boxes</span><b>${t.shulkersSurvival} <small>(${t.slotsSurvival} slots)</small></b></div>
+          <div><span>Shulker boxes</span><b>${t.shulkersPlaced} <small>(${t.slotsPlaced} slots)</small></b></div>
         </div>
-        <div class="soc-blocks-label">All ${t.uniquePlaced} unique blocks across all levels of ${escHtml(sec.name)}:</div>
+        <div class="soc-blocks-label">All ${t.uniquePlaced} unique blocks across all levels of ${escHtml(sec.name)}${formTxt ? ` (${formTxt})` : ''}:</div>
         <div class="soc-blocks">${uniqueBlocksHtml}</div>
         <div class="soc-actions">
-          <button type="button" class="primary soc-pack">🧰 Pack ${t.shulkersSurvival} Shulker${t.shulkersSurvival === 1 ? '' : 's'}</button>
-          <button type="button" class="soc-gather">⛏ Gather List</button>
-          ${this.onJumpToSection ? '<button type="button" class="soc-layers">🧱 Build in Layers</button>' : ''}
+          <button type="button" class="primary soc-pack">🧰 Pack ${t.shulkersPlaced} Shulker${t.shulkersPlaced === 1 ? '' : 's'}</button>
+          <button type="button" class="soc-placed">🧱 Placed List</button>
+          <button type="button" class="soc-gather">⛏ Raw Gather</button>
+          ${this.onJumpToSection ? '<button type="button" class="soc-layers">📐 Build in Layers</button>' : ''}
         </div>`;
 
       card.querySelector('.soc-pack').onclick = () => this.focusSection(sec.partIndex, { mode: 'packer' });
+      card.querySelector('.soc-placed').onclick = () => this.focusSection(sec.partIndex, { mode: 'placed' });
       card.querySelector('.soc-gather').onclick = () => this.focusSection(sec.partIndex, { mode: 'survival' });
       const layersBtn = card.querySelector('.soc-layers');
       if (layersBtn) layersBtn.onclick = () => this.onJumpToSection(sec.partIndex);
@@ -965,7 +1070,7 @@ export class MaterialsView {
       const list = activeSec ? [activeSec] : this.sections;
       for (const sec of list) {
         const t = sec.materials.totals;
-        lines.push(`\n## ${sec.orderIndex}. ${sec.name} (y${sec.yMin + 1}–${sec.yMax + 1} · ${t.placed} blocks · ${t.uniquePlaced} unique · ${t.shulkersSurvival} shulkers)`);
+        lines.push(`\n## ${sec.orderIndex}. ${sec.name} (y${sec.yMin + 1}–${sec.yMax + 1} · ${t.placed} blocks · ${t.uniquePlaced} unique · ${t.shulkersPlaced} shulkers)`);
         for (const it of sec.materials.placedItems) {
           lines.push(`- ${it.name}: ${it.count} (${it.stacksText})`);
         }
@@ -1007,7 +1112,8 @@ export class MaterialsView {
     const dims = this.getDims();
     const secSlug = activeSec ? `-${activeSec.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}` : '';
     const base = (dims ? `shape-layers-${dims.join('x')}` : 'shape-layers') + secSlug;
-    if (this.mode === 'placed') {
+    const usePlaced = this.mode === 'placed' || this.mode === 'sections' || (this.mode === 'packer' && this.packerItemMode === 'placed');
+    if (usePlaced) {
       download(`${base}-materials.csv`, materialList(summary), 'text/csv');
     } else {
       download(`${base}-survival-materials.csv`, survivalMaterialList(matData, this.useStonecutter), 'text/csv');

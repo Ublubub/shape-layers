@@ -315,6 +315,53 @@ export function blockCategory(rawId) {
   return 'Stone & Masonry';
 }
 
+export function blockForm(rawId) {
+  const name = cleanBlockId(rawId).split(':')[1] || '';
+  if (name.endsWith('_stairs')) return 'stair';
+  if (name.endsWith('_slab')) return 'slab';
+  if (name.endsWith('_wall')) return 'wall';
+  if (name.endsWith('_fence') || name.endsWith('_fence_gate')) return 'fence';
+  if (
+    name.endsWith('_pane') || name.endsWith('_trapdoor') || name.endsWith('_door') ||
+    name.endsWith('_carpet') || name.endsWith('_banner') || name.endsWith('_button') ||
+    name.endsWith('_pressure_plate') || name === 'iron_bars' || name === 'chain' ||
+    name === 'iron_chain' || name === 'lantern' || name === 'soul_lantern' ||
+    name === 'torch' || name === 'soul_torch' || name === 'wall_torch' || name === 'soul_wall_torch' ||
+    name === 'bell' || name === 'end_rod' || name === 'lightning_rod'
+  ) {
+    return 'detail';
+  }
+  return 'full';
+}
+
+export function blockFormLabel(form) {
+  switch (form) {
+    case 'stair': return 'Stairs';
+    case 'slab': return 'Slab';
+    case 'wall': return 'Wall';
+    case 'fence': return 'Fence';
+    case 'detail': return 'Detail';
+    default: return 'Full';
+  }
+}
+
+export function summarizeBlockForms(placedItems) {
+  const counts = { full: 0, slab: 0, stair: 0, wall: 0, fence: 0, detail: 0 };
+  const pieces = { full: 0, slab: 0, stair: 0, wall: 0, fence: 0, detail: 0 };
+  for (const it of placedItems || []) {
+    const f = it.form || blockForm(it.id);
+    if (counts[f] !== undefined) {
+      counts[f]++;
+      pieces[f] += (it.count || 0);
+    }
+  }
+  return {
+    types: counts,
+    pieces,
+    derivedTypes: counts.slab + counts.stair + counts.wall + counts.fence + counts.detail,
+  };
+}
+
 export function formatStacks(n) {
   if (n <= 0) return '0';
   const s = Math.floor(n / 64), r = n % 64;
@@ -340,7 +387,12 @@ export function supportsStonecutter(baseBlockName) {
 export function computeMaterials(summary, { useStonecutter = true } = {}) {
   if (!summary) {
     return {
-      totals: { placed: 0, rawBlocks: 0, stonecutterSavings: 0, uniquePlaced: 0, uniqueRaw: 0 },
+      totals: {
+        placed: 0, rawBlocks: 0, stonecutterSavings: 0, uniquePlaced: 0, uniqueRaw: 0,
+        slotsPlaced: 0, slotsSurvival: 0, shulkersPlaced: 0, shulkersSurvival: 0,
+        doubleChestsPlaced: 0, doubleChestsSurvival: 0,
+        forms: summarizeBlockForms([]),
+      },
       placedItems: [],
       survivalItems: [],
     };
@@ -358,8 +410,8 @@ export function computeMaterials(summary, { useStonecutter = true } = {}) {
     const b = BLOCKS[i];
     if (!b) return;
     if (m.full) addPlaced(b.full, m.full);
-    if (m.slab) addPlaced(b.slab, m.slab);
-    if (m.stair && b.stairs) addPlaced(b.stairs, m.stair);
+    if (m.slab) addPlaced(b.slab || b.full, m.slab);
+    if (m.stair) addPlaced(b.stairs || b.slab || b.full, m.stair);
   });
   for (const [id, n] of summary.perCustom || []) addPlaced(id, n);
 
@@ -370,6 +422,7 @@ export function computeMaterials(summary, { useStonecutter = true } = {}) {
         id,
         name: prettyBlockName(id),
         category: blockCategory(id),
+        form: blockForm(id),
         count,
         stacksText: formatStacks(count),
         shape: tex.shape,
@@ -707,6 +760,7 @@ export function computeMaterials(summary, { useStonecutter = true } = {}) {
       shulkersSurvival: Math.ceil(slotsSurvival / 27),
       doubleChestsPlaced: Math.ceil(slotsPlaced / 54),
       doubleChestsSurvival: Math.ceil(slotsSurvival / 54),
+      forms: summarizeBlockForms(placedItems),
     },
     placedItems,
     survivalItems,
@@ -860,6 +914,7 @@ export function packContainers(items, {
       id: it.id,
       name: it.name,
       category: it.category || blockCategory(it.id),
+      form: it.form || blockForm(it.id),
       qty: mode === 'survival' ? (it.totalRaw || 0) : (it.count || 0),
       url: it.url,
       shape: it.shape,
@@ -882,7 +937,7 @@ export function packContainers(items, {
     let rem = e.qty;
     while (rem > 0) {
       const take = Math.min(64, rem);
-      allStacks.push({ id: e.id, name: e.name, category: e.category, qty: take, url: e.url, shape: e.shape, color: e.color });
+      allStacks.push({ id: e.id, name: e.name, category: e.category, form: e.form, qty: take, url: e.url, shape: e.shape, color: e.color });
       rem -= take;
     }
   }
@@ -903,7 +958,7 @@ export function packContainers(items, {
       catCounts.set(s.category, (catCounts.get(s.category) || 0) + 1);
       let rec = itemMap.get(s.id);
       if (!rec) {
-        rec = { id: s.id, name: s.name, category: s.category, qty: 0, slots: 0, url: s.url, shape: s.shape, color: s.color };
+        rec = { id: s.id, name: s.name, category: s.category, form: s.form, qty: 0, slots: 0, url: s.url, shape: s.shape, color: s.color };
         itemMap.set(s.id, rec);
       }
       rec.qty += s.qty;

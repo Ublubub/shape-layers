@@ -4,6 +4,9 @@ import { BLOCKS, blockIndex, FULL, BOTTOM, STAIR, CUSTOM } from '../src/blocks.j
 import {
   blockTextureInfo,
   block3DTextureSpec,
+  blockForm,
+  blockFormLabel,
+  summarizeBlockForms,
   computeMaterials,
   computeSectionMaterials,
   packContainers,
@@ -424,4 +427,55 @@ test('computeSurvivalPrep calculates Furnace fuel, Silk Touch alerts, Scaffoldin
   assert.ok(prep.workstations.includes('Furnace'));
 });
 
+test('blockForm & summarizeBlockForms classify slabs, stairs, walls, fences, and details through placed materials and Shulker packing', () => {
+  assert.equal(blockForm('minecraft:deepslate_bricks'), 'full');
+  assert.equal(blockForm('minecraft:deepslate_brick_slab[type=top]'), 'slab');
+  assert.equal(blockForm('minecraft:deepslate_brick_stairs[facing=east,half=top]'), 'stair');
+  assert.equal(blockForm('minecraft:tuff_brick_wall'), 'wall');
+  assert.equal(blockForm('minecraft:dark_oak_fence'), 'fence');
+  assert.equal(blockForm('minecraft:spruce_fence_gate[open=true]'), 'fence');
+  assert.equal(blockForm('minecraft:purple_stained_glass_pane'), 'detail');
+  assert.equal(blockForm('minecraft:iron_bars'), 'detail');
+  assert.equal(blockForm('minecraft:spruce_trapdoor'), 'detail');
+  assert.equal(blockForm('minecraft:chain[axis=y]'), 'detail');
+  assert.equal(blockForm('minecraft:soul_lantern[hanging=true]'), 'detail');
 
+  assert.equal(blockFormLabel('slab'), 'Slab');
+  assert.equal(blockFormLabel('stair'), 'Stairs');
+  assert.equal(blockFormLabel('wall'), 'Wall');
+  assert.equal(blockFormLabel('fence'), 'Fence');
+  assert.equal(blockFormLabel('detail'), 'Detail');
+
+  const sum = makeSummary({
+    perMatMap: {
+      deepslate_bricks: { full: 40, slab: 12, stair: 18 },
+    },
+    perCustom: [
+      ['minecraft:tuff_brick_wall', 14],
+      ['minecraft:dark_oak_fence', 8],
+      ['minecraft:iron_bars', 6],
+      ['minecraft:lantern', 4],
+    ],
+  });
+
+  const mat = computeMaterials(sum, { useStonecutter: true });
+  assert.equal(mat.totals.uniquePlaced, 7);
+  assert.deepEqual(mat.totals.forms, {
+    types: { full: 1, slab: 1, stair: 1, wall: 1, fence: 1, detail: 2 },
+    pieces: { full: 40, slab: 12, stair: 18, wall: 14, fence: 8, detail: 10 },
+    derivedTypes: 6,
+  });
+  assert.deepEqual(summarizeBlockForms(mat.placedItems), mat.totals.forms);
+
+  // Placed-mode Shulker packing keeps every slab, stair, wall, fence, and detail as distinct items with form preserved
+  const plan = packContainers(mat.placedItems, { container: 'shulker', mode: 'placed', label: 'Gothic Framing' });
+  assert.equal(plan.totalContainers, 1);
+  const packedForms = new Map(plan.containers[0].itemTotals.map((it) => [it.id, it.form]));
+  assert.equal(packedForms.get('minecraft:deepslate_bricks'), 'full');
+  assert.equal(packedForms.get('minecraft:deepslate_brick_slab'), 'slab');
+  assert.equal(packedForms.get('minecraft:deepslate_brick_stairs'), 'stair');
+  assert.equal(packedForms.get('minecraft:tuff_brick_wall'), 'wall');
+  assert.equal(packedForms.get('minecraft:dark_oak_fence'), 'fence');
+  assert.equal(packedForms.get('minecraft:iron_bars'), 'detail');
+  assert.equal(packedForms.get('minecraft:lantern'), 'detail');
+});

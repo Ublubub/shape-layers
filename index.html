@@ -224,10 +224,11 @@
           <div class="manual-pal-bar" id="manual-pal-bar">
             <div class="seg manual-pal-scope" id="manual-pal-scope" role="tablist" aria-label="Material palette scope">
               <button type="button" data-pscope="step" class="active" title="Show only blocks placed on this layer / step">This Layer</button>
-              <button type="button" data-pscope="section" title="Show ALL unique blocks &amp; total quantities across every layer of this section">Entire Section</button>
+              <button type="button" data-pscope="section" title="Show ALL unique blocks (including slabs, stairs, walls &amp; details) across every layer of this section">Entire Section</button>
             </div>
+            <div class="manual-pal-forms" id="manual-pal-forms" hidden></div>
             <span class="manual-pal-meta" id="manual-pal-meta"></span>
-            <button type="button" id="manual-open-shulkers" class="manual-shulker-btn" title="Open Shulker Box &amp; Chest Packer pre-filtered to this section">🧰 Prep Shulkers</button>
+            <button type="button" id="manual-open-shulkers" class="manual-shulker-btn" title="Open Shulker Box &amp; Chest Packer pre-filtered to this section (including slabs, stairs &amp; walls)">🧰 Prep Shulkers</button>
           </div>
           <div class="manual-step-palette" id="manual-step-palette" title="Click any block to spotlight only that block type on this step"></div>
         </div>
@@ -332,8 +333,8 @@
           <summary><h2>Materials</h2></summary>
           <div class="sb-mat-bar">
             <div class="seg sb-mat-mode" id="sb-mat-mode" role="tablist" aria-label="Materials mode">
-              <button type="button" data-mmode="survival" class="active" title="Raw blocks &amp; items to gather in Survival (with crafting conversions)">⛏ Survival</button>
-              <button type="button" data-mmode="placed" title="Exact blocks, stairs, slabs &amp; details placed in the build">Placed</button>
+              <button type="button" data-mmode="placed" class="active" title="Every unique placed block: full blocks, slabs, stairs, walls, fences, panes &amp; details">🧱 Blocks</button>
+              <button type="button" data-mmode="survival" title="Raw base resources to mine/chop in Survival (with crafting conversions for slabs/stairs/walls)">⛏ Raw</button>
             </div>
             <button type="button" id="btn-expand-materials" class="sb-mat-expand" title="Open full-screen Materials &amp; Survival checklist (4 / M)">⤢ Full</button>
           </div>
@@ -433,10 +434,10 @@
 
       <div class="mat-controls">
         <div class="seg mat-mode-seg" id="mat-tab-mode" role="tablist" aria-label="Materials view mode">
-          <button type="button" data-mmode="survival" class="active">⛏ Survival Gathering</button>
-          <button type="button" data-mmode="placed">🧱 Placed Blocks</button>
-          <button type="button" data-mmode="packer">🧰 Shulker Packer</button>
-          <button type="button" data-mmode="sections">📊 By Section</button>
+          <button type="button" data-mmode="placed" class="active" title="Every unique block placed in the build: full blocks, slabs, stairs, walls, fences, panes &amp; details">🧱 Placed Blocks</button>
+          <button type="button" data-mmode="survival" title="Raw resources to mine &amp; chop in Survival, with Stonecutter &amp; Crafting Table math">⛏ Raw Gathering</button>
+          <button type="button" data-mmode="packer" title="Pack exact 27-slot Shulker Boxes &amp; 54-slot Double Chests">🧰 Shulker Packer</button>
+          <button type="button" data-mmode="sections" title="Compare all subsections side-by-side with every unique block across all layers">📊 By Section</button>
         </div>
 
         <label class="mat-sc-pill" id="mat-tab-sc-wrap" title="Stonecutter crafts 1 stone block → 1 stair or 1 wall (instead of 6 → 4 on a Crafting Table)">
@@ -446,7 +447,7 @@
         </label>
 
         <div class="mat-filter-right" id="mat-filter-right">
-          <input type="search" id="mat-search" placeholder="Search blocks or recipes…" />
+          <input type="search" id="mat-search" placeholder="Search blocks, slabs, stairs, walls…" />
           <label class="chk mat-hide-chk"><input type="checkbox" id="mat-hide-gathered" /> Hide done</label>
         </div>
       </div>
@@ -470,13 +471,16 @@
         <div class="mp-group">
           <span class="mp-lbl">Pack Items</span>
           <div class="seg" id="mat-packer-items">
-            <button type="button" data-pitems="survival" class="active" title="Pack raw Survival gathering materials (craft stairs/slabs on-site)">Raw Survival</button>
-            <button type="button" data-pitems="placed" title="Pack pre-crafted placed blocks, stairs, slabs &amp; details">Pre-Crafted Placed</button>
+            <button type="button" data-pitems="placed" class="active" title="Pack exact pre-crafted blocks: full blocks, slabs, stairs, walls, fences, panes &amp; details">🧱 Pre-Crafted Blocks</button>
+            <button type="button" data-pitems="survival" title="Pack raw base resources only (craft stairs, slabs &amp; walls on-site with a Stonecutter)">⛏ Raw Materials</button>
           </div>
         </div>
       </div>
 
-      <div class="mat-cats" id="mat-tab-cats"></div>
+      <div class="mat-filters-row" id="mat-filters-row">
+        <div class="mat-cats" id="mat-tab-cats"></div>
+        <div class="mat-forms" id="mat-tab-forms" hidden></div>
+      </div>
 
       <div class="mat-grid" id="mat-tab-grid"></div>
     </div>

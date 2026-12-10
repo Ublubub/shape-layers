@@ -9,7 +9,7 @@ import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
 import { computePartStats, buildManualSteps } from './manual.js';
-import { blockTextureInfo, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
+import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,6 +37,7 @@ export class ManualView {
     this.groupIdentical = true;
     this.showCounts = true;
     this.paletteScope = 'step'; // 'step' | 'section'
+    this.paletteForm = 'all';   // 'all' | 'full' | 'slab' | 'stair' | 'wall_fence' | 'detail'
     this.highlightKey = null;
     this.cameraPreset = 'se';
     this.colorMode = 'material';
@@ -522,12 +523,19 @@ export class ManualView {
     });
   }
 
+  _matchesFormFilter(form) {
+    if (this.paletteForm === 'all') return true;
+    if (this.paletteForm === 'wall_fence') return form === 'wall' || form === 'fence';
+    return form === this.paletteForm;
+  }
+
   _renderFooter() {
     const st = this.currentStep;
     const total = this.stepPlan.steps.length;
     const titleEl = $('manual-step-title');
     const subEl = $('manual-step-sub');
     const palEl = $('manual-step-palette');
+    const formsEl = $('manual-pal-forms');
     const metaEl = $('manual-pal-meta');
     const shulkerBtn = $('manual-open-shulkers');
     const builtBtn = $('manual-step-built');
@@ -556,7 +564,8 @@ export class ManualView {
       if (titleEl) titleEl.textContent = 'No blocks in this view';
       if (subEl) subEl.textContent = '';
       if (metaEl) metaEl.textContent = '';
-      if (palEl) palEl.innerHTML = '';
+      if (formsEl) { formsEl.innerHTML = ''; formsEl.hidden = true; }
+      if (palEl) { palEl.classList.remove('scope-section'); palEl.innerHTML = ''; }
       if (builtBtn) builtBtn.disabled = true;
       return;
     }
@@ -576,14 +585,56 @@ export class ManualView {
       builtBtn.textContent = done ? '✓ Step built' : 'Mark built';
     }
 
+    const isSectionScope = this.paletteScope === 'section' && scopeMats && scopeMats.placedItems.length > 0;
+
+    // Render compact Block Form filter pills in Entire Section mode so slabs, stairs, walls & details are 1 click away
+    if (formsEl) {
+      if (isSectionScope) {
+        const ft = scopeMats.totals.forms.types;
+        const wfCount = ft.wall + ft.fence;
+        const defs = [
+          { key: 'all', label: 'All', count: scopeMats.totals.uniquePlaced },
+          { key: 'full', label: 'Full', count: ft.full },
+          { key: 'slab', label: 'Slabs', count: ft.slab },
+          { key: 'stair', label: 'Stairs', count: ft.stair },
+          { key: 'wall_fence', label: 'Walls/Fences', count: wfCount },
+          { key: 'detail', label: 'Details', count: ft.detail },
+        ].filter((d) => d.key === 'all' || d.count > 0);
+        if (!defs.some((d) => d.key === this.paletteForm)) this.paletteForm = 'all';
+        formsEl.hidden = defs.length <= 2;
+        formsEl.innerHTML = '';
+        if (!formsEl.hidden) {
+          for (const d of defs) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'pal-form-btn' + (this.paletteForm === d.key ? ' active' : '');
+            btn.innerHTML = `${d.label} <small>${d.count}</small>`;
+            btn.onclick = () => { this.paletteForm = d.key; this._renderFooter(); };
+            formsEl.appendChild(btn);
+          }
+        }
+      } else {
+        formsEl.hidden = true;
+        formsEl.innerHTML = '';
+      }
+    }
+
     if (metaEl) {
-      if (this.paletteScope === 'section' && scopeMats && scopeMats.totals.placed) {
+      if (isSectionScope) {
         const t = scopeMats.totals;
+        const ft = t.forms.types;
         const ySpan = activeSec
           ? ` (y${activeSec.yMin + 1}–${activeSec.yMax + 1})`
           : (this.v ? ` (${this.v.H} layers)` : '');
         const dyeDot = activeSec ? `<i class="pc-dye" style="background:${activeSec.dye.hex}"></i>` : '';
-        metaEl.innerHTML = `${dyeDot}<b>${escHtml(scopeName)}</b>${ySpan}: <b>${t.uniquePlaced}</b> unique blocks · <b>${t.placed.toLocaleString()}</b> total · <b>${t.shulkersPlaced}</b> shulker${t.shulkersPlaced === 1 ? '' : 's'} (${t.slotsPlaced} slots)`;
+        const parts = [];
+        if (ft.full) parts.push(`${ft.full} full`);
+        if (ft.slab) parts.push(`${ft.slab} slab${ft.slab === 1 ? '' : 's'}`);
+        if (ft.stair) parts.push(`${ft.stair} stair${ft.stair === 1 ? '' : 's'}`);
+        if (ft.wall + ft.fence) parts.push(`${ft.wall + ft.fence} wall/fence`);
+        if (ft.detail) parts.push(`${ft.detail} detail${ft.detail === 1 ? '' : 's'}`);
+        const breakdown = parts.length > 1 ? ` (${parts.join(' · ')})` : '';
+        metaEl.innerHTML = `${dyeDot}<b>${escHtml(scopeName)}</b>${ySpan}: <b>${t.uniquePlaced}</b> unique${breakdown} · <b>${t.placed.toLocaleString()}</b> total · <b>${t.shulkersPlaced}</b> shulker${t.shulkersPlaced === 1 ? '' : 's'}`;
       } else {
         const secHint = (scopeMats && scopeMats.totals.placed)
           ? ` · ${escHtml(scopeName)} total: ${scopeMats.totals.uniquePlaced} unique (${scopeMats.totals.placed.toLocaleString()} blocks)`
@@ -593,6 +644,7 @@ export class ManualView {
     }
 
     if (palEl) {
+      palEl.classList.toggle('scope-section', isSectionScope);
       palEl.innerHTML = '';
       if (this.highlightKey) {
         const clr = document.createElement('button');
@@ -604,26 +656,37 @@ export class ManualView {
         palEl.appendChild(clr);
       }
 
-      if (this.paletteScope === 'section' && scopeMats && scopeMats.placedItems.length) {
+      if (isSectionScope) {
         const stepByBlockId = new Map();
         for (const sp of st.palette) {
-          if (sp.blockId) stepByBlockId.set(cleanBlockId(sp.blockId), sp);
+          if (!sp.blockId) continue;
+          const cid = cleanBlockId(sp.blockId);
+          const prev = stepByBlockId.get(cid);
+          if (!prev) {
+            stepByBlockId.set(cid, { key: sp.key, count: sp.count, keys: [sp.key] });
+          } else {
+            prev.count += sp.count;
+            prev.keys.push(sp.key);
+          }
         }
         for (const item of scopeMats.placedItems) {
+          const form = item.form || blockForm(item.id);
+          if (!this._matchesFormFilter(form)) continue;
           const onStep = stepByBlockId.get(item.id) || null;
           const b = document.createElement('button');
           b.type = 'button';
-          const isSpot = onStep && this.highlightKey === onStep.key;
+          const isSpot = onStep && onStep.keys.includes(this.highlightKey);
           b.className = 'pal-chip pal-section-chip' + (isSpot ? ' active' : '') + (onStep ? ' on-layer' : ' off-layer');
           const icon = mcIconHTML(item, 16);
+          const formTag = form !== 'full' ? `<em class="pal-form-tag form-${form}">${blockFormLabel(form)}</em>` : '';
           const stacksSub = item.count >= 64 ? `<small class="pal-stacks">${formatStacks(item.count)}</small>` : '';
           const hereBadge = onStep ? `<small class="pal-here" title="${onStep.count} on this layer">●${onStep.count}</small>` : '';
-          b.innerHTML = `${icon}<span>${escHtml(item.name)}</span><b>×${item.count.toLocaleString()}</b>${stacksSub}${hereBadge}`;
+          b.innerHTML = `${icon}<span>${escHtml(item.name)}</span>${formTag}<b>×${item.count.toLocaleString()}</b>${stacksSub}${hereBadge}`;
           if (onStep) {
-            b.title = `${item.name}: ${item.count.toLocaleString()} total in ${scopeName} (${formatStacks(item.count)}). ${onStep.count} on this layer — click to spotlight.`;
+            b.title = `${item.name} (${blockFormLabel(form)}): ${item.count.toLocaleString()} total in ${scopeName} (${formatStacks(item.count)}). ${onStep.count} on this layer — click to spotlight.`;
             b.onclick = () => this.toggleHighlight(onStep.key);
           } else {
-            b.title = `${item.name}: ${item.count.toLocaleString()} total in ${scopeName} (${formatStacks(item.count)}). Used on other layers of ${scopeName}.`;
+            b.title = `${item.name} (${blockFormLabel(form)}): ${item.count.toLocaleString()} total in ${scopeName} (${formatStacks(item.count)}). Used on other layers of ${scopeName}.`;
             b.disabled = true;
           }
           palEl.appendChild(b);
@@ -634,7 +697,9 @@ export class ManualView {
           b.type = 'button';
           b.className = 'pal-chip' + (this.highlightKey === item.key ? ' active' : '');
           const icon = mcIconHTML(blockTextureInfo(item.blockId || item.label), 16);
-          b.innerHTML = `${icon}<span>${escHtml(item.label)}</span><b>×${item.count}</b>`;
+          const form = blockForm(item.blockId || '');
+          const formTag = form !== 'full' ? `<em class="pal-form-tag form-${form}">${blockFormLabel(form)}</em>` : '';
+          b.innerHTML = `${icon}<span>${escHtml(item.label)}</span>${formTag}<b>×${item.count}</b>`;
           b.title = `Click to spotlight only ${item.label} on this step` + (st.count > 1 ? ` (${item.perLayer} per layer × ${st.count} layers)` : '');
           b.onclick = () => this.toggleHighlight(item.key);
           palEl.appendChild(b);
@@ -687,9 +752,11 @@ export class ManualView {
       const secBox = document.createElement('div');
       secBox.className = 'booklet-sec-mats';
       const dyeDot = activeSec ? `<i class="pc-dye" style="background:${activeSec.dye.hex}"></i>` : '';
-      const chipsHtml = scopeMats.placedItems.map((it) =>
-        `<span class="sc-part">${mcIconHTML(it, 16)}${escHtml(it.name)} <b>×${it.count.toLocaleString()}</b>${it.count >= 64 ? ` <small>(${formatStacks(it.count)})</small>` : ''}</span>`
-      ).join('');
+      const chipsHtml = scopeMats.placedItems.map((it) => {
+        const form = it.form || blockForm(it.id);
+        const fTag = form !== 'full' ? ` <em class="pal-form-tag form-${form}">${blockFormLabel(form)}</em>` : '';
+        return `<span class="sc-part">${mcIconHTML(it, 16)}${escHtml(it.name)}${fTag} <b>×${it.count.toLocaleString()}</b>${it.count >= 64 ? ` <small>(${formatStacks(it.count)})</small>` : ''}</span>`;
+      }).join('');
       secBox.innerHTML = `
         <div class="bsm-head">
           <span>${dyeDot}<b>All Unique Blocks Needed for ${escHtml(partName)}</b> <small>(${scopeMats.totals.uniquePlaced} types · ${scopeMats.totals.placed.toLocaleString()} total · ${scopeMats.totals.slotsPlaced} slots / ${scopeMats.totals.shulkersPlaced} shulker${scopeMats.totals.shulkersPlaced === 1 ? '' : 's'})</small></span>
