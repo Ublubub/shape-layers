@@ -130,7 +130,7 @@ export class ManualView {
     };
     $('manual-fit-btn').onclick = () => {
       this.layerView.fit(this.focusBox);
-      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox);
+      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox, { preserveView: false });
     };
     $('manual-print-btn').onclick = () => this.printManual();
 
@@ -288,8 +288,14 @@ export class ManualView {
     this._applyViewModeUI();
     this._sync3DLoop();
     requestAnimationFrame(() => {
-      if (m === 'split' || m === '2d') { this.layerView.resize(); this.layerView.fit(this.focusBox); }
-      if (m === 'split' || m === '3d') { this.view3d.resize(); this.view3d.setCameraPreset(this.cameraPreset, this.focusBox); }
+      if (m === 'split' || m === '2d') {
+        this.layerView.resize();
+        if (this.layerView.needsFit) this.layerView.fit(this.focusBox);
+      }
+      if (m === 'split' || m === '3d') {
+        this.view3d.resize();
+        if (!this.view3d.hasFramed) this.view3d.setCameraPreset(this.cameraPreset, this.focusBox, { preserveView: false });
+      }
       if (m === 'booklet') this._renderBooklet();
     });
   }
@@ -318,7 +324,7 @@ export class ManualView {
     this.highlightKey = null;
     this._rebuildSteps(this.layer);
     this._renderPartsBar();
-    this._refreshAll(true);
+    this._refreshAll(false);
   }
 
   selectPart(partIndex, { mode = null } = {}) {
@@ -332,13 +338,13 @@ export class ManualView {
     this.highlightKey = null;
     this._rebuildSteps(this.layer);
     this._renderPartsBar();
-    this._refreshAll(true);
+    this._refreshAll(false);
   }
 
   setCameraPreset(preset) {
     this.cameraPreset = preset;
     document.querySelectorAll('#manual-angles button').forEach((b) => b.classList.toggle('active', b.dataset.angle === preset));
-    this.view3d.setCameraPreset(preset, this.focusBox);
+    this.view3d.setCameraPreset(preset, this.focusBox, { preserveView: true });
     if (this.viewMode === 'booklet') this._renderBooklet();
   }
 
@@ -439,7 +445,7 @@ export class ManualView {
     this._refreshVisuals();
     if (refit) {
       this.layerView.fit(this.focusBox);
-      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox);
+      this.view3d.setCameraPreset(this.cameraPreset, this.focusBox, { preserveView: false });
     }
     this._renderFooter();
     if (this.viewMode === 'booklet') this._renderBooklet();

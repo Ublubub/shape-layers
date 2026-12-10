@@ -352,3 +352,28 @@ export function computeRunLengths(v, y, filter = null, { minLen = 3, maxLabels =
   }
   return picked;
 }
+
+// Unit-direction camera offset for 3D compass presets at an exact orbit distance.
+// Preserving `distance` lets compass buttons (NW/NE/SE/SW/Top) swing cleanly without losing zoom.
+export function presetCameraOffset(preset = 'se', distance = 20) {
+  const d = Math.max(0.001, Number.isFinite(distance) ? distance : 20);
+  let dx, dy, dz;
+  if (preset === 'top') {
+    // Nearly straight down from above (slight south tilt so north stays up)
+    dx = 0; dy = 1.45; dz = 0.08;
+  } else {
+    const dirs = {
+      se: [1, 1],
+      sw: [-1, 1],
+      nw: [-1, -1],
+      ne: [1, -1],
+    };
+    const [sx, sz] = dirs[preset] || dirs.se;
+    dx = sx * 0.78;
+    dy = 0.92;
+    dz = sz * 0.78;
+  }
+  const len = Math.hypot(dx, dy, dz);
+  return { x: (dx / len) * d, y: (dy / len) * d, z: (dz / len) * d };
+}
+

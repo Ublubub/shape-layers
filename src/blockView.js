@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
 import { stateColor, stateLabel, shapeFamily, parseState } from './blockstates.js';
-import { cellRole, cellBlockKey } from './manual.js';
+import { cellRole, cellBlockKey, presetCameraOffset } from './manual.js';
 import { fallbackTexture, getBlockMaterial } from './blockTextures.js';
 
 // "Color by shape" palette: each kind of piece gets its own clearly different color.
@@ -207,6 +207,8 @@ export class BlockView {
     this.camera.position.set(30, 30, 30);
     this.controls = new OrbitControls(this.camera, domElement);
     this.controls.enableDamping = true;
+    this.controls.minDistance = 2;
+    this.controls.maxDistance = 1200;
     this.controls.enabled = false;
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
@@ -306,6 +308,8 @@ export class Manual3DView {
     this.camera.position.set(28, 30, 28);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
+    this.controls.minDistance = 2;
+    this.controls.maxDistance = 1200;
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x48566a, 1.55));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -321,6 +325,7 @@ export class Manual3DView {
     this.stepFrame = null;
     this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null };
     this.preset = 'se';
+    this.hasFramed = false;
     this.running = false;
     this.raf = 0;
 
@@ -366,6 +371,7 @@ export class Manual3DView {
   setVoxels(v, refit = true) {
     this.v = v;
     if (!v) {
+      this.hasFramed = false;
       disposeBlockGroup(this.group);
       this.group = null;
       if (this.stepFrame) { this.scene.remove(this.stepFrame); this.stepFrame.geometry.dispose(); this.stepFrame = null; }
@@ -373,7 +379,7 @@ export class Manual3DView {
     }
     this._rebuildGrid();
     this.rebuild();
-    if (refit) this.setCameraPreset(this.preset);
+    if (refit || !this.hasFramed) this.setCameraPreset(this.preset, this.stepOpts.focusBox, { preserveView: false });
   }
 
   setStep(opts) {
@@ -381,9 +387,18 @@ export class Manual3DView {
     this.rebuild();
   }
 
-  setCameraPreset(preset = 'se', focusBox = this.stepOpts.focusBox) {
+  setCameraPreset(preset = 'se', focusBox = this.stepOpts.focusBox, { preserveView = false } = {}) {
     this.preset = preset;
     if (!this.v) return;
+    if (preserveView && this.hasFramed) {
+      const t = this.controls.target;
+      const curDist = this.camera.position.distanceTo(t);
+      const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, curDist));
+      const off = presetCameraOffset(preset, dist);
+      this.camera.position.set(t.x + off.x, t.y + off.y, t.z + off.z);
+      this.controls.update();
+      return;
+    }
     const { W, H, D } = this.v;
     const box = focusBox || { xMin: 0, xMax: W - 1, zMin: 0, zMax: D - 1, yMin: 0, yMax: H - 1 };
     const bw = Math.max(4, box.xMax - box.xMin + 1);
@@ -393,23 +408,12 @@ export class Manual3DView {
     const cz = (box.zMin + box.zMax + 1) / 2 - D / 2;
     const cy = Math.min(H * 0.6, Math.max(1, bh * 0.45));
     const span = Math.max(bw, bd, bh * 0.9);
-    const dist = Math.max(12, span * 1.35);
+    const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, Math.max(12, span * 1.35) * 1.44));
+    const off = presetCameraOffset(preset, dist);
 
     this.controls.target.set(cx, cy, cz);
-    if (preset === 'top') {
-      // Nearly straight down from above (slight south tilt so north stays up!)
-      this.camera.position.set(cx, cy + dist * 1.45, cz + 0.08 * dist);
-    } else {
-      // 4 elevated above-corner angles (looking down at ~38° so ground-up layers are super legible)
-      const dirs = {
-        se: [1, 1],
-        sw: [-1, 1],
-        nw: [-1, -1],
-        ne: [1, -1],
-      };
-      const [sx, sz] = dirs[preset] || dirs.se;
-      this.camera.position.set(cx + sx * dist * 0.78, cy + dist * 0.92, cz + sz * dist * 0.78);
-    }
+    this.camera.position.set(cx + off.x, cy + off.y, cz + off.z);
+    this.hasFramed = true;
     this.controls.update();
   }
 

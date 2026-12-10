@@ -13,6 +13,7 @@ import {
   findAdjacentStepIndex,
   findNearestStepIndex,
   computeRunLengths,
+  presetCameraOffset,
 } from '../src/manual.js';
 
 function invBox(cx, cy, cz, sx, sy, sz) {
@@ -231,4 +232,26 @@ test('findStepAtLayer, findAdjacentStepIndex, and findNearestStepIndex preserve 
   assert.equal(findNearestStepIndex(gapped, 6), 0);
   assert.equal(findNearestStepIndex(gapped, 8), 1);
 });
+
+test('presetCameraOffset preserves exact zoom distance across all compass presets', () => {
+  const dist = 17.5;
+  for (const preset of ['se', 'sw', 'nw', 'ne', 'top']) {
+    const off = presetCameraOffset(preset, dist);
+    const actual = Math.hypot(off.x, off.y, off.z);
+    assert.ok(Math.abs(actual - dist) < 1e-9, `expected distance ${dist} for ${preset}, got ${actual}`);
+    assert.ok(off.y > 0, `expected camera above target for ${preset}`);
+  }
+  const se = presetCameraOffset('se', 10);
+  const sw = presetCameraOffset('sw', 10);
+  const nw = presetCameraOffset('nw', 10);
+  const ne = presetCameraOffset('ne', 10);
+  const top = presetCameraOffset('top', 10);
+  assert.ok(se.x > 0 && se.z > 0);
+  assert.ok(sw.x < 0 && sw.z > 0);
+  assert.ok(nw.x < 0 && nw.z < 0);
+  assert.ok(ne.x > 0 && ne.z < 0);
+  assert.equal(top.x, 0);
+  assert.ok(top.y > top.z && top.z > 0);
+});
+
 
