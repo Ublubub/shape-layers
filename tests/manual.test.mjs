@@ -9,6 +9,9 @@ import {
   computePartStats,
   layerBlockPalette,
   buildManualSteps,
+  findStepAtLayer,
+  findAdjacentStepIndex,
+  findNearestStepIndex,
   computeRunLengths,
 } from '../src/manual.js';
 
@@ -194,3 +197,38 @@ test('computeRunLengths finds straight exposed wall lengths on hollow layers', (
   assert.ok(runs.some((r) => r.axis === 'x' && r.len === 8), 'expected horizontal wall run of length 8');
   assert.ok(runs.some((r) => r.axis === 'z' && r.len === 8), 'expected vertical wall run of length 8');
 });
+
+test('findStepAtLayer, findAdjacentStepIndex, and findNearestStepIndex preserve current Y across part/mode switches', () => {
+  const v = makeMultiPartTower();
+  const whole = buildManualSteps(v, { filter: null, groupIdentical: true }).steps;
+  const walls = buildManualSteps(v, { filter: { mode: 'isolate', partIndex: 2, showContext: true }, groupIdentical: true }).steps;
+  const spire = buildManualSteps(v, { filter: { mode: 'isolate', partIndex: 3, showContext: true }, groupIdentical: true }).steps;
+
+  // Staying at y=5 (Layer 6): covered in Whole Build (step 2: y=3..7) and Walls (step 1: y=3..7), not in Spire (y=8..11)
+  assert.equal(findStepAtLayer(whole, 5), 2);
+  assert.equal(findStepAtLayer(walls, 5), 1);
+  assert.equal(findStepAtLayer(spire, 5), -1);
+
+  // Adjacent stepping from y=5 while isolating Spire (y=8..11): Prev disabled (-1), Next jumps to Spire step 0 (y=8)
+  assert.equal(findAdjacentStepIndex(spire, 5, -1), -1);
+  assert.equal(findAdjacentStepIndex(spire, 5, 1), 0);
+  assert.equal(findNearestStepIndex(spire, 5), 0);
+
+  // Staying at y=10 (Layer 11) while isolating Walls (y=2..7): Prev jumps down to last Wall step (y=3..7), Next disabled (-1)
+  assert.equal(findStepAtLayer(walls, 10), -1);
+  assert.equal(findAdjacentStepIndex(walls, 10, -1), walls.length - 1);
+  assert.equal(findAdjacentStepIndex(walls, 10, 1), -1);
+  assert.equal(findNearestStepIndex(walls, 10), walls.length - 1);
+
+  // Gap between two disjoint steps: y=6 between [2..4] and [9..10]
+  const gapped = [
+    { stepNum: 1, yStart: 2, yEnd: 4 },
+    { stepNum: 2, yStart: 9, yEnd: 10 },
+  ];
+  assert.equal(findStepAtLayer(gapped, 6), -1);
+  assert.equal(findAdjacentStepIndex(gapped, 6, -1), 0);
+  assert.equal(findAdjacentStepIndex(gapped, 6, 1), 1);
+  assert.equal(findNearestStepIndex(gapped, 6), 0);
+  assert.equal(findNearestStepIndex(gapped, 8), 1);
+});
+

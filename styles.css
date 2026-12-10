@@ -736,6 +736,16 @@ details.sub > summary:hover { color: var(--text); }
 .pal-chip b { color: var(--muted); font-weight: 600; }
 .pal-chip.active b { color: var(--text); }
 .pal-clear { color: var(--sel); border-color: var(--sel); font-weight: 600; }
+.pal-jump {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-2));
+  font-weight: 600;
+}
+.pal-jump:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel-2));
+}
 
 /* LEGO-style Step Booklet */
 .manual-booklet {

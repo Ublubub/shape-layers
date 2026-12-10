@@ -8,7 +8,7 @@ import { BLOCKS } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
-import { computePartStats, buildManualSteps } from './manual.js';
+import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex } from './manual.js';
 import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
@@ -71,7 +71,8 @@ export class ManualView {
 
   get currentStep() {
     if (!this.stepPlan.steps.length) return null;
-    return this.stepPlan.steps[Math.max(0, Math.min(this.stepPlan.steps.length - 1, this.stepIdx))];
+    if (this.stepIdx < 0 || this.stepIdx >= this.stepPlan.steps.length) return null;
+    return this.stepPlan.steps[this.stepIdx];
   }
 
   get focusBox() {
@@ -242,9 +243,10 @@ export class ManualView {
     }
     if (this.partStats.length <= 1 && this.partMode !== 'all') this.partMode = 'all';
 
+    this.layer = Math.max(0, Math.min(v.H - 1, this.layer));
     this.layerView.setVoxels(v);
     this.view3d.setVoxels(v, refit);
-    this._rebuildSteps(Math.min(this.layer, v.H - 1));
+    this._rebuildSteps(this.layer);
     this._renderPartsBar();
     this._refreshAll(refit);
     this.updateSliceUI();
@@ -253,16 +255,7 @@ export class ManualView {
   setLayer(y, { silent = false } = {}) {
     if (!this.v) return;
     this.layer = Math.max(0, Math.min(this.v.H - 1, y));
-    // Find the step covering `y` (or nearest step)
-    const steps = this.stepPlan.steps;
-    if (steps.length) {
-      let found = steps.findIndex((s) => this.layer >= s.yStart && this.layer <= s.yEnd);
-      if (found < 0) {
-        found = steps.findIndex((s) => s.yStart >= this.layer);
-        if (found < 0) found = steps.length - 1;
-      }
-      this.stepIdx = found;
-    }
+    this.stepIdx = findStepAtLayer(this.stepPlan.steps, this.layer);
     this._refreshVisuals();
     this._renderFooter();
     if (!silent && this.onLayerChange) this.onLayerChange(this.layer);
@@ -281,8 +274,10 @@ export class ManualView {
   }
 
   stepBy(delta) {
-    if (!this.stepPlan.steps.length) return;
-    this.setStepIndex(this.stepIdx + delta);
+    const steps = this.stepPlan.steps;
+    if (!steps.length) return;
+    const nextIdx = findAdjacentStepIndex(steps, this.layer, delta);
+    if (nextIdx >= 0) this.setStepIndex(nextIdx);
   }
 
   setViewMode(m) {
@@ -321,25 +316,23 @@ export class ManualView {
       this.partIndex = this.partStats[0].partIndex;
     }
     this.highlightKey = null;
-    this._rebuildSteps(0);
-    const st = this.currentStep;
-    if (st) this.layer = st.yStart;
+    this._rebuildSteps(this.layer);
     this._renderPartsBar();
     this._refreshAll(true);
-    if (st && this.onLayerChange) this.onLayerChange(this.layer);
   }
 
-  selectPart(partIndex) {
+  selectPart(partIndex, { mode = null } = {}) {
     this.stopPlay();
     this.partIndex = partIndex;
-    if (this.partMode === 'all') this.partMode = 'phase';
+    if (mode === 'all' || mode === 'phase' || mode === 'isolate') {
+      this.partMode = mode;
+    } else if (this.partMode === 'all') {
+      this.partMode = 'phase';
+    }
     this.highlightKey = null;
-    this._rebuildSteps(0);
-    const st = this.currentStep;
-    if (st) this.layer = st.yStart;
+    this._rebuildSteps(this.layer);
     this._renderPartsBar();
     this._refreshAll(true);
-    if (st && this.onLayerChange) this.onLayerChange(this.layer);
   }
 
   setCameraPreset(preset) {
@@ -414,12 +407,18 @@ export class ManualView {
 
   togglePlay() {
     if (this.playTimer) { this.stopPlay(); return; }
-    if (!this.stepPlan.steps.length) return;
-    if (this.stepIdx >= this.stepPlan.steps.length - 1) this.setStepIndex(0);
+    const steps = this.stepPlan.steps;
+    if (!steps.length) return;
+    if (this.stepIdx < 0) {
+      const next = findAdjacentStepIndex(steps, this.layer, 1);
+      this.setStepIndex(next >= 0 ? next : 0);
+    } else if (this.stepIdx >= steps.length - 1) {
+      this.setStepIndex(0);
+    }
     const btn = $('manual-play');
     if (btn) { btn.textContent = '⏸ Pause'; btn.classList.add('active'); }
     this.playTimer = setInterval(() => {
-      if (this.stepIdx >= this.stepPlan.steps.length - 1) { this.stopPlay(); return; }
+      if (this.stepIdx < 0 || this.stepIdx >= this.stepPlan.steps.length - 1) { this.stopPlay(); return; }
       this.setStepIndex(this.stepIdx + 1);
     }, 700);
   }
@@ -430,14 +429,10 @@ export class ManualView {
     if (btn) { btn.textContent = '▶ Play'; btn.classList.remove('active'); }
   }
 
-  _rebuildSteps(preferY = 0) {
+  _rebuildSteps(preferY = this.layer) {
     if (!this.v) return;
     this.stepPlan = buildManualSteps(this.v, { filter: this.filter, groupIdentical: this.groupIdentical });
-    const steps = this.stepPlan.steps;
-    if (!steps.length) { this.stepIdx = 0; return; }
-    let idx = steps.findIndex((s) => preferY >= s.yStart && preferY <= s.yEnd);
-    if (idx < 0) idx = steps.findIndex((s) => s.yStart >= preferY);
-    this.stepIdx = idx >= 0 ? idx : 0;
+    this.stepIdx = findStepAtLayer(this.stepPlan.steps, preferY);
   }
 
   _refreshAll(refit = false) {
@@ -473,11 +468,15 @@ export class ManualView {
       focusBox: this.focusBox,
     });
     const badge = $('manual-3d-badge');
-    if (badge && st) {
+    if (badge) {
       const partTxt = this.partMode !== 'all' && this.partStats.length > 1
         ? ` · ${(this.partStats.find((p) => p.partIndex === this.partIndex) || {}).name || ''}`
         : '';
-      badge.textContent = (st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (×${st.count})` : `Layer ${st.yStart + 1}`) + partTxt;
+      if (st) {
+        badge.textContent = (st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (×${st.count})` : `Layer ${st.yStart + 1}`) + partTxt;
+      } else {
+        badge.textContent = `Layer ${this.layer + 1}${partTxt} (no blocks on layer)`;
+      }
     }
   }
 
@@ -531,7 +530,8 @@ export class ManualView {
 
   _renderFooter() {
     const st = this.currentStep;
-    const total = this.stepPlan.steps.length;
+    const steps = this.stepPlan.steps;
+    const total = steps.length;
     const titleEl = $('manual-step-title');
     const subEl = $('manual-step-sub');
     const palEl = $('manual-step-palette');
@@ -542,8 +542,8 @@ export class ManualView {
     const prevBtn = $('manual-prev');
     const nextBtn = $('manual-next');
 
-    if (prevBtn) prevBtn.disabled = !total || this.stepIdx <= 0;
-    if (nextBtn) nextBtn.disabled = !total || this.stepIdx >= total - 1;
+    if (prevBtn) prevBtn.disabled = !total || findAdjacentStepIndex(steps, this.layer, -1) < 0;
+    if (nextBtn) nextBtn.disabled = !total || findAdjacentStepIndex(steps, this.layer, 1) < 0;
 
     const activeSec = this._activeSectionMat();
     const scopeName = activeSec ? activeSec.name : 'Whole Build';
@@ -560,7 +560,7 @@ export class ManualView {
       shulkerBtn.textContent = activeSec ? `🧰 Prep ${activeSec.name} Shulkers` : '🧰 Prep Shulkers';
     }
 
-    if (!st) {
+    if (!total) {
       if (titleEl) titleEl.textContent = 'No blocks in this view';
       if (subEl) subEl.textContent = '';
       if (metaEl) metaEl.textContent = '';
@@ -570,22 +570,35 @@ export class ManualView {
       return;
     }
 
-    const layerTxt = st.count > 1
-      ? `Layers ${st.yStart + 1}–${st.yEnd + 1} · Repeat ×${st.count} tall`
-      : `Layer ${st.yStart + 1} (y +${st.yStart})`;
-    if (titleEl) titleEl.textContent = `Step ${st.stepNum} / ${total}`;
-    if (subEl) {
-      subEl.textContent = `${layerTxt} · ${st.blocks.toLocaleString()} blocks` + (st.count > 1 ? ` (${st.perLayerBlocks}/layer)` : '');
-    }
-
-    if (builtBtn) {
-      const done = this._isStepBuilt(st);
-      builtBtn.disabled = false;
-      builtBtn.classList.toggle('done', done);
-      builtBtn.textContent = done ? '✓ Step built' : 'Mark built';
+    if (st) {
+      const layerTxt = st.count > 1
+        ? `Layers ${st.yStart + 1}–${st.yEnd + 1} · Repeat ×${st.count} tall`
+        : `Layer ${st.yStart + 1} (y +${st.yStart})`;
+      if (titleEl) titleEl.textContent = `Step ${st.stepNum} / ${total}`;
+      if (subEl) {
+        subEl.textContent = `${layerTxt} · ${st.blocks.toLocaleString()} blocks` + (st.count > 1 ? ` (${st.perLayerBlocks}/layer)` : '');
+      }
+      if (builtBtn) {
+        const done = this._isStepBuilt(st);
+        builtBtn.disabled = false;
+        builtBtn.classList.toggle('done', done);
+        builtBtn.textContent = done ? '✓ Step built' : 'Mark built';
+      }
+    } else {
+      const spanTxt = this.stepPlan.yMin === this.stepPlan.yMax
+        ? `Layer ${this.stepPlan.yMin + 1}`
+        : `Layers ${this.stepPlan.yMin + 1}–${this.stepPlan.yMax + 1}`;
+      if (titleEl) titleEl.textContent = `Layer ${this.layer + 1} (y +${this.layer})`;
+      if (subEl) subEl.textContent = `No ${scopeName} blocks on this layer · ${scopeName} spans ${spanTxt}`;
+      if (builtBtn) {
+        builtBtn.disabled = true;
+        builtBtn.classList.remove('done');
+        builtBtn.textContent = 'Mark built';
+      }
     }
 
     const isSectionScope = this.paletteScope === 'section' && scopeMats && scopeMats.placedItems.length > 0;
+    const stepPalette = st ? st.palette : [];
 
     // Render compact Block Form filter pills in Entire Section mode so slabs, stairs, walls & details are 1 click away
     if (formsEl) {
@@ -639,7 +652,7 @@ export class ManualView {
         const secHint = (scopeMats && scopeMats.totals.placed)
           ? ` · ${escHtml(scopeName)} total: ${scopeMats.totals.uniquePlaced} unique (${scopeMats.totals.placed.toLocaleString()} blocks)`
           : '';
-        metaEl.innerHTML = `<b>${st.palette.length}</b> block type${st.palette.length === 1 ? '' : 's'} on this step${secHint}`;
+        metaEl.innerHTML = `<b>${stepPalette.length}</b> block type${stepPalette.length === 1 ? '' : 's'} on Layer ${this.layer + 1}${secHint}`;
       }
     }
 
@@ -658,7 +671,7 @@ export class ManualView {
 
       if (isSectionScope) {
         const stepByBlockId = new Map();
-        for (const sp of st.palette) {
+        for (const sp of stepPalette) {
           if (!sp.blockId) continue;
           const cid = cleanBlockId(sp.blockId);
           const prev = stepByBlockId.get(cid);
@@ -691,8 +704,8 @@ export class ManualView {
           }
           palEl.appendChild(b);
         }
-      } else {
-        for (const item of st.palette) {
+      } else if (st) {
+        for (const item of stepPalette) {
           const b = document.createElement('button');
           b.type = 'button';
           b.className = 'pal-chip' + (this.highlightKey === item.key ? ' active' : '');
@@ -703,6 +716,19 @@ export class ManualView {
           b.title = `Click to spotlight only ${item.label} on this step` + (st.count > 1 ? ` (${item.perLayer} per layer × ${st.count} layers)` : '');
           b.onclick = () => this.toggleHighlight(item.key);
           palEl.appendChild(b);
+        }
+      } else {
+        const nearIdx = findNearestStepIndex(steps, this.layer);
+        if (nearIdx >= 0) {
+          const nearStep = steps[nearIdx];
+          const nearY = this.layer > nearStep.yEnd ? nearStep.yEnd : nearStep.yStart;
+          const jump = document.createElement('button');
+          jump.type = 'button';
+          jump.className = 'pal-chip pal-jump';
+          jump.textContent = `↳ Jump to ${scopeName} (Layer ${nearY + 1})`;
+          jump.title = `Stay on Layer ${this.layer + 1}, or click to jump to ${scopeName}'s nearest active layer (Layer ${nearY + 1})`;
+          jump.onclick = () => this.setLayer(nearY);
+          palEl.appendChild(jump);
         }
       }
     }

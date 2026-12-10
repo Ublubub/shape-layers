@@ -225,6 +225,48 @@ export function buildManualSteps(v, { filter = null, groupIdentical = true } = {
   };
 }
 
+// Find the step covering layer `y` exactly, or -1 if `y` has no active blocks in `steps`.
+export function findStepAtLayer(steps, y) {
+  if (!steps || !steps.length) return -1;
+  return steps.findIndex((s) => y >= s.yStart && y <= s.yEnd);
+}
+
+// Find the next/previous step index relative to layer `y`, even when `y` is outside
+// or between the active layers of an isolated part.
+export function findAdjacentStepIndex(steps, y, delta) {
+  if (!steps || !steps.length) return -1;
+  const cur = findStepAtLayer(steps, y);
+  if (cur >= 0) {
+    const next = cur + (delta >= 0 ? 1 : -1);
+    return (next >= 0 && next < steps.length) ? next : -1;
+  }
+  if (delta >= 0) {
+    return steps.findIndex((s) => s.yStart > y);
+  }
+  for (let i = steps.length - 1; i >= 0; i--) {
+    if (steps[i].yEnd < y) return i;
+  }
+  return -1;
+}
+
+// Find the nearest step index to layer `y` (exact match if covered, else closest boundary).
+export function findNearestStepIndex(steps, y) {
+  if (!steps || !steps.length) return -1;
+  const exact = findStepAtLayer(steps, y);
+  if (exact >= 0) return exact;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < steps.length; i++) {
+    const s = steps[i];
+    const dist = y < s.yStart ? (s.yStart - y) : (y - s.yEnd);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 // Find straight outer/wall block runs of length >= minLen on layer `y` to draw helpful
 // numeric dimension callouts (like "15", "7", "5") directly on the 2D top-down blueprint.
 export function computeRunLengths(v, y, filter = null, { minLen = 3, maxLabels = 36 } = {}) {

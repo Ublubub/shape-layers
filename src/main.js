@@ -208,8 +208,7 @@ const materialsView = new MaterialsView({
   onJumpToSection: (partIndex) => {
     setView('layers');
     if (partIndex !== null && partIndex !== undefined) {
-      manualView.setPartMode('isolate');
-      manualView.selectPart(partIndex);
+      manualView.selectPart(partIndex, { mode: 'isolate' });
     }
   },
 });
