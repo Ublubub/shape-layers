@@ -14,6 +14,8 @@ import {
   findNearestStepIndex,
   computeRunLengths,
   presetCameraOffset,
+  formatWorldCoords,
+  computeMeasureStats,
 } from '../src/manual.js';
 
 function invBox(cx, cy, cz, sx, sy, sz) {
@@ -253,5 +255,37 @@ test('presetCameraOffset preserves exact zoom distance across all compass preset
   assert.equal(top.x, 0);
   assert.ok(top.y > top.z && top.z > 0);
 });
+
+test('formatWorldCoords converts local build coordinates to Minecraft F3 world coordinates', () => {
+  const local = formatWorldCoords(5, 3, 9);
+  assert.equal(local.isOffset, false);
+  assert.equal(local.text, 'x 5, y 3, z 9');
+
+  const f3 = formatWorldCoords(5, 3, 9, { x: -420, y: 68, z: 1350 });
+  assert.equal(f3.isOffset, true);
+  assert.equal(f3.x, -415);
+  assert.equal(f3.y, 71);
+  assert.equal(f3.z, 1359);
+  assert.equal(f3.text, 'X -415, Y 71, Z 1359');
+});
+
+test('computeMeasureStats calculates inclusive block counts, axis deltas, and diagonal distances', () => {
+  const horiz = computeMeasureStats({ u: 2, v: 4 }, { u: 6, v: 4 }, 'top');
+  assert.equal(horiz.spanU, 5);
+  assert.equal(horiz.du, 4);
+  assert.equal(horiz.label, '5 blocks (Δx 4)');
+
+  const rect = computeMeasureStats({ u: 1, v: 2 }, { u: 4, v: 6 }, 'top');
+  assert.equal(rect.spanU, 4);
+  assert.equal(rect.spanV, 5);
+  assert.equal(rect.blocks, 20);
+  assert.equal(rect.diag, 5);
+  assert.equal(rect.label, '4 × 5 blocks (Δx 3, Δz 4 · diag 5.0)');
+
+  const side = computeMeasureStats({ u: 0, v: 1 }, { u: 0, v: 8 }, 'side');
+  assert.equal(side.spanV, 8);
+  assert.equal(side.label, '8 blocks (Δy 7)');
+});
+
 
 

@@ -8,7 +8,7 @@ import { BLOCKS } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
-import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex } from './manual.js';
+import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords } from './manual.js';
 import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
@@ -21,9 +21,10 @@ function escHtml(s) {
 }
 
 export class ManualView {
-  constructor({ onLayerChange = null, onBuiltChange = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
+  constructor({ onLayerChange = null, onBuiltChange = null, onWorldOriginChange = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
     this.onLayerChange = onLayerChange;
     this.onBuiltChange = onBuiltChange;
+    this.onWorldOriginChange = onWorldOriginChange;
     this.getBuilt = getBuilt;
     this.getSummary = getSummary;
     this.onOpenSectionMaterials = onOpenSectionMaterials;
@@ -41,6 +42,12 @@ export class ManualView {
     this.highlightKey = null;
     this.cameraPreset = 'se';
     this.colorMode = 'material';
+    this.belowMode = 'dim'; // 'dim' | 'solid' | 'hide'
+    this.worldOrigin = { x: 0, y: 0, z: 0 };
+    try {
+      const savedBelow = localStorage.getItem('shape-layers:belowMode');
+      if (savedBelow === 'dim' || savedBelow === 'solid' || savedBelow === 'hide') this.belowMode = savedBelow;
+    } catch { /* ignore */ }
 
     this.partStats = [];
     this.sectionMats = [];
@@ -54,6 +61,11 @@ export class ManualView {
     this.layerView = new LayerView($('layer-canvas'), $('tooltip'), {
       onHoverCell: (cell) => {
         if (this.viewMode === 'split' && this.view3d) this.view3d.setHoverCell(cell);
+      },
+      onDoubleClickCell: (cell) => {
+        if (this.view3d && (this.viewMode === 'split' || this.viewMode === '3d')) {
+          this.view3d.focusOnCell(cell);
+        }
       },
     });
     this.view3d = new Manual3DView($('manual-3d-canvas'), {
@@ -117,6 +129,37 @@ export class ManualView {
       b.onclick = () => this.setCameraPreset(b.dataset.angle);
     });
 
+    // 3D below-layer visibility toggle (Dim below / Solid / Layer only)
+    document.querySelectorAll('#manual-3d-below button').forEach((b) => {
+      b.classList.toggle('active', b.dataset.below === this.belowMode);
+      b.onclick = () => this.setBelowMode(b.dataset.below);
+    });
+
+    // Minecraft F3 World Origin popover
+    const f3Btn = $('manual-f3-btn');
+    const f3Pop = $('manual-f3-pop');
+    if (f3Btn && f3Pop) {
+      f3Btn.onclick = (e) => {
+        e.stopPropagation();
+        f3Pop.hidden = !f3Pop.hidden;
+      };
+      f3Pop.addEventListener('click', (e) => e.stopPropagation());
+      document.addEventListener('click', () => { f3Pop.hidden = true; });
+      const readF3 = () => {
+        const parse = (id) => {
+          const val = parseInt($(id)?.value, 10);
+          return Number.isFinite(val) ? val : 0;
+        };
+        this.setWorldOrigin({ x: parse('f3-x'), y: parse('f3-y'), z: parse('f3-z') });
+      };
+      ['f3-x', 'f3-y', 'f3-z'].forEach((id) => {
+        const el = $(id);
+        if (el) el.addEventListener('input', readF3);
+      });
+      const resetBtn = $('manual-f3-reset');
+      if (resetBtn) resetBtn.onclick = () => this.setWorldOrigin({ x: 0, y: 0, z: 0 });
+    }
+
     // Toggles
     $('manual-group-chk').onchange = (e) => {
       this.groupIdentical = e.target.checked;
@@ -154,6 +197,41 @@ export class ManualView {
     }
   }
 
+  setBelowMode(mode) {
+    if (mode !== 'dim' && mode !== 'solid' && mode !== 'hide') return;
+    this.belowMode = mode;
+    document.querySelectorAll('#manual-3d-below button').forEach((b) => b.classList.toggle('active', b.dataset.below === mode));
+    try { localStorage.setItem('shape-layers:belowMode', mode); } catch { /* ignore */ }
+    this._sync3DStep();
+  }
+
+  setWorldOrigin(origin, { silent = false } = {}) {
+    const next = {
+      x: origin && Number.isFinite(origin.x) ? Math.trunc(origin.x) : 0,
+      y: origin && Number.isFinite(origin.y) ? Math.trunc(origin.y) : 0,
+      z: origin && Number.isFinite(origin.z) ? Math.trunc(origin.z) : 0,
+    };
+    this.worldOrigin = next;
+    const isOffset = next.x !== 0 || next.y !== 0 || next.z !== 0;
+    const fx = $('f3-x'), fy = $('f3-y'), fz = $('f3-z');
+    if (fx && document.activeElement !== fx) fx.value = String(next.x);
+    if (fy && document.activeElement !== fy) fy.value = String(next.y);
+    if (fz && document.activeElement !== fz) fz.value = String(next.z);
+    const btn = $('manual-f3-btn');
+    if (btn) {
+      btn.classList.toggle('active', isOffset);
+      btn.textContent = isOffset ? `🧭 F3 ${next.x},${next.y},${next.z}` : '🧭 F3';
+    }
+    this.layerView.setWorldOrigin(next);
+    this._sync3DStep();
+    this._renderFooter();
+    if (!silent && this.onWorldOriginChange) this.onWorldOriginChange(next);
+  }
+
+  clearMeasure() {
+    this.layerView.clearMeasure();
+  }
+
   setPaletteScope(scope) {
     if (scope !== 'step' && scope !== 'section') return;
     this.paletteScope = scope;
@@ -169,7 +247,8 @@ export class ManualView {
     }
     if (tip) {
       const r = $('manual-3d-pane').getBoundingClientRect();
-      tip.textContent = `${hit.label}  ·  x ${hit.x}, y ${hit.y}, z ${hit.z}` + (hit.partName ? `  [${hit.partName}]` : '');
+      const wc = formatWorldCoords(hit.x, hit.y, hit.z, this.worldOrigin);
+      tip.textContent = `${hit.label}  ·  ${wc.text}` + (hit.partName ? `  [${hit.partName}]` : '');
       tip.hidden = false;
       tip.style.left = Math.min(r.width - 180, Math.max(8, e.clientX - r.left + 14)) + 'px';
       tip.style.top = Math.min(r.height - 32, Math.max(8, e.clientY - r.top + 14)) + 'px';
@@ -468,6 +547,7 @@ export class ManualView {
     this.view3d.setStep({
       yStart,
       yEnd,
+      belowMode: this.belowMode,
       filter: this.filter,
       highlightKey: this.highlightKey,
       colorMode: this.colorMode,
@@ -478,10 +558,15 @@ export class ManualView {
       const partTxt = this.partMode !== 'all' && this.partStats.length > 1
         ? ` · ${(this.partStats.find((p) => p.partIndex === this.partIndex) || {}).name || ''}`
         : '';
+      const oy = this.worldOrigin.y;
       if (st) {
-        badge.textContent = (st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (×${st.count})` : `Layer ${st.yStart + 1}`) + partTxt;
+        const yRangeTxt = oy !== 0
+          ? (st.count > 1 ? ` · Y=${st.yStart + oy}–${st.yEnd + oy}` : ` · Y=${st.yStart + oy}`)
+          : '';
+        badge.textContent = (st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1} (×${st.count})` : `Layer ${st.yStart + 1}`) + yRangeTxt + partTxt;
       } else {
-        badge.textContent = `Layer ${this.layer + 1}${partTxt} (no blocks on layer)`;
+        const yTxt = oy !== 0 ? ` · Y=${this.layer + oy}` : '';
+        badge.textContent = `Layer ${this.layer + 1}${yTxt}${partTxt} (no blocks here)`;
       }
     }
   }
@@ -540,6 +625,7 @@ export class ManualView {
     const total = steps.length;
     const titleEl = $('manual-step-title');
     const subEl = $('manual-step-sub');
+    const jumpBtn = $('manual-jump-part');
     const palEl = $('manual-step-palette');
     const formsEl = $('manual-pal-forms');
     const metaEl = $('manual-pal-meta');
@@ -569,6 +655,7 @@ export class ManualView {
     if (!total) {
       if (titleEl) titleEl.textContent = 'No blocks in this view';
       if (subEl) subEl.textContent = '';
+      if (jumpBtn) jumpBtn.hidden = true;
       if (metaEl) metaEl.textContent = '';
       if (formsEl) { formsEl.innerHTML = ''; formsEl.hidden = true; }
       if (palEl) { palEl.classList.remove('scope-section'); palEl.innerHTML = ''; }
@@ -576,14 +663,18 @@ export class ManualView {
       return;
     }
 
+    const oy = this.worldOrigin.y;
+    const yLabel = (y) => (oy !== 0 ? `Y=${y + oy}` : `y +${y}`);
+
     if (st) {
       const layerTxt = st.count > 1
-        ? `Layers ${st.yStart + 1}–${st.yEnd + 1} · Repeat ×${st.count} tall`
-        : `Layer ${st.yStart + 1} (y +${st.yStart})`;
+        ? `Layers ${st.yStart + 1}–${st.yEnd + 1}` + (oy !== 0 ? ` (Y=${st.yStart + oy}–${st.yEnd + oy})` : '') + ` · Repeat ×${st.count} tall`
+        : `Layer ${st.yStart + 1} (${yLabel(st.yStart)})`;
       if (titleEl) titleEl.textContent = `Step ${st.stepNum} / ${total}`;
       if (subEl) {
         subEl.textContent = `${layerTxt} · ${st.blocks.toLocaleString()} blocks` + (st.count > 1 ? ` (${st.perLayerBlocks}/layer)` : '');
       }
+      if (jumpBtn) jumpBtn.hidden = true;
       if (builtBtn) {
         const done = this._isStepBuilt(st);
         builtBtn.disabled = false;
@@ -594,8 +685,21 @@ export class ManualView {
       const spanTxt = this.stepPlan.yMin === this.stepPlan.yMax
         ? `Layer ${this.stepPlan.yMin + 1}`
         : `Layers ${this.stepPlan.yMin + 1}–${this.stepPlan.yMax + 1}`;
-      if (titleEl) titleEl.textContent = `Layer ${this.layer + 1} (y +${this.layer})`;
+      if (titleEl) titleEl.textContent = `Layer ${this.layer + 1} (${yLabel(this.layer)})`;
       if (subEl) subEl.textContent = `No ${scopeName} blocks on this layer · ${scopeName} spans ${spanTxt}`;
+      if (jumpBtn) {
+        const nearestIdx = findNearestStepIndex(steps, this.layer);
+        if (nearestIdx >= 0) {
+          const target = steps[nearestIdx];
+          jumpBtn.hidden = false;
+          jumpBtn.textContent = oy !== 0
+            ? `Jump to Layer ${target.yStart + 1} (Y=${target.yStart + oy}) ↗`
+            : `Jump to Layer ${target.yStart + 1} ↗`;
+          jumpBtn.onclick = () => this.setStepIndex(nearestIdx);
+        } else {
+          jumpBtn.hidden = true;
+        }
+      }
       if (builtBtn) {
         builtBtn.disabled = true;
         builtBtn.classList.remove('done');

@@ -1,6 +1,6 @@
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo, blockLabel } from './blocks.js';
 import { parseState, shapeFamily, stateMask, stateColor, stateLabel } from './blockstates.js';
-import { cellRole, cellBlockKey, computeRunLengths } from './manual.js';
+import { cellRole, cellBlockKey, computeRunLengths, formatWorldCoords, computeMeasureStats } from './manual.js';
 
 const DIRS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 function drawArrow(ctx, x, y, r, facing, color) {
@@ -548,11 +548,12 @@ export function sectionStats(v, mode, k) {
 }
 
 export class LayerView {
-  constructor(canvas, tooltip, { onHoverCell = null } = {}) {
+  constructor(canvas, tooltip, { onHoverCell = null, onDoubleClickCell = null } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.tooltip = tooltip;
     this.onHoverCell = onHoverCell;
+    this.onDoubleClickCell = onDoubleClickCell;
     this.v = null; this.layer = 0;
     this.mode = 'top';                  // 'top' | 'front' | 'side'
     this.slice = { front: 0, side: 0 }; // z index for front, x index for side
@@ -562,16 +563,74 @@ export class LayerView {
     this.filter = null;
     this.highlightKey = null;
     this.hoverCell = null;
+    this.worldOrigin = { x: 0, y: 0, z: 0 };
+    this.measure = null;
     this.needsFit = true;
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
 
+    const gridCellAt = (e) => {
+      if (!this.v || !this.zoom) return null;
+      const r = canvas.getBoundingClientRect();
+      const { U, V } = viewDims(this.v, this.mode);
+      const u = Math.max(0, Math.min(U - 1, Math.floor((e.clientX - r.left - this.pan.x) / this.zoom)));
+      const row = Math.max(0, Math.min(V - 1, Math.floor((e.clientY - r.top - this.pan.y) / this.zoom)));
+      const vCoord = this.mode === 'top' ? row : (V - 1 - row);
+      return { u, row, v: vCoord };
+    };
+
     let drag = null;
-    canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, px: this.pan.x, py: this.pan.y }; canvas.setPointerCapture(e.pointerId); });
+    let measuring = false;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.shiftKey && e.button === 0 && this.v) {
+        const pt = gridCellAt(e);
+        if (pt) {
+          measuring = true;
+          this.measure = { a: pt, b: pt };
+          canvas.setPointerCapture(e.pointerId);
+          this.draw();
+          return;
+        }
+      }
+      if (this.measure) { this.measure = null; this.draw(); }
+      drag = { x: e.clientX, y: e.clientY, px: this.pan.x, py: this.pan.y };
+      canvas.setPointerCapture(e.pointerId);
+    });
     canvas.addEventListener('pointermove', (e) => {
+      if (measuring) {
+        const pt = gridCellAt(e);
+        if (pt && this.measure) { this.measure.b = pt; this.draw(); }
+        return;
+      }
       if (drag) { this.pan.x = drag.px + e.clientX - drag.x; this.pan.y = drag.py + e.clientY - drag.y; this.draw(); }
       this.hover(e);
     });
-    canvas.addEventListener('pointerup', () => { drag = null; });
+    canvas.addEventListener('pointerup', () => {
+      if (measuring) {
+        measuring = false;
+        if (this.measure && this.measure.a.u === this.measure.b.u && this.measure.a.row === this.measure.b.row) {
+          this.measure = null;
+          this.draw();
+        }
+      }
+      drag = null;
+    });
+    canvas.addEventListener('dblclick', (e) => {
+      if (!this.v || !this.onDoubleClickCell || e.shiftKey) return;
+      const r = canvas.getBoundingClientRect();
+      const u = Math.floor((e.clientX - r.left - this.pan.x) / this.zoom);
+      const row = Math.floor((e.clientY - r.top - this.pan.y) / this.zoom);
+      const { U, V } = viewDims(this.v, this.mode);
+      if (u < 0 || row < 0 || u >= U || row >= V) return;
+      let cell;
+      if (this.mode === 'top') {
+        cell = { x: u, y: this.layer, z: row };
+      } else if (this.mode === 'front') {
+        cell = { x: u, y: V - 1 - row, z: this.slice.front };
+      } else {
+        cell = { x: this.slice.side, y: V - 1 - row, z: u };
+      }
+      this.onDoubleClickCell(cell);
+    });
     canvas.addEventListener('pointerleave', () => {
       this.tooltip.hidden = true;
       this.hoverCell = null;
@@ -593,6 +652,21 @@ export class LayerView {
 
   get theme() { return document.documentElement.dataset.resolvedTheme === 'light' ? LIGHT_THEME : DARK_THEME; }
 
+  setWorldOrigin(origin) {
+    this.worldOrigin = {
+      x: origin && Number.isFinite(origin.x) ? Math.trunc(origin.x) : 0,
+      y: origin && Number.isFinite(origin.y) ? Math.trunc(origin.y) : 0,
+      z: origin && Number.isFinite(origin.z) ? Math.trunc(origin.z) : 0,
+    };
+    this.draw();
+  }
+
+  clearMeasure() {
+    if (!this.measure) return;
+    this.measure = null;
+    this.draw();
+  }
+
   resize() {
     const p = this.canvas.parentElement;
     const dpr = window.devicePixelRatio || 1;
@@ -609,13 +683,14 @@ export class LayerView {
     if (changed) {
       this.slice.front = this.v ? Math.min(this.slice.front, v.D - 1) : Math.floor(v.D / 2);
       this.slice.side = this.v ? Math.min(this.slice.side, v.W - 1) : Math.floor(v.W / 2);
+      this.measure = null;
       this.needsFit = true;
     }
     this.v = v;
     if (this.needsFit && this.w) this.fit(); else this.draw();
   }
   setLayer(y) { this.layer = y; this.draw(); }
-  setMode(mode) { this.mode = mode; this.needsFit = true; this.fit(); }
+  setMode(mode) { this.mode = mode; this.measure = null; this.needsFit = true; this.fit(); }
   setFilter(filter) { this.filter = filter; this.draw(); }
   setHighlightKey(key) { this.highlightKey = key; this.draw(); }
   setShowCounts(on) { this.showCounts = on; this.draw(); }
@@ -648,6 +723,62 @@ export class LayerView {
     this.draw();
   }
 
+  _drawMeasure(ctx, ox, oy, cs) {
+    const m = this.measure;
+    if (!m) return;
+    const u0 = Math.min(m.a.u, m.b.u), u1 = Math.max(m.a.u, m.b.u);
+    const r0 = Math.min(m.a.row, m.b.row), r1 = Math.max(m.a.row, m.b.row);
+    const rx = ox + u0 * cs, ry = oy + r0 * cs;
+    const rw = (u1 - u0 + 1) * cs, rh = (r1 - r0 + 1) * cs;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(92, 201, 107, 0.16)';
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeStyle = '#5cc96b';
+    ctx.lineWidth = 1.75;
+    ctx.setLineDash([5, 3]);
+    ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+    ctx.setLineDash([]);
+
+    const ax = ox + (m.a.u + 0.5) * cs, ay = oy + (m.a.row + 0.5) * cs;
+    const bx = ox + (m.b.u + 0.5) * cs, by = oy + (m.b.row + 0.5) * cs;
+    ctx.strokeStyle = '#ffd43b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffd43b';
+    for (const [px, py] of [[ax, ay], [bx, by]]) {
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(3, Math.min(5, cs * 0.22)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const stats = computeMeasureStats(m.a, m.b, this.mode);
+    ctx.font = 'bold 11.5px system-ui, sans-serif';
+    const textW = ctx.measureText(stats.label).width;
+    const pw = textW + 14, ph = 22;
+    const midX = (ax + bx) / 2;
+    const midY = Math.min(ay, by) - 16;
+    const lx = Math.max(8, Math.min(this.w - pw - 8, midX - pw / 2));
+    const ly = Math.max(28, Math.min(this.h - ph - 34, midY - ph / 2));
+
+    ctx.fillStyle = 'rgba(18, 22, 28, 0.92)';
+    ctx.strokeStyle = '#5cc96b';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, pw, ph, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f3f6fa';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stats.label, lx + pw / 2, ly + ph / 2 + 0.5);
+    ctx.restore();
+  }
+
   draw() {
     const ctx = this.ctx, t = this.theme;
     if (!this.w) return;
@@ -655,6 +786,9 @@ export class LayerView {
     if (!this.v) return;
     const { U, V } = viewDims(this.v, this.mode);
     const cs = this.zoom, ox = this.pan.x, oy = this.pan.y;
+    const wo = this.worldOrigin;
+    const hasOrigin = wo.x !== 0 || wo.y !== 0 || wo.z !== 0;
+
     if (this.mode === 'top') {
       drawLayer(ctx, this.v, this.layer, {
         cs, ox, oy, ghost: this.ghost, theme: t,
@@ -675,25 +809,37 @@ export class LayerView {
         cs, ox, oy, ghost: this.ghost, theme: t, highlightY: this.layer, filter: this.filter,
       });
     }
-    // rulers
+
+    if (this.measure) this._drawMeasure(ctx, ox, oy, cs);
+
+    // rulers (respecting Minecraft F3 world origin when set)
     ctx.fillStyle = t.grid10;
     ctx.font = '11px system-ui, sans-serif';
     const step = this.zoom >= 14 ? 5 : this.zoom >= 5 ? 10 : 50;
+    const uOffset = this.mode === 'side' ? wo.z : wo.x;
     ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    for (let u = 0; u <= U; u += step) ctx.fillText(String(u), ox + u * cs, oy - 6);
+    for (let u = 0; u <= U; u += step) ctx.fillText(String(u + uOffset), ox + u * cs, oy - 6);
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    if (this.mode === 'top') for (let r = 0; r <= V; r += step) ctx.fillText(String(r), ox - 6, oy + r * cs);
-    else for (let y = 0; y <= V; y += step) ctx.fillText(String(y), ox - 6, oy + (V - y) * cs);
+    if (this.mode === 'top') {
+      for (let r = 0; r <= V; r += step) ctx.fillText(String(r + wo.z), ox - 6, oy + r * cs);
+    } else {
+      for (let y = 0; y <= V; y += step) ctx.fillText(String(y + wo.y), ox - 6, oy + (V - y) * cs);
+    }
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let label;
-    if (this.mode === 'top') label = `Top blueprint · Layer ${this.layer + 1} (y=${this.layer})   N ↑  x →  z ↓`;
-    else {
+    if (this.mode === 'top') {
+      const yDisp = hasOrigin ? `Y=${this.layer + wo.y}` : `y=${this.layer}`;
+      label = `Top blueprint · Layer ${this.layer + 1} (${yDisp})   N ↑  x →  z ↓   ·   Shift+drag measure · Dbl-click focus 3D`;
+    } else {
       const st = sectionStats(this.v, this.mode, this.slice[this.mode]);
       const axis = this.mode === 'front' ? 'x' : 'z';
+      const sliceDisp = this.mode === 'front' ? (this.slice.front + wo.z) : (this.slice.side + wo.x);
+      const midDisp = st.mid + (this.mode === 'front' ? wo.x : wo.z);
       label = (this.mode === 'front'
-        ? `Front section z = ${this.slice.front}  (x →  y ↑)`
-        : `Side section x = ${this.slice.side}  (z →  y ↑)`) +
-        `   ·   width ${st.width}` + (st.clear !== null ? `   ·   clear at ${axis}=${st.mid}: ${st.clear}` : '');
+        ? `Front section ${hasOrigin ? 'Z' : 'z'} = ${sliceDisp}  (x →  y ↑)`
+        : `Side section ${hasOrigin ? 'X' : 'x'} = ${sliceDisp}  (z →  y ↑)`) +
+        `   ·   width ${st.width}` + (st.clear !== null ? `   ·   clear at ${axis}=${midDisp}: ${st.clear}` : '') +
+        '   ·   Shift+drag measure';
     }
     ctx.fillText(label, 10, 8);
   }
@@ -709,15 +855,23 @@ export class LayerView {
       if (this.hoverCell) { this.hoverCell = null; if (this.onHoverCell) this.onHoverCell(null); this.draw(); }
       return;
     }
+    const wo = this.worldOrigin;
+    const hasOrigin = wo.x !== 0 || wo.y !== 0 || wo.z !== 0;
     let i, where, cell = null;
     if (this.mode === 'top') {
       i = u + row * this.v.W + this.layer * this.v.W * this.v.D;
-      where = `x ${u}, z ${row}`;
+      const wc = formatWorldCoords(u, this.layer, row, wo);
+      where = hasOrigin ? `X ${wc.x}, Y ${wc.y}, Z ${wc.z}` : `x ${u}, z ${row}`;
       cell = { x: u, y: this.layer, z: row };
     } else {
       i = sectionIndex(this.v, this.mode, u, row, this.slice[this.mode]);
       const y = V - 1 - row;
-      where = this.mode === 'front' ? `x ${u}, y ${y}` : `z ${u}, y ${y}`;
+      const cx = this.mode === 'front' ? u : this.slice.side;
+      const cz = this.mode === 'front' ? this.slice.front : u;
+      const wc = formatWorldCoords(cx, y, cz, wo);
+      where = hasOrigin
+        ? (this.mode === 'front' ? `X ${wc.x}, Y ${wc.y}, Z ${wc.z}` : `X ${wc.x}, Y ${wc.y}, Z ${wc.z}`)
+        : (this.mode === 'front' ? `x ${u}, y ${y}` : `z ${u}, y ${y}`);
     }
     if (this.onHoverCell && (!this.hoverCell || !cell || this.hoverCell.x !== cell.x || this.hoverCell.z !== cell.z)) {
       this.hoverCell = cell;

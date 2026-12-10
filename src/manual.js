@@ -377,3 +377,39 @@ export function presetCameraOffset(preset = 'se', distance = 20) {
   return { x: (dx / len) * d, y: (dy / len) * d, z: (dz / len) * d };
 }
 
+// Convert build-local (x, y, z) into real Minecraft F3 coordinates using an optional world origin offset.
+export function formatWorldCoords(x, y, z, origin = null) {
+  const ox = origin && Number.isFinite(origin.x) ? Math.trunc(origin.x) : 0;
+  const oy = origin && Number.isFinite(origin.y) ? Math.trunc(origin.y) : 0;
+  const oz = origin && Number.isFinite(origin.z) ? Math.trunc(origin.z) : 0;
+  const wx = x + ox;
+  const wy = y + oy;
+  const wz = z + oz;
+  const isOffset = ox !== 0 || oy !== 0 || oz !== 0;
+  const text = isOffset ? `X ${wx}, Y ${wy}, Z ${wz}` : `x ${wx}, y ${wy}, z ${wz}`;
+  return { x: wx, y: wy, z: wz, isOffset, text };
+}
+
+// Compute inclusive block span, axis deltas, and diagonal length for the 2D Shift+Drag measure tool.
+export function computeMeasureStats(a, b, mode = 'top') {
+  const du = Math.abs(b.u - a.u);
+  const dv = Math.abs(b.v - a.v);
+  const spanU = du + 1;
+  const spanV = dv + 1;
+  const diag = Math.hypot(du, dv);
+  const axisU = mode === 'side' ? 'z' : 'x';
+  const axisV = mode === 'top' ? 'z' : 'y';
+  let label;
+  if (du === 0 && dv === 0) {
+    label = '1 block';
+  } else if (dv === 0) {
+    label = `${spanU} blocks (Δ${axisU} ${du})`;
+  } else if (du === 0) {
+    label = `${spanV} blocks (Δ${axisV} ${dv})`;
+  } else {
+    label = `${spanU} × ${spanV} blocks (Δ${axisU} ${du}, Δ${axisV} ${dv} · diag ${diag.toFixed(1)})`;
+  }
+  return { du, dv, spanU, spanV, diag, blocks: spanU * spanV, axisU, axisV, label };
+}
+
+

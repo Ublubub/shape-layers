@@ -30,6 +30,7 @@
       <button class="tab tab-materials" data-view="materials" title="Full Materials &amp; Survival gathering checklist (4 / M)"><b>📦</b><span>Materials<small>survival &amp; list</small></span></button>
     </nav>
     <div class="file">
+      <button id="btn-focus" title="Focus / Zen mode — collapse sidebars for full-screen building (Tab)">⛶ Focus</button>
       <button id="btn-help" title="Getting started (?)">? Help</button>
       <label class="switch" title="Show every setting, including fine-tuning options"><input type="checkbox" id="adv-toggle" /><span class="track"></span> Advanced</label>
       <div class="menu">
@@ -131,6 +132,8 @@
     </aside>
 
     <main class="viewport" id="viewport">
+      <button type="button" class="panel-edge-toggle edge-left" id="toggle-left-panel" title="Collapse / expand left panel">‹</button>
+      <button type="button" class="panel-edge-toggle edge-right" id="toggle-right-panel" title="Collapse / expand right panel">›</button>
       <canvas id="three-canvas"></canvas>
       <div class="empty-hint" id="empty-hint" hidden>
         <b>Your build is empty</b>
@@ -155,6 +158,21 @@
           <div class="manual-tools">
             <label class="chk" title="Collapse identical consecutive layers into one Repeat ×N step"><input type="checkbox" id="manual-group-chk" checked /> Group ×N</label>
             <label class="chk" title="Show straight wall block-run length numbers on the 2D blueprint"><input type="checkbox" id="manual-counts-chk" checked /> 123 Runs</label>
+            <div class="menu f3-menu">
+              <button type="button" id="manual-f3-btn" title="Set real Minecraft F3 world coordinates for corner (0, 0, 0)">🧭 F3</button>
+              <div class="f3-pop" id="manual-f3-pop" hidden>
+                <div class="f3-pop-head">
+                  <b>Minecraft F3 Origin</b>
+                  <button type="button" id="manual-f3-reset" title="Reset world offset to 0, 0, 0">Reset</button>
+                </div>
+                <p class="f3-pop-hint">World coordinates of build corner (0, 0, 0). Rulers, hover tooltips, and Layer Y update live.</p>
+                <div class="f3-inputs">
+                  <label><span>X</span><input type="number" id="f3-x" step="1" value="0" /></label>
+                  <label><span>Y</span><input type="number" id="f3-y" step="1" value="0" /></label>
+                  <label><span>Z</span><input type="number" id="f3-z" step="1" value="0" /></label>
+                </div>
+              </div>
+            </div>
             <button type="button" id="manual-fit-btn" title="Refit / recenter views">⌖ Fit</button>
             <button type="button" id="manual-print-btn" title="Open printable LEGO-style building manual">🖨 Print</button>
           </div>
@@ -203,7 +221,12 @@
           <div class="manual-pane manual-3d-pane" id="manual-3d-pane">
             <canvas id="manual-3d-canvas"></canvas>
             <div class="manual-3d-badge" id="manual-3d-badge">Layer 1</div>
-            <div class="manual-3d-hint">Ground-up 3D · Drag orbit · Scroll zoom · Bright = place now</div>
+            <div class="seg manual-3d-below" id="manual-3d-below" title="How layers below the current step appear in 3D">
+              <button type="button" data-below="dim" class="active" title="Dim lower layers so the active layer pops">Dim below</button>
+              <button type="button" data-below="solid" title="Show all layers up to the current step at full brightness">Solid</button>
+              <button type="button" data-below="hide" title="Show ONLY the active layer / step in 3D">Layer only</button>
+            </div>
+            <div class="manual-3d-hint">Ground-up 3D · Drag orbit · Dbl-click focus · Scroll zoom</div>
             <div class="tooltip" id="manual-3d-tip" hidden></div>
           </div>
 
@@ -216,6 +239,7 @@
             <div class="manual-step-info">
               <b id="manual-step-title">Step 1 / 1</b>
               <small id="manual-step-sub">Layer 1</small>
+              <button type="button" id="manual-jump-part" class="manual-jump-btn" hidden title="Jump straight to the nearest active layer of this part">Jump ↗</button>
             </div>
             <button type="button" id="manual-next" class="primary" title="Next step (↑ / PageUp)">Next ▶</button>
             <button type="button" id="manual-play" title="Animate building ground-up step by step">▶ Play</button>

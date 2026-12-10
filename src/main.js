@@ -19,7 +19,7 @@ import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { ManualView } from './manualView.js';
 import { MaterialsView } from './materialsView.js';
 import { LitematicaView } from './litematicaView.js';
-import { orderBuildParts } from './manual.js';
+import { orderBuildParts, formatWorldCoords } from './manual.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
 import { getStyle, getPalette, buildLayout, applyPaletteTexturing } from './layouts.js';
@@ -36,6 +36,7 @@ const defaultSettings = () => ({
   bpu: 1, stretch: [1, 1, 1], keepProp: true,
   slabs: true, topSlabs: true, stairs: true, stairCorners: true, hollow: false,
   wallTexturing: true, threshold: 0.5, quality: 'normal', auto: true,
+  worldOrigin: { x: 0, y: 0, z: 0 },
 });
 const defaultRepeat = () => ({ count: 1, axis: 'z', spacing: 6 });
 const AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -188,6 +189,11 @@ const manualView = new ManualView({
     updateLayerUI();
   },
   onBuiltChange: () => {
+    updateLayerUI();
+    save();
+  },
+  onWorldOriginChange: (origin) => {
+    settings.worldOrigin = { ...origin };
     updateLayerUI();
     save();
   },
@@ -1386,6 +1392,7 @@ function applySettingsUI() {
   $('opt-auto').checked = settings.auto;
   $('opt-threshold').value = settings.threshold;
   $('out-threshold').textContent = Math.round(settings.threshold * 100) + '%';
+  manualView.setWorldOrigin(settings.worldOrigin || { x: 0, y: 0, z: 0 }, { silent: true });
   syncLivePaletteUI();
 }
 
@@ -1496,7 +1503,9 @@ function updateLayerUI() {
   const pl = summary.perLayer[layer];
   $('layer-y').textContent = `${layer + 1} / ${v.H}`;
   const doneCount = [...built].filter((y) => y < v.H).length;
-  $('layer-info').innerHTML = `Layer <b>${layer + 1}</b> (y +${layer}) · <b>${pl.full}</b> blocks · <b>${pl.slab}</b> slabs · <b>${pl.stair}</b> stairs` + (pl.custom ? ` · <b>${pl.custom}</b> stamp blocks` : '') +
+  const oy = settings.worldOrigin && Number.isFinite(settings.worldOrigin.y) ? Math.trunc(settings.worldOrigin.y) : 0;
+  const yTxt = oy !== 0 ? `Y=${layer + oy}` : `y +${layer}`;
+  $('layer-info').innerHTML = `Layer <b>${layer + 1}</b> (${yTxt}) · <b>${pl.full}</b> blocks · <b>${pl.slab}</b> slabs · <b>${pl.stair}</b> stairs` + (pl.custom ? ` · <b>${pl.custom}</b> stamp blocks` : '') +
     (built.has(layer) ? ' · ✅ built' : '') + `<br><small>${doneCount} of ${v.H} layers marked built</small>`;
   $('layer-built').checked = built.has(layer);
 }
@@ -1526,6 +1535,7 @@ function setView(v) {
   view = v;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
   $('workspace').hidden = v === 'layouts' || v === 'materials';
+  if ($('btn-focus')) $('btn-focus').hidden = v === 'layouts' || v === 'materials';
   $('layouts-view').hidden = v !== 'layouts';
   $('materials-view').hidden = v !== 'materials';
   if (v === 'layouts' || v === 'materials') {
@@ -1642,12 +1652,76 @@ function initViews() {
     const hit = blockView.pick(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
     const tip = $('block-tip');
     if (!hit) { tip.hidden = true; return; }
-    tip.textContent = `${hit.label}  ·  x ${hit.x}, y ${hit.y}, z ${hit.z}`;
+    const wc = formatWorldCoords(hit.x, hit.y, hit.z, settings.worldOrigin);
+    tip.textContent = `${hit.label}  ·  ${wc.text}`;
     tip.hidden = false;
     tip.style.left = (e.clientX - r.left + 14) + 'px';
     tip.style.top = (e.clientY - r.top + 14) + 'px';
   });
+  canvas.addEventListener('dblclick', (e) => {
+    if (view !== 'blocks') return;
+    const r = canvas.getBoundingClientRect();
+    const hit = blockView.pick(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1));
+    if (hit) blockView.focusOnCell(hit);
+  });
   canvas.addEventListener('pointerleave', () => { $('block-tip').hidden = true; blockView.clearPick(); });
+
+  // Collapsible sidebars & Focus / Zen mode
+  const ws = $('workspace');
+  const btnFocus = $('btn-focus');
+  const btnLeft = $('toggle-left-panel');
+  const btnRight = $('toggle-right-panel');
+  const applyPanelState = ({ left, right }, persist = true) => {
+    if (!ws) return;
+    ws.classList.toggle('hide-left', !!left);
+    ws.classList.toggle('hide-right', !!right);
+    const zen = !!left && !!right;
+    if (btnFocus) {
+      btnFocus.classList.toggle('active', zen);
+      btnFocus.textContent = zen ? '⤡ Panels' : '⛶ Focus';
+    }
+    if (btnLeft) {
+      btnLeft.textContent = left ? '›' : '‹';
+      btnLeft.title = left ? 'Expand left panel' : 'Collapse left panel';
+    }
+    if (btnRight) {
+      btnRight.textContent = right ? '‹' : '›';
+      btnRight.title = right ? 'Expand right panel' : 'Collapse right panel';
+    }
+    if (persist) {
+      try { localStorage.setItem('shape-layers:panels', JSON.stringify({ left: !!left, right: !!right })); } catch { /* ignore */ }
+    }
+    requestAnimationFrame(() => {
+      resize();
+      if (view === 'layers') {
+        manualView.layerView.resize();
+        manualView.view3d.resize();
+      }
+    });
+  };
+  let savedPanels = { left: false, right: false };
+  try {
+    const raw = JSON.parse(localStorage.getItem('shape-layers:panels') || 'null');
+    if (raw && typeof raw === 'object') savedPanels = { left: !!raw.left, right: !!raw.right };
+  } catch { /* ignore */ }
+  applyPanelState(savedPanels, false);
+
+  let preFocusPanels = { left: false, right: false };
+  window._toggleFocusMode = () => {
+    if (!ws || ws.hidden) return;
+    const isLeft = ws.classList.contains('hide-left');
+    const isRight = ws.classList.contains('hide-right');
+    if (isLeft && isRight) {
+      applyPanelState(preFocusPanels.left && preFocusPanels.right ? { left: false, right: false } : preFocusPanels);
+    } else {
+      preFocusPanels = { left: isLeft, right: isRight };
+      applyPanelState({ left: true, right: true });
+    }
+  };
+  if (btnFocus) btnFocus.onclick = () => window._toggleFocusMode();
+  if (btnLeft) btnLeft.onclick = () => applyPanelState({ left: !ws.classList.contains('hide-left'), right: ws.classList.contains('hide-right') });
+  if (btnRight) btnRight.onclick = () => applyPanelState({ left: ws.classList.contains('hide-left'), right: !ws.classList.contains('hide-right') });
+
   $('btn-undo').onclick = undo;
   $('btn-redo').onclick = redo;
   $('btn-frame').onclick = frameDesign;
@@ -2715,6 +2789,15 @@ function initKeys() {
     else if (view === 'design' && k === 'f') frameDesign();
     else if (view === 'design' && (k === 'delete' || k === 'backspace')) deleteSelected();
     else if (view === 'design' && k === 'escape') select(null);
+    else if (view === 'layers' && k === 'escape') {
+      manualView.clearMeasure();
+      const f3Pop = $('manual-f3-pop');
+      if (f3Pop) f3Pop.hidden = true;
+    }
+    else if (e.key === 'Tab' && !e.shiftKey && !document.querySelector('dialog[open]') && view !== 'layouts' && view !== 'materials') {
+      e.preventDefault();
+      if (window._toggleFocusMode) window._toggleFocusMode();
+    }
     else if (view === 'layers' && e.key === ' ' && !document.querySelector('dialog[open]')) { e.preventDefault(); manualView.togglePlay(); }
     else if (view === 'layers' && manualView.viewMode === '2d' && manualView.mode2D !== 'top' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault();

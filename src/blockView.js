@@ -41,6 +41,7 @@ export function buildBlockGroup(v, {
   dimBelow = -1,
   activeYMin = -1,
   activeYMax = -1,
+  belowMode = 'dim',
   partFilter = null,
   highlightKey = null,
   material = blockMaterial,
@@ -51,6 +52,7 @@ export function buildBlockGroup(v, {
   const WD = W * D, top = Math.min(v.H - 1, Math.max(0, maxLayer));
   const useStepRange = activeYMin >= 0;
   const effDimBelow = useStepRange ? activeYMin : dimBelow;
+  const yStartLoop = (belowMode === 'hide' && effDimBelow > 0) ? Math.min(top, effDimBelow) : 0;
   const isIsolate = !!(partFilter && partFilter.mode === 'isolate');
   const useTextures = colorMode === 'material' && material === blockMaterial;
 
@@ -89,7 +91,7 @@ export function buildBlockGroup(v, {
     b.list.push(i);
   };
 
-  for (let y = 0; y <= top; y++) {
+  for (let y = yStartLoop; y <= top; y++) {
     for (let z = 0; z < D; z++) {
       for (let x = 0; x < W; x++) {
         const i = x + z * W + y * WD;
@@ -101,12 +103,12 @@ export function buildBlockGroup(v, {
 
         if (!isGhost) {
           const hideable = k === FULL || (k === CUSTOM && solidCustom[meta[i]]);
-          if (hideable && x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > 0 && y < top &&
+          if (hideable && x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > yStartLoop && y < top &&
               isOpaqueSolid(i - 1) && isOpaqueSolid(i + 1) && isOpaqueSolid(i - W) && isOpaqueSolid(i + W) &&
               isOpaqueSolid(i - WD) && isOpaqueSolid(i + WD)) continue;
         } else {
           // For translucent ghost context, skip blocks completely surrounded by other non-air cells to keep it crisp
-          if (x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > 0 && y < top &&
+          if (x > 0 && x < W - 1 && z > 0 && z < D - 1 && y > yStartLoop && y < top &&
               kind[i - 1] && kind[i + 1] && kind[i - W] && kind[i + W] && kind[i - WD] && kind[i + WD]) continue;
         }
 
@@ -157,7 +159,7 @@ export function buildBlockGroup(v, {
       const role = partFilter ? cellRole(v, i, partFilter) : 'active';
       const inActiveBand = role === 'active' && (!useStepRange || (y >= activeYMin && y <= (activeYMax >= 0 ? activeYMax : top)));
 
-      if (role === 'context' || y < effDimBelow) {
+      if (role === 'context' || (belowMode === 'dim' && y < effDimBelow)) {
         col.multiplyScalar(0.46);
       } else if (highlightKey && inActiveBand) {
         if (cellBlockKey(v, i) === highlightKey) {
@@ -223,6 +225,8 @@ export class BlockView {
     this.maxLayer = 0;
     this.colorMode = 'material';
     this.ray = new THREE.Raycaster();
+    this._focusAnim = null;
+    this.controls.addEventListener('start', () => { this._focusAnim = null; });
     // outline of the hovered block
     this.hoverBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02)), new THREE.LineBasicMaterial({ color: 0xffd43b }));
     this.hoverBox.visible = false;
@@ -247,6 +251,39 @@ export class BlockView {
   }
   clearPick() { this.hoverBox.visible = false; }
 
+  focusOnCell(cell, { animate = true } = {}) {
+    if (!cell || !this.v) return;
+    const { W, D } = this.v;
+    const endTarget = new THREE.Vector3(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    if (!animate) {
+      this._focusAnim = null;
+      this.controls.target.copy(endTarget);
+      this.camera.position.copy(endTarget).add(offset);
+      this.controls.update();
+      return;
+    }
+    this._focusAnim = {
+      startTarget: this.controls.target.clone(),
+      endTarget,
+      offset,
+      t0: performance.now(),
+      duration: 220,
+    };
+    this.hoverBox.position.copy(endTarget);
+    this.hoverBox.visible = true;
+  }
+
+  _tickFocus() {
+    const a = this._focusAnim;
+    if (!a) return;
+    const p = Math.min(1, (performance.now() - a.t0) / a.duration);
+    const k = 1 - Math.pow(1 - p, 3);
+    this.controls.target.lerpVectors(a.startTarget, a.endTarget, k);
+    this.camera.position.copy(this.controls.target).add(a.offset);
+    if (p >= 1) this._focusAnim = null;
+  }
+
   setVoxels(v, refit) {
     this.v = v;
     this.maxLayer = v.H - 1;
@@ -264,6 +301,7 @@ export class BlockView {
 
   frame() {
     if (!this.v) return;
+    this._focusAnim = null;
     const { W, H, D } = this.v;
     const r = Math.max(W, H, D);
     this.controls.target.set(0, H / 2, 0);
@@ -292,14 +330,15 @@ export class BlockView {
   }
 
   resize(w, h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
-  update() { this.controls.update(); }
+  update() { this._tickFocus(); this.controls.update(); }
 }
 
 // Dedicated elevated 3D ground-up build-up viewer for the 3 · Layers Building Manual.
 export class Manual3DView {
-  constructor(canvas, { onHoverCell = null } = {}) {
+  constructor(canvas, { onHoverCell = null, onFocusCell = null } = {}) {
     this.canvas = canvas;
     this.onHoverCell = onHoverCell;
+    this.onFocusCell = onFocusCell;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 
@@ -323,9 +362,11 @@ export class Manual3DView {
     this.group = null;
     this.grid = null;
     this.stepFrame = null;
-    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null };
+    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null, belowMode: 'dim' };
     this.preset = 'se';
     this.hasFramed = false;
+    this._focusAnim = null;
+    this.controls.addEventListener('start', () => { this._focusAnim = null; });
     this.running = false;
     this.raf = 0;
 
@@ -347,6 +388,17 @@ export class Manual3DView {
       const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       const hit = this.pick(ndc);
       if (this.onHoverCell) this.onHoverCell(hit, e);
+    });
+    canvas.addEventListener('dblclick', (e) => {
+      if (!this.v || !this.group) return;
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      const hit = this.pick(ndc);
+      if (hit) {
+        this.focusOnCell(hit);
+        if (this.onFocusCell) this.onFocusCell(hit);
+      }
     });
     canvas.addEventListener('pointerleave', () => {
       this.hoverBox.visible = false;
@@ -372,6 +424,7 @@ export class Manual3DView {
     this.v = v;
     if (!v) {
       this.hasFramed = false;
+      this._focusAnim = null;
       disposeBlockGroup(this.group);
       this.group = null;
       if (this.stepFrame) { this.scene.remove(this.stepFrame); this.stepFrame.geometry.dispose(); this.stepFrame = null; }
@@ -387,9 +440,44 @@ export class Manual3DView {
     this.rebuild();
   }
 
+  focusOnCell(cell, { animate = true } = {}) {
+    if (!cell || !this.v) return;
+    const { W, D } = this.v;
+    const endTarget = new THREE.Vector3(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    this.hasFramed = true;
+    if (!animate) {
+      this._focusAnim = null;
+      this.controls.target.copy(endTarget);
+      this.camera.position.copy(endTarget).add(offset);
+      this.controls.update();
+      return;
+    }
+    this._focusAnim = {
+      startTarget: this.controls.target.clone(),
+      endTarget,
+      offset,
+      t0: performance.now(),
+      duration: 220,
+    };
+    this.hoverBox.position.copy(endTarget);
+    this.hoverBox.visible = true;
+  }
+
+  _tickFocus() {
+    const a = this._focusAnim;
+    if (!a) return;
+    const p = Math.min(1, (performance.now() - a.t0) / a.duration);
+    const k = 1 - Math.pow(1 - p, 3);
+    this.controls.target.lerpVectors(a.startTarget, a.endTarget, k);
+    this.camera.position.copy(this.controls.target).add(a.offset);
+    if (p >= 1) this._focusAnim = null;
+  }
+
   setCameraPreset(preset = 'se', focusBox = this.stepOpts.focusBox, { preserveView = false } = {}) {
     this.preset = preset;
     if (!this.v) return;
+    this._focusAnim = null;
     if (preserveView && this.hasFramed) {
       const t = this.controls.target;
       const curDist = this.camera.position.distanceTo(t);
@@ -453,6 +541,7 @@ export class Manual3DView {
       maxLayer: yEnd,
       activeYMin: yStart,
       activeYMax: yEnd,
+      belowMode: this.stepOpts.belowMode || 'dim',
       partFilter: this.stepOpts.filter,
       highlightKey: this.stepOpts.highlightKey,
       colorMode: this.stepOpts.colorMode || 'material',
@@ -490,6 +579,7 @@ export class Manual3DView {
     const tick = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(tick);
+      this._tickFocus();
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     };
