@@ -17,7 +17,13 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="logo">▦</span> Shape Layers</div>
+    <div class="topbar-left">
+      <div class="brand" title="Shape Layers"><span class="logo">▦</span> <span class="brand-text">Shape Layers</span></div>
+      <div class="tb-panel-toggles" id="tb-panel-toggles">
+        <button type="button" id="btn-toggle-left" class="tb-icon-btn" title="Toggle left panel (Build tools &amp; shapes)">◧</button>
+        <button type="button" id="btn-toggle-right" class="tb-icon-btn" title="Toggle right panel (Size, layers &amp; materials)">◨</button>
+      </div>
+    </div>
     <nav class="tabs steps" role="tablist" aria-label="Steps">
       <button class="tab tab-layouts" data-view="layouts" title="Follow ready-made buildings grouped by architectural style (L)"><b>🏰</b><span>Layouts<small>by style</small></span></button>
       <span class="step-div" aria-hidden="true"></span>
@@ -30,12 +36,12 @@
       <button class="tab tab-materials" data-view="materials" title="Full Materials &amp; Survival gathering checklist (4 / M)"><b>📦</b><span>Materials<small>survival &amp; list</small></span></button>
     </nav>
     <div class="file">
-      <button id="btn-builds" title="Saved Builds library — save, load &amp; switch between builds">🗂 Builds</button>
-      <button id="btn-focus" title="Focus / Zen mode — collapse sidebars for full-screen building (Tab)">⛶ Focus</button>
-      <button id="btn-shortcuts" title="Keyboard shortcuts (?)">⌨</button>
-      <button id="btn-help" title="Getting started">? Help</button>
-      <label class="switch" title="Show every setting, including fine-tuning options"><input type="checkbox" id="adv-toggle" /><span class="track"></span> Advanced</label>
-      <div class="menu">
+      <button id="btn-builds" title="Saved Builds library — save, load &amp; switch between builds">🗂 <span class="btn-lbl">Builds</span></button>
+      <button id="btn-focus" class="tb-secondary" title="Focus / Zen mode — collapse sidebars for full-screen building (Tab)">⛶ Focus</button>
+      <button id="btn-shortcuts" class="tb-secondary" title="Keyboard shortcuts (?)">⌨</button>
+      <button id="btn-help" class="tb-secondary" title="Getting started">? Help</button>
+      <label class="switch tb-secondary" title="Show every setting, including fine-tuning options"><input type="checkbox" id="adv-toggle" /><span class="track"></span> Advanced</label>
+      <div class="menu tb-secondary">
         <button id="btn-file">File ▾</button>
         <div class="menu-list" id="file-menu" hidden>
           <button id="btn-new">New project</button>
@@ -43,8 +49,8 @@
           <button id="btn-save">Save project (.json)</button>
         </div>
       </div>
-      <button id="btn-litematica" class="primary" title="Export directly to Litematica (.litematic) with sub-regions &amp; schematics folder sync">⚡ Litematica</button>
-      <div class="menu">
+      <button id="btn-litematica" class="primary" title="Export directly to Litematica (.litematic) with sub-regions &amp; schematics folder sync">⚡ <span class="btn-lbl">Litematica</span></button>
+      <div class="menu tb-secondary">
         <button id="btn-export" title="Download your build in other formats">Export ▾</button>
         <div class="menu-list" id="export-menu" hidden>
           <button data-export="litematic"><b>⚡ Litematica Studio (.litematic)</b><small>Native sub-regions, origin anchor &amp; direct schematics/ folder save</small></button>
@@ -56,13 +62,40 @@
           <button data-export="layer-png"><b>Current 2D view (.png)</b><small>The layer or section on screen</small></button>
         </div>
       </div>
-      <button id="btn-theme" title="Toggle light/dark">◐</button>
+      <button id="btn-theme" class="tb-secondary" title="Toggle light/dark">◐</button>
+      <div class="menu tb-more-wrap">
+        <button type="button" id="btn-more" title="More tools, File, Export &amp; Theme">⋯</button>
+        <div class="menu-list more-menu" id="more-menu" hidden>
+          <div class="more-menu-sec">Project</div>
+          <button type="button" id="more-new">New project</button>
+          <button type="button" id="more-open">Open project (.json)…</button>
+          <button type="button" id="more-save">Save project (.json)</button>
+          <div class="more-menu-sec">Export</div>
+          <button type="button" data-export="schem"><b>WorldEdit Schematic (.schem)</b><small>Sponge v2 schematic</small></button>
+          <button type="button" data-export="nbt"><b>Vanilla Structure (.nbt)</b><small>Create Mod &amp; Structure Blocks</small></button>
+          <button type="button" data-export="sheet"><b>Printable building manual</b><small>Print or save as PDF</small></button>
+          <button type="button" data-export="materials"><b>Material list (.csv)</b><small>Stacks &amp; raw materials</small></button>
+          <button type="button" data-export="mcfunction"><b>Commands (.mcfunction)</b><small>Datapack / command blocks</small></button>
+          <button type="button" data-export="layer-png"><b>Current 2D view (.png)</b><small>Save active layer image</small></button>
+          <div class="more-menu-sec">View &amp; Help</div>
+          <label class="more-menu-chk"><input type="checkbox" id="more-adv-toggle" /><span>Advanced settings</span></label>
+          <button type="button" id="more-focus">⛶ Focus / Collapse panels (Tab)</button>
+          <button type="button" id="more-shortcuts">⌨ Keyboard shortcuts (?)</button>
+          <button type="button" id="more-help">? Getting started</button>
+          <button type="button" id="more-theme">◐ Toggle light / dark theme</button>
+        </div>
+      </div>
       <input type="file" id="file-input" accept=".json,application/json" hidden />
     </div>
   </header>
 
   <div class="app" id="workspace">
+    <div class="panel-backdrop" id="panel-backdrop" hidden></div>
     <aside class="panel left">
+      <div class="panel-drawer-bar">
+        <b>Build Tools &amp; Shapes</b>
+        <button type="button" class="icon-btn" id="close-left-panel" title="Close panel (Esc)">✕</button>
+      </div>
       <section class="add-section">
         <h2>Add to your build</h2>
         <div class="seg add-tabs" id="add-tabs">
@@ -146,38 +179,45 @@
         <div class="manual-topbar">
           <div class="seg manual-modes" id="manual-modes" role="tablist" aria-label="Instruction style">
             <button type="button" data-mview="split" class="active" title="Side-by-side 2D blueprint + elevated 3D ground-up build view">⊞ Split</button>
-            <button type="button" data-mview="2d" title="Full-screen 2D top-down plan &amp; front/side cross-sections">▦ 2D Plan</button>
-            <button type="button" data-mview="3d" title="Full-screen interactive 3D ground-up view from above">🧊 3D Build-Up</button>
+            <button type="button" data-mview="2d" title="Full-screen 2D top-down plan &amp; front/side cross-sections">▦ 2D<span class="m-lbl-extra"> Plan</span></button>
+            <button type="button" data-mview="3d" title="Full-screen interactive 3D ground-up view from above">🧊 3D<span class="m-lbl-extra"> Build-Up</span></button>
             <button type="button" data-mview="booklet" title="LEGO-style visual step booklet with mini 3D + 2D cards &amp; parts lists">📖 Booklet</button>
           </div>
-          <div class="manual-angles" id="manual-angles" title="Elevated camera angle from above">
-            <button type="button" data-angle="nw" title="View from North-West above">↖ NW</button>
-            <button type="button" data-angle="ne" title="View from North-East above">↗ NE</button>
-            <button type="button" data-angle="se" class="active" title="View from South-East above">↘ SE</button>
-            <button type="button" data-angle="sw" title="View from South-West above">↙ SW</button>
-            <button type="button" data-angle="top" title="Straight down from above">⬇ Top</button>
+          <div class="manual-quick-bar">
+            <button type="button" id="manual-parts-toggle" class="manual-pill-btn" hidden title="Show / hide architectural parts &amp; build phases bar">🧱 Parts ▾</button>
+            <button type="button" id="manual-split-orient" class="manual-pill-btn" title="Switch Split view between Side-by-Side (⬌) and Top-Bottom (⬍)">⬌</button>
+            <button type="button" id="manual-fit-btn" class="manual-pill-btn" title="Refit / recenter views (F)">⌖ Fit</button>
+            <button type="button" id="manual-opts-toggle" class="manual-pill-btn manual-opts-toggle" title="Toggle camera angles, F3 coordinates, runs &amp; print options">⚙ Options ▾</button>
           </div>
-          <div class="manual-tools">
-            <label class="chk" title="Collapse identical consecutive layers into one Repeat ×N step"><input type="checkbox" id="manual-group-chk" checked /> Group ×N</label>
-            <label class="chk" title="Show straight wall block-run length numbers on the 2D blueprint"><input type="checkbox" id="manual-counts-chk" checked /> 123 Runs</label>
-            <label class="chk" title="Render vanilla Minecraft block textures inside zoomed-in 2D blueprint cells"><input type="checkbox" id="manual-tex2d-chk" checked /> Textures 2D</label>
-            <div class="menu f3-menu">
-              <button type="button" id="manual-f3-btn" title="Set real Minecraft F3 world coordinates for corner (0, 0, 0)">🧭 F3</button>
-              <div class="f3-pop" id="manual-f3-pop" hidden>
-                <div class="f3-pop-head">
-                  <b>Minecraft F3 Origin</b>
-                  <button type="button" id="manual-f3-reset" title="Reset world offset to 0, 0, 0">Reset</button>
-                </div>
-                <p class="f3-pop-hint">World coordinates of build corner (0, 0, 0). Rulers, hover tooltips, and Layer Y update live.</p>
-                <div class="f3-inputs">
-                  <label><span>X</span><input type="number" id="f3-x" step="1" value="0" /></label>
-                  <label><span>Y</span><input type="number" id="f3-y" step="1" value="0" /></label>
-                  <label><span>Z</span><input type="number" id="f3-z" step="1" value="0" /></label>
+          <div class="manual-opts-tray" id="manual-opts-tray">
+            <div class="manual-angles" id="manual-angles" title="Elevated camera angle from above">
+              <button type="button" data-angle="nw" title="View from North-West above">↖ NW</button>
+              <button type="button" data-angle="ne" title="View from North-East above">↗ NE</button>
+              <button type="button" data-angle="se" class="active" title="View from South-East above">↘ SE</button>
+              <button type="button" data-angle="sw" title="View from South-West above">↙ SW</button>
+              <button type="button" data-angle="top" title="Straight down from above">⬇ Top</button>
+            </div>
+            <div class="manual-tools">
+              <label class="chk" title="Collapse identical consecutive layers into one Repeat ×N step"><input type="checkbox" id="manual-group-chk" checked /> Group ×N</label>
+              <label class="chk" title="Show straight wall block-run length numbers on the 2D blueprint"><input type="checkbox" id="manual-counts-chk" checked /> 123 Runs</label>
+              <label class="chk" title="Render vanilla Minecraft block textures inside zoomed-in 2D blueprint cells"><input type="checkbox" id="manual-tex2d-chk" checked /> Textures 2D</label>
+              <div class="menu f3-menu">
+                <button type="button" id="manual-f3-btn" title="Set real Minecraft F3 world coordinates for corner (0, 0, 0)">🧭 F3</button>
+                <div class="f3-pop" id="manual-f3-pop" hidden>
+                  <div class="f3-pop-head">
+                    <b>Minecraft F3 Origin</b>
+                    <button type="button" id="manual-f3-reset" title="Reset world offset to 0, 0, 0">Reset</button>
+                  </div>
+                  <p class="f3-pop-hint">World coordinates of build corner (0, 0, 0). Rulers, hover tooltips, and Layer Y update live.</p>
+                  <div class="f3-inputs">
+                    <label><span>X</span><input type="number" id="f3-x" step="1" value="0" /></label>
+                    <label><span>Y</span><input type="number" id="f3-y" step="1" value="0" /></label>
+                    <label><span>Z</span><input type="number" id="f3-z" step="1" value="0" /></label>
+                  </div>
                 </div>
               </div>
+              <button type="button" id="manual-print-btn" title="Open printable LEGO-style building manual">🖨 Print</button>
             </div>
-            <button type="button" id="manual-fit-btn" title="Refit / recenter views (F)">⌖ Fit</button>
-            <button type="button" id="manual-print-btn" title="Open printable LEGO-style building manual">🖨 Print</button>
           </div>
         </div>
 
@@ -198,7 +238,7 @@
           <span class="mpb-text" id="manual-progress-text">0 / 0 layers built · 0%</span>
         </div>
 
-        <div class="manual-body" id="manual-body" data-layout="split">
+        <div class="manual-body" id="manual-body" data-layout="split" data-split-dir="horizontal">
           <div class="manual-pane manual-2d-pane" id="manual-2d-pane">
             <canvas id="layer-canvas"></canvas>
             <div class="section-bar" id="section-bar" hidden>
@@ -216,13 +256,16 @@
               </label>
             </div>
             <div class="tooltip" id="tooltip" hidden></div>
-            <div class="legend">
-              <span><i class="sw full"></i>Full</span>
-              <span><i class="sw bottom">b</i>Bot slab</span>
-              <span><i class="sw top">t</i>Top slab</span>
-              <span><i class="sw stair">▲</i>Stair</span>
-              <span><i class="sw stair upside">▲</i>Inv stair</span>
-              <span><i class="sw ghost"></i>Below</span>
+            <div class="legend-wrap" id="manual-legend-wrap">
+              <button type="button" id="manual-legend-toggle" class="legend-toggle" title="Show / hide 2D blueprint symbol legend">?</button>
+              <div class="legend" id="manual-legend">
+                <span><i class="sw full"></i>Full</span>
+                <span><i class="sw bottom">b</i>Bot slab</span>
+                <span><i class="sw top">t</i>Top slab</span>
+                <span><i class="sw stair">▲</i>Stair</span>
+                <span><i class="sw stair upside">▲</i>Inv stair</span>
+                <span><i class="sw ghost"></i>Below</span>
+              </div>
             </div>
           </div>
 
@@ -315,7 +358,7 @@
         <span class="sep"></span>
         <button type="button" id="btn-blocks-walk" title="First-Person Walkthrough at eye-height (V)">🚶 Walk</button>
         <button type="button" id="btn-blocks-swap" title="Swap any block type across the entire build">⇄ Swap blocks</button>
-        <span class="lbl muted-s">Hover a block for details</span>
+        <span class="lbl muted-s blocks-hover-hint">Hover a block for details</span>
       </div>
       <div class="walk-hud blocks-walk-hud" id="blocks-walk-hud" hidden>
         <span><b>Walkthrough</b> · WASD move · Drag look · Space/Shift up/down · R spawn</span>
@@ -328,6 +371,10 @@
     </main>
 
     <aside class="panel right">
+      <div class="panel-drawer-bar">
+        <b>Size, Layers &amp; Materials</b>
+        <button type="button" class="icon-btn" id="close-right-panel" title="Close panel (Esc)">✕</button>
+      </div>
       <section class="next-step" id="next-step">
         <h2>Next step</h2>
         <p>When the shape looks right, check it as real Minecraft blocks.</p>
@@ -406,6 +453,7 @@
   </div>
 
   <div class="layouts-view" id="layouts-view" hidden>
+    <div class="lb-insp-backdrop" id="lb-insp-backdrop" hidden></div>
     <aside class="lb-rail">
       <h2>Architectural styles</h2>
       <div class="lb-styles" id="lb-styles"></div>
@@ -420,13 +468,17 @@
         <div class="lb-head-controls">
           <div class="lb-cats" id="lb-cats"></div>
           <button type="button" id="lb-surprise-btn" class="lb-surprise-btn" title="Pick a random building &amp; roll fresh variations">🎲 Surprise Me</button>
+          <button type="button" id="lb-insp-toggle" class="lb-insp-toggle" title="Show / hide layout customization panel">⚙ Customize</button>
         </div>
       </div>
       <div class="lb-grid" id="lb-grid"></div>
     </main>
     <aside class="lb-inspector" id="lb-inspector">
       <div class="lb-insp-head">
-        <h2 id="lb-name"></h2>
+        <div class="lb-insp-title-row">
+          <h2 id="lb-name"></h2>
+          <button type="button" id="lb-insp-close" class="icon-btn lb-insp-close" title="Close customization panel">✕</button>
+        </div>
         <p class="muted" id="lb-desc"></p>
       </div>
       <div class="lb-previews">

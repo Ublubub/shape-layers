@@ -8,7 +8,7 @@ import { BLOCKS } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
-import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio } from './manual.js';
+import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio, resolveSplitOrientation } from './manual.js';
 import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
@@ -40,6 +40,13 @@ export class ManualView {
     this.showTextures2D = true;
     this.footerCollapsed = false;
     this.splitRatio = 0.5;
+    this.splitOrientPref = 'auto'; // 'auto' | 'horizontal' | 'vertical'
+    this.splitDir = 'horizontal';
+    this.partsCollapsed = null;    // null = auto (collapsed in compact width)
+    this.optsInlineCollapsed = false;
+    this.optsPopoverOpen = false;
+    this.legendCollapsed = null;   // null = auto (collapsed in compact width)
+    this.isCompactGuide = false;
     this.paletteScope = 'step'; // 'step' | 'section'
     this.paletteForm = 'all';   // 'all' | 'full' | 'slab' | 'stair' | 'wall_fence' | 'detail'
     this.highlightKey = null;
@@ -56,6 +63,14 @@ export class ManualView {
       if (savedFooter !== null) this.footerCollapsed = savedFooter === '1';
       const savedSplit = localStorage.getItem('shape-layers:splitRatio');
       if (savedSplit !== null) this.splitRatio = clampSplitRatio(parseFloat(savedSplit));
+      const savedOrient = localStorage.getItem('shape-layers:splitOrient');
+      if (savedOrient === 'auto' || savedOrient === 'horizontal' || savedOrient === 'vertical') this.splitOrientPref = savedOrient;
+      const savedParts = localStorage.getItem('shape-layers:partsCollapsed');
+      if (savedParts !== null) this.partsCollapsed = savedParts === '1';
+      const savedOpts = localStorage.getItem('shape-layers:optsCollapsed');
+      if (savedOpts !== null) this.optsInlineCollapsed = savedOpts === '1';
+      const savedLegend = localStorage.getItem('shape-layers:legendCollapsed');
+      if (savedLegend !== null) this.legendCollapsed = savedLegend === '1';
     } catch { /* ignore */ }
 
     this.partStats = [];
@@ -87,6 +102,7 @@ export class ManualView {
     this._applySplitRatio(this.splitRatio, false);
     this._applyFooterCollapsed(this.footerCollapsed, false);
     this._applyViewModeUI();
+    this._syncResponsiveGuide();
   }
 
   get filter() {
@@ -196,7 +212,7 @@ export class ManualView {
     $('manual-fit-btn').onclick = () => this.fitViews();
     $('manual-print-btn').onclick = () => this.printManual();
 
-    // Resizable Split-Pane Divider (drag left/right, double-click resets 50/50)
+    // Resizable Split-Pane Divider (drag left/right or top/bottom, double-click resets 50/50)
     const splitter = $('manual-splitter');
     const body = $('manual-body');
     if (splitter && body) {
@@ -211,8 +227,11 @@ export class ManualView {
       splitter.addEventListener('pointermove', (e) => {
         if (!dragging) return;
         const rect = body.getBoundingClientRect();
-        if (!rect.width) return;
-        const ratio = clampSplitRatio((e.clientX - rect.left) / rect.width);
+        const vert = this.splitDir === 'vertical';
+        const span = vert ? rect.height : rect.width;
+        if (!span) return;
+        const pos = vert ? (e.clientY - rect.top) : (e.clientX - rect.left);
+        const ratio = clampSplitRatio(pos / span);
         this._applySplitRatio(ratio, false);
         this.layerView.resize();
         this.view3d.resize();
@@ -231,6 +250,69 @@ export class ManualView {
         this._applySplitRatio(0.5, true);
         requestAnimationFrame(() => { this.layerView.resize(); this.view3d.resize(); });
       });
+    }
+
+    // Split orientation toggle (Side-by-Side ⬌ vs Top-Bottom ⬍)
+    const orientBtn = $('manual-split-orient');
+    if (orientBtn) {
+      orientBtn.onclick = () => {
+        this.splitOrientPref = this.splitDir === 'vertical' ? 'horizontal' : 'vertical';
+        try { localStorage.setItem('shape-layers:splitOrient', this.splitOrientPref); } catch { /* ignore */ }
+        this._syncSplitOrientation(true);
+      };
+    }
+
+    // Collapsible Architectural Parts bar toggle
+    const partsToggle = $('manual-parts-toggle');
+    if (partsToggle) {
+      partsToggle.onclick = () => {
+        const nextCollapsed = !this._isPartsBarCollapsed();
+        this.partsCollapsed = nextCollapsed;
+        try { localStorage.setItem('shape-layers:partsCollapsed', nextCollapsed ? '1' : '0'); } catch { /* ignore */ }
+        this._renderPartsBar();
+        this._resizeActiveCanvases();
+      };
+    }
+
+    // Collapsible Guide Options tray (inline collapse on wide screens, popover tray on compact screens)
+    const optsToggle = $('manual-opts-toggle');
+    const optsTray = $('manual-opts-tray');
+    if (optsToggle && optsTray) {
+      optsToggle.onclick = (e) => {
+        e.stopPropagation();
+        if (this.isCompactGuide) {
+          this.optsPopoverOpen = !this.optsPopoverOpen;
+          this._syncOptionsTrayUI();
+        } else {
+          this.optsInlineCollapsed = !this.optsInlineCollapsed;
+          try { localStorage.setItem('shape-layers:optsCollapsed', this.optsInlineCollapsed ? '1' : '0'); } catch { /* ignore */ }
+          this._syncOptionsTrayUI();
+        }
+      };
+      optsTray.addEventListener('click', (e) => e.stopPropagation());
+      document.addEventListener('click', () => {
+        if (this.optsPopoverOpen) {
+          this.optsPopoverOpen = false;
+          this._syncOptionsTrayUI();
+        }
+      });
+    }
+
+    // Collapsible 2D Blueprint Legend
+    const legendToggle = $('manual-legend-toggle');
+    if (legendToggle) {
+      legendToggle.onclick = () => {
+        const nextCollapsed = !this._isLegendCollapsed();
+        this.legendCollapsed = nextCollapsed;
+        try { localStorage.setItem('shape-layers:legendCollapsed', nextCollapsed ? '1' : '0'); } catch { /* ignore */ }
+        this._syncLegendUI();
+      };
+    }
+
+    // Container-aware responsive observer for the Building Guide
+    const wrap = $('layer-wrap');
+    if (wrap && typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => this._syncResponsiveGuide()).observe(wrap);
     }
 
     // First-Person Walkthrough controls inside 3D pane
@@ -269,6 +351,101 @@ export class ManualView {
 
   get isWalking() { return this.view3d.isWalking; }
 
+  closePopovers() {
+    const f3Pop = $('manual-f3-pop');
+    if (f3Pop) f3Pop.hidden = true;
+    if (this.optsPopoverOpen) {
+      this.optsPopoverOpen = false;
+      this._syncOptionsTrayUI();
+    }
+  }
+
+  _resizeActiveCanvases() {
+    requestAnimationFrame(() => {
+      if (this.active && (this.viewMode === 'split' || this.viewMode === '2d')) this.layerView.resize();
+      if (this.active && (this.viewMode === 'split' || this.viewMode === '3d')) this.view3d.resize();
+    });
+  }
+
+  _guideWidth() {
+    const wrap = $('layer-wrap');
+    return (wrap && wrap.clientWidth) || window.innerWidth || 960;
+  }
+
+  _isPartsBarCollapsed() {
+    if (this.partsCollapsed !== null) return this.partsCollapsed;
+    return this._guideWidth() < 1120;
+  }
+
+  _isLegendCollapsed() {
+    if (this.legendCollapsed !== null) return this.legendCollapsed;
+    return this._guideWidth() < 1120;
+  }
+
+  _syncOptionsTrayUI() {
+    const topbar = document.querySelector('#layer-wrap .manual-topbar');
+    const toggle = $('manual-opts-toggle');
+    if (!topbar || !toggle) return;
+    if (this.isCompactGuide) {
+      topbar.classList.remove('opts-collapsed');
+      topbar.classList.toggle('opts-open', this.optsPopoverOpen);
+      toggle.classList.toggle('active', this.optsPopoverOpen);
+      toggle.textContent = this.optsPopoverOpen ? '⚙ Options ▴' : '⚙ Options ▾';
+      toggle.title = 'Open / close camera angles, F3 origin, runs & print options';
+    } else {
+      topbar.classList.remove('opts-open');
+      this.optsPopoverOpen = false;
+      topbar.classList.toggle('opts-collapsed', this.optsInlineCollapsed);
+      toggle.classList.toggle('active', !this.optsInlineCollapsed);
+      toggle.textContent = this.optsInlineCollapsed ? '⚙ ▸' : '⚙ ▾';
+      toggle.title = this.optsInlineCollapsed ? 'Expand camera angles & guide tools' : 'Collapse camera angles & guide tools';
+    }
+  }
+
+  _syncLegendUI() {
+    const wrap = $('manual-legend-wrap');
+    const btn = $('manual-legend-toggle');
+    if (!wrap) return;
+    const collapsed = this._isLegendCollapsed();
+    wrap.classList.toggle('collapsed', collapsed);
+    if (btn) {
+      btn.title = collapsed ? 'Show 2D blueprint symbol legend' : 'Hide 2D blueprint symbol legend';
+    }
+  }
+
+  _syncSplitOrientation(triggerResize = false) {
+    const body = $('manual-body');
+    const splitter = $('manual-splitter');
+    const btn = $('manual-split-orient');
+    const dir = resolveSplitOrientation(this.splitOrientPref, this._guideWidth(), 700);
+    const changed = dir !== this.splitDir;
+    this.splitDir = dir;
+    if (body) body.dataset.splitDir = dir;
+    if (splitter) splitter.setAttribute('aria-orientation', dir === 'vertical' ? 'horizontal' : 'vertical');
+    if (btn) {
+      btn.hidden = this.viewMode !== 'split';
+      btn.textContent = dir === 'vertical' ? '⬍' : '⬌';
+      btn.title = dir === 'vertical'
+        ? 'Split layout: Top-Bottom (click to switch Side-by-Side)'
+        : 'Split layout: Side-by-Side (click to switch Top-Bottom)';
+    }
+    this._applySplitRatio(this.splitRatio, false);
+    if (triggerResize || changed) this._resizeActiveCanvases();
+  }
+
+  _syncResponsiveGuide() {
+    const wrap = $('layer-wrap');
+    const w = this._guideWidth();
+    const compact = w < 1180;
+    this.isCompactGuide = compact;
+    if (wrap) wrap.classList.toggle('manual-compact', compact);
+    this._syncOptionsTrayUI();
+    this._syncLegendUI();
+    this._syncSplitOrientation(false);
+    this._renderPartsBar();
+    if (this.active) this._resizeActiveCanvases();
+  }
+
   toggleWalk() {
     if (!this.v) return;
     if (this.viewMode !== 'split' && this.viewMode !== '3d') {
@@ -297,7 +474,11 @@ export class ManualView {
   _applySplitRatio(ratio, persist = false) {
     this.splitRatio = clampSplitRatio(ratio);
     const body = $('manual-body');
-    if (body) body.style.setProperty('--split-left', (this.splitRatio * 100).toFixed(2) + '%');
+    if (body) {
+      const pct = (this.splitRatio * 100).toFixed(2) + '%';
+      body.style.setProperty('--split-left', pct);
+      body.style.setProperty('--split-top', pct);
+    }
     if (persist) {
       try { localStorage.setItem('shape-layers:splitRatio', String(this.splitRatio)); } catch { /* ignore */ }
     }
@@ -311,10 +492,7 @@ export class ManualView {
     if (persist) {
       try { localStorage.setItem('shape-layers:footerCollapsed', this.footerCollapsed ? '1' : '0'); } catch { /* ignore */ }
     }
-    requestAnimationFrame(() => {
-      if (this.active && (this.viewMode === 'split' || this.viewMode === '2d')) this.layerView.resize();
-      if (this.active && (this.viewMode === 'split' || this.viewMode === '3d')) this.view3d.resize();
-    });
+    this._resizeActiveCanvases();
   }
 
   _updateFooterToggleLabel() {
@@ -425,11 +603,13 @@ export class ManualView {
     if (!on) {
       this.stopPlay();
       this.exitWalk();
+      this.closePopovers();
       this.view3d.stop();
       return;
     }
     this._sync3DLoop();
     requestAnimationFrame(() => {
+      this._syncResponsiveGuide();
       this.layerView.resize();
       this.view3d.resize();
       if (this.viewMode === 'booklet') this._renderBooklet();
@@ -550,6 +730,8 @@ export class ManualView {
     $('manual-2d-pane').hidden = !(this.viewMode === 'split' || this.viewMode === '2d');
     const splitter = $('manual-splitter');
     if (splitter) splitter.hidden = this.viewMode !== 'split';
+    const orientBtn = $('manual-split-orient');
+    if (orientBtn) orientBtn.hidden = this.viewMode !== 'split';
     $('manual-3d-pane').hidden = !(this.viewMode === 'split' || this.viewMode === '3d');
     $('manual-booklet').hidden = this.viewMode !== 'booklet';
     $('manual-footer').hidden = this.viewMode === 'booklet';
@@ -746,9 +928,27 @@ export class ManualView {
 
   _renderPartsBar() {
     const bar = $('manual-parts-bar');
+    const toggle = $('manual-parts-toggle');
     if (!bar) return;
     const multi = this.partStats.length > 1;
-    bar.hidden = !multi;
+    const collapsed = this._isPartsBarCollapsed();
+    if (toggle) {
+      toggle.hidden = !multi;
+      if (multi) {
+        const activePart = this.partMode !== 'all'
+          ? this.partStats.find((p) => p.partIndex === this.partIndex)
+          : null;
+        const arrow = collapsed ? '▸' : '▾';
+        toggle.textContent = activePart
+          ? `🧱 ${activePart.name} ${arrow}`
+          : `🧱 Parts (${this.partStats.length}) ${arrow}`;
+        toggle.classList.toggle('active', !!activePart || !collapsed);
+        toggle.title = collapsed
+          ? 'Expand architectural parts & build phases bar'
+          : 'Collapse architectural parts bar for more canvas space';
+      }
+    }
+    bar.hidden = !multi || collapsed;
     if (!multi) return;
 
     document.querySelectorAll('#manual-part-mode button').forEach((b) => b.classList.toggle('active', b.dataset.pmode === this.partMode));

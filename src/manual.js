@@ -756,5 +756,30 @@ export function applyBlockSwaps(v, swaps) {
   return { ...v, kind, mat, meta, custom };
 }
 
+// Determine effective Split-pane orientation ('horizontal' side-by-side vs 'vertical' stacked)
+// based on user preference ('auto' | 'horizontal' | 'vertical') and available container width.
+export function resolveSplitOrientation(pref = 'auto', containerWidth = 960, stackBelowPx = 700) {
+  if (pref === 'horizontal' || pref === 'vertical') return pref;
+  const w = Number.isFinite(containerWidth) ? containerWidth : 960;
+  return w < stackBelowPx ? 'vertical' : 'horizontal';
+}
+
+// Compute next left/right hidden state when toggling a sidebar in docked vs compact overlay-drawer mode.
+// In compact mode (<= 1320px), at most one overlay drawer is open at a time so the Building Guide stays clear.
+export function togglePanelVisibility(current, side, { compact = false } = {}) {
+  const cur = { left: !!(current && current.left), right: !!(current && current.right) };
+  if (side === 'left') {
+    const nextLeftHidden = !cur.left;
+    if (compact && !nextLeftHidden) return { left: false, right: true };
+    return { left: nextLeftHidden, right: cur.right };
+  }
+  if (side === 'right') {
+    const nextRightHidden = !cur.right;
+    if (compact && !nextRightHidden) return { left: true, right: false };
+    return { left: cur.left, right: nextRightHidden };
+  }
+  return cur;
+}
+
 
 

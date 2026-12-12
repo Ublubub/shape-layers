@@ -19,7 +19,7 @@ import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { ManualView } from './manualView.js';
 import { MaterialsView } from './materialsView.js';
 import { LitematicaView } from './litematicaView.js';
-import { orderBuildParts, formatWorldCoords, applyBlockSwaps, expandFamilySwaps, getSwapCandidates } from './manual.js';
+import { orderBuildParts, formatWorldCoords, applyBlockSwaps, expandFamilySwaps, getSwapCandidates, togglePanelVisibility } from './manual.js';
 import { computeMaterials, mcIconHTML, blockTextureInfo, prettyBlockName } from './materials.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
@@ -1572,6 +1572,8 @@ function setView(v) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
   $('workspace').hidden = v === 'layouts' || v === 'materials';
   if ($('btn-focus')) $('btn-focus').hidden = v === 'layouts' || v === 'materials';
+  if ($('tb-panel-toggles')) $('tb-panel-toggles').hidden = v === 'layouts' || v === 'materials';
+  if ((v === 'layouts' || v === 'materials') && window._closeCompactDrawers) window._closeCompactDrawers();
   $('layouts-view').hidden = v !== 'layouts';
   $('materials-view').hidden = v !== 'materials';
   if ($('blocks-walk-hud')) $('blocks-walk-hud').hidden = v !== 'blocks' || !blockView.isWalking;
@@ -1716,16 +1718,47 @@ function initViews() {
   });
   canvas.addEventListener('pointerleave', () => { $('block-tip').hidden = true; blockView.clearPick(); });
 
-  // Collapsible sidebars & Focus / Zen mode
+  // Collapsible sidebars, compact overlay drawers (<= 1320px) & Focus / Zen mode
   const ws = $('workspace');
   const btnFocus = $('btn-focus');
   const btnLeft = $('toggle-left-panel');
   const btnRight = $('toggle-right-panel');
-  const applyPanelState = ({ left, right }, persist = true) => {
+  const tbToggles = $('tb-panel-toggles');
+  const tbBtnLeft = $('btn-toggle-left');
+  const tbBtnRight = $('btn-toggle-right');
+  const closeLeft = $('close-left-panel');
+  const closeRight = $('close-right-panel');
+  const panelBackdrop = $('panel-backdrop');
+  const compactMq = window.matchMedia('(max-width: 1320px)');
+
+  let desktopPanels = { left: false, right: false };
+  try {
+    const raw = JSON.parse(localStorage.getItem('shape-layers:panels') || 'null');
+    if (raw && typeof raw === 'object') desktopPanels = { left: !!raw.left, right: !!raw.right };
+  } catch { /* ignore */ }
+
+  let isCompactLayout = compactMq.matches;
+  let panelState = isCompactLayout ? { left: true, right: true } : { ...desktopPanels };
+
+  const applyPanelState = (next, { persist = true, triggerResize = true } = {}) => {
     if (!ws) return;
-    ws.classList.toggle('hide-left', !!left);
-    ws.classList.toggle('hide-right', !!right);
-    const zen = !!left && !!right;
+    panelState = { left: !!next.left, right: !!next.right };
+    const { left, right } = panelState;
+    ws.classList.toggle('compact-layout', isCompactLayout);
+    ws.classList.toggle('hide-left', left);
+    ws.classList.toggle('hide-right', right);
+    const drawerOpen = isCompactLayout && (!left || !right);
+    if (panelBackdrop) panelBackdrop.hidden = !drawerOpen;
+    if (tbToggles) tbToggles.classList.toggle('visible', isCompactLayout || left || right);
+    if (tbBtnLeft) {
+      tbBtnLeft.classList.toggle('active', !left);
+      tbBtnLeft.title = left ? 'Open left panel (Build tools & shapes)' : 'Hide left panel';
+    }
+    if (tbBtnRight) {
+      tbBtnRight.classList.toggle('active', !right);
+      tbBtnRight.title = right ? 'Open right panel (Size, layers & materials)' : 'Hide right panel';
+    }
+    const zen = left && right;
     if (btnFocus) {
       btnFocus.classList.toggle('active', zen);
       btnFocus.textContent = zen ? '⤡ Panels' : '⛶ Focus';
@@ -1738,29 +1771,60 @@ function initViews() {
       btnRight.textContent = right ? '‹' : '›';
       btnRight.title = right ? 'Expand right panel' : 'Collapse right panel';
     }
-    if (persist) {
-      try { localStorage.setItem('shape-layers:panels', JSON.stringify({ left: !!left, right: !!right })); } catch { /* ignore */ }
+    if (persist && !isCompactLayout) {
+      desktopPanels = { left, right };
+      try { localStorage.setItem('shape-layers:panels', JSON.stringify(desktopPanels)); } catch { /* ignore */ }
     }
-    requestAnimationFrame(() => {
-      resize();
-      if (view === 'layers') {
-        manualView.layerView.resize();
-        manualView.view3d.resize();
-      }
-    });
+    if (triggerResize) {
+      requestAnimationFrame(() => {
+        resize();
+        if (view === 'layers') {
+          manualView.layerView.resize();
+          manualView.view3d.resize();
+        }
+      });
+    }
   };
-  let savedPanels = { left: false, right: false };
-  try {
-    const raw = JSON.parse(localStorage.getItem('shape-layers:panels') || 'null');
-    if (raw && typeof raw === 'object') savedPanels = { left: !!raw.left, right: !!raw.right };
-  } catch { /* ignore */ }
-  applyPanelState(savedPanels, false);
+
+  const toggleSide = (side) => {
+    const next = togglePanelVisibility(panelState, side, { compact: isCompactLayout });
+    applyPanelState(next, { persist: !isCompactLayout, triggerResize: !isCompactLayout });
+  };
+
+  const syncCompactBreakpoint = () => {
+    const nextCompact = compactMq.matches;
+    if (nextCompact === isCompactLayout) return;
+    isCompactLayout = nextCompact;
+    if (isCompactLayout) {
+      applyPanelState({ left: true, right: true }, { persist: false, triggerResize: true });
+    } else {
+      applyPanelState(desktopPanels, { persist: false, triggerResize: true });
+    }
+  };
+  if (typeof compactMq.addEventListener === 'function') compactMq.addEventListener('change', syncCompactBreakpoint);
+  else if (typeof compactMq.addListener === 'function') compactMq.addListener(syncCompactBreakpoint);
+
+  applyPanelState(panelState, { persist: false, triggerResize: false });
 
   let preFocusPanels = { left: false, right: false };
+  window._closeCompactDrawers = () => {
+    if (isCompactLayout && (!panelState.left || !panelState.right)) {
+      applyPanelState({ left: true, right: true }, { persist: false, triggerResize: false });
+    }
+  };
+  window._hasOpenCompactDrawer = () => isCompactLayout && (!panelState.left || !panelState.right);
   window._toggleFocusMode = () => {
     if (!ws || ws.hidden) return;
-    const isLeft = ws.classList.contains('hide-left');
-    const isRight = ws.classList.contains('hide-right');
+    if (isCompactLayout) {
+      if (!panelState.left || !panelState.right) {
+        applyPanelState({ left: true, right: true }, { persist: false, triggerResize: false });
+      } else {
+        applyPanelState({ left: true, right: false }, { persist: false, triggerResize: false });
+      }
+      return;
+    }
+    const isLeft = panelState.left;
+    const isRight = panelState.right;
     if (isLeft && isRight) {
       applyPanelState(preFocusPanels.left && preFocusPanels.right ? { left: false, right: false } : preFocusPanels);
     } else {
@@ -1769,8 +1833,13 @@ function initViews() {
     }
   };
   if (btnFocus) btnFocus.onclick = () => window._toggleFocusMode();
-  if (btnLeft) btnLeft.onclick = () => applyPanelState({ left: !ws.classList.contains('hide-left'), right: ws.classList.contains('hide-right') });
-  if (btnRight) btnRight.onclick = () => applyPanelState({ left: ws.classList.contains('hide-left'), right: !ws.classList.contains('hide-right') });
+  if (btnLeft) btnLeft.onclick = () => toggleSide('left');
+  if (btnRight) btnRight.onclick = () => toggleSide('right');
+  if (tbBtnLeft) tbBtnLeft.onclick = () => toggleSide('left');
+  if (tbBtnRight) tbBtnRight.onclick = () => toggleSide('right');
+  if (closeLeft) closeLeft.onclick = () => applyPanelState({ ...panelState, left: true }, { persist: !isCompactLayout, triggerResize: !isCompactLayout });
+  if (closeRight) closeRight.onclick = () => applyPanelState({ ...panelState, right: true }, { persist: !isCompactLayout, triggerResize: !isCompactLayout });
+  if (panelBackdrop) panelBackdrop.onclick = () => window._closeCompactDrawers();
 
   $('btn-undo').onclick = undo;
   $('btn-redo').onclick = redo;
@@ -1910,7 +1979,7 @@ function initFile() {
   };
 
   const menu = $('export-menu');
-  $('btn-export').onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; $('file-menu').hidden = true; };
+  $('btn-export').onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; $('file-menu').hidden = true; if ($('more-menu')) $('more-menu').hidden = true; };
   document.addEventListener('click', () => { menu.hidden = true; });
   menu.querySelectorAll('[data-export]').forEach((b) => b.onclick = () => doExport(b.dataset.export));
 
@@ -2760,20 +2829,75 @@ function openShortcuts() {
 function initUX() {
   // File menu
   const fm = $('file-menu');
-  $('btn-file').onclick = (e) => { e.stopPropagation(); fm.hidden = !fm.hidden; $('export-menu').hidden = true; };
-  document.addEventListener('click', () => { fm.hidden = true; });
+  const mm = $('more-menu');
+  $('btn-file').onclick = (e) => { e.stopPropagation(); fm.hidden = !fm.hidden; $('export-menu').hidden = true; if (mm) mm.hidden = true; };
+  document.addEventListener('click', () => { fm.hidden = true; if (mm) mm.hidden = true; });
   fm.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { fm.hidden = true; }));
+
+  // Compact topbar overflow menu (⋯)
+  if ($('btn-more') && mm) {
+    $('btn-more').onclick = (e) => {
+      e.stopPropagation();
+      mm.hidden = !mm.hidden;
+      fm.hidden = true;
+      $('export-menu').hidden = true;
+      if ($('more-focus')) $('more-focus').hidden = view === 'layouts' || view === 'materials';
+    };
+    mm.addEventListener('click', (e) => e.stopPropagation());
+    const closeMore = () => { mm.hidden = true; };
+    if ($('more-new')) $('more-new').onclick = () => { closeMore(); $('btn-new').click(); };
+    if ($('more-open')) $('more-open').onclick = () => { closeMore(); $('btn-open').click(); };
+    if ($('more-save')) $('more-save').onclick = () => { closeMore(); $('btn-save').click(); };
+    mm.querySelectorAll('[data-export]').forEach((b) => {
+      b.onclick = () => { closeMore(); doExport(b.dataset.export); };
+    });
+    if ($('more-focus')) $('more-focus').onclick = () => { closeMore(); if (window._toggleFocusMode) window._toggleFocusMode(); };
+    if ($('more-shortcuts')) $('more-shortcuts').onclick = () => { closeMore(); openShortcuts(); };
+    if ($('more-help')) $('more-help').onclick = () => { closeMore(); openWelcome(); };
+    if ($('more-theme')) $('more-theme').onclick = () => { closeMore(); $('btn-theme').click(); };
+  }
+
+  // Compact Layouts inspector slide-over drawer (<= 980px)
+  const lv = $('layouts-view');
+  const lbToggle = $('lb-insp-toggle');
+  const lbClose = $('lb-insp-close');
+  const lbBackdrop = $('lb-insp-backdrop');
+  const lbGrid = $('lb-grid');
+  const lbCompactMq = window.matchMedia('(max-width: 980px)');
+  const setLbInspOpen = (open) => {
+    if (!lv) return;
+    const on = !!open && lbCompactMq.matches;
+    lv.classList.toggle('insp-open', on);
+    if (lbToggle) lbToggle.classList.toggle('active', on);
+    if (lbBackdrop) lbBackdrop.hidden = !on;
+    if (on && layoutBrowser) requestAnimationFrame(() => layoutBrowser.refresh());
+  };
+  window._closeLbInspector = () => setLbInspOpen(false);
+  window._isLbInspectorOpen = () => !!(lv && lv.classList.contains('insp-open'));
+  if (lbToggle) lbToggle.onclick = () => setLbInspOpen(!lv.classList.contains('insp-open'));
+  if (lbClose) lbClose.onclick = () => setLbInspOpen(false);
+  if (lbBackdrop) lbBackdrop.onclick = () => setLbInspOpen(false);
+  if (lbGrid) {
+    lbGrid.addEventListener('click', (e) => {
+      if (lbCompactMq.matches && e.target.closest('.lb-card')) setLbInspOpen(true);
+    });
+  }
+  const syncLbCompact = () => { if (!lbCompactMq.matches) setLbInspOpen(false); };
+  if (typeof lbCompactMq.addEventListener === 'function') lbCompactMq.addEventListener('change', syncLbCompact);
+  else if (typeof lbCompactMq.addListener === 'function') lbCompactMq.addListener(syncLbCompact);
 
   // Advanced switch: fine-tuning settings stay out of the way until asked for
   const setAdv = (on) => {
     document.body.classList.toggle('show-adv', on);
     $('adv-toggle').checked = on;
+    if ($('more-adv-toggle')) $('more-adv-toggle').checked = on;
     try { localStorage.setItem('shape-layers:advanced', on ? '1' : '0'); } catch { /* ignore */ }
   };
   let adv = false;
   try { adv = localStorage.getItem('shape-layers:advanced') === '1'; } catch { /* ignore */ }
   setAdv(adv);
   $('adv-toggle').onchange = (e) => setAdv(e.target.checked);
+  if ($('more-adv-toggle')) $('more-adv-toggle').onchange = (e) => setAdv(e.target.checked);
 
   // Add tabs (Builders / Shapes / Stamps)
   const setAdd = (k) => {
@@ -3265,6 +3389,23 @@ function initKeys() {
       closeBuildsDrawer();
       return;
     }
+    if (e.key === 'Escape') {
+      if ($('more-menu') && !$('more-menu').hidden) {
+        e.preventDefault();
+        $('more-menu').hidden = true;
+        return;
+      }
+      if (window._hasOpenCompactDrawer && window._hasOpenCompactDrawer()) {
+        e.preventDefault();
+        window._closeCompactDrawers();
+        return;
+      }
+      if (window._isLbInspectorOpen && window._isLbInspectorOpen()) {
+        e.preventDefault();
+        window._closeLbInspector();
+        return;
+      }
+    }
     if (document.querySelector('dialog[open]')) return;
     const mod = e.ctrlKey || e.metaKey;
     if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
@@ -3310,8 +3451,7 @@ function initKeys() {
     else if (view === 'design' && k === 'escape') select(null);
     else if (view === 'layers' && k === 'escape') {
       manualView.clearMeasure();
-      const f3Pop = $('manual-f3-pop');
-      if (f3Pop) f3Pop.hidden = true;
+      manualView.closePopovers();
     }
     else if (e.key === 'Tab' && !e.shiftKey && view !== 'layouts' && view !== 'materials') {
       e.preventDefault();

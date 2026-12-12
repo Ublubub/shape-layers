@@ -21,6 +21,8 @@ import {
   expandFamilySwaps,
   getSwapCandidates,
   applyBlockSwaps,
+  resolveSplitOrientation,
+  togglePanelVisibility,
 } from '../src/manual.js';
 
 function invBox(cx, cy, cz, sx, sy, sz) {
@@ -402,6 +404,27 @@ test('applyBlockSwaps remaps standard & custom blocks without mutating source an
   const customOut = applyBlockSwaps(src, { stone_brick_stairs: 'bamboo_mosaic_stairs' });
   assert.equal(customOut.kind[3], CUSTOM);
   assert.ok(customOut.custom[customOut.meta[3]].startsWith('bamboo_mosaic_stairs[facing='));
+});
+
+test('resolveSplitOrientation keeps half-1080p (~960px) side-by-side and stacks automatically below 700px unless overridden', () => {
+  assert.equal(resolveSplitOrientation('auto', 1920), 'horizontal');
+  assert.equal(resolveSplitOrientation('auto', 960), 'horizontal');
+  assert.equal(resolveSplitOrientation('auto', 700), 'horizontal');
+  assert.equal(resolveSplitOrientation('auto', 640), 'vertical');
+  // Explicit user preferences override auto breakpoint
+  assert.equal(resolveSplitOrientation('vertical', 1920), 'vertical');
+  assert.equal(resolveSplitOrientation('horizontal', 500), 'horizontal');
+});
+
+test('togglePanelVisibility allows dual docked panels on fullscreen and enforces single overlay drawer in compact mode', () => {
+  // Desktop docked mode: toggling left does not touch right
+  assert.deepEqual(togglePanelVisibility({ left: true, right: false }, 'left', { compact: false }), { left: false, right: false });
+  assert.deepEqual(togglePanelVisibility({ left: false, right: false }, 'right', { compact: false }), { left: false, right: true });
+
+  // Compact half-screen drawer mode: opening one drawer auto-closes the opposite drawer
+  assert.deepEqual(togglePanelVisibility({ left: true, right: true }, 'left', { compact: true }), { left: false, right: true });
+  assert.deepEqual(togglePanelVisibility({ left: false, right: true }, 'right', { compact: true }), { left: true, right: false });
+  assert.deepEqual(togglePanelVisibility({ left: true, right: false }, 'right', { compact: true }), { left: true, right: true });
 });
 
 
