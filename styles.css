@@ -2422,7 +2422,8 @@ dialog.lit-dialog::backdrop {
   align-items: center;
   gap: 6px;
 }
-.manual-walk-btn {
+.manual-walk-btn,
+.manual-glow-btn {
   padding: 3px 9px;
   font-size: 11px;
   font-weight: 600;
@@ -2431,6 +2432,8 @@ dialog.lit-dialog::backdrop {
   box-shadow: 0 2px 10px rgba(0,0,0,.25);
 }
 .manual-walk-btn.active,
+.manual-glow-btn.active,
+#btn-blocks-glow.active,
 #btn-blocks-walk.active,
 #btn-blocks-swap.active,
 #mat-swap-btn.active {
@@ -2438,6 +2441,10 @@ dialog.lit-dialog::backdrop {
   border-color: var(--accent);
   color: var(--accent);
   font-weight: 600;
+}
+.manual-glow-btn.active,
+#btn-blocks-glow.active {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 .manual-3d-below {
   margin: 0;
@@ -2457,6 +2464,89 @@ dialog.lit-dialog::backdrop {
   color: var(--accent-ink);
   border-color: var(--accent);
   font-weight: 600;
+}
+
+/* Active-Layer 3D Glow Color Key */
+.glow-legend {
+  --gl-block: #4dff88;
+  --gl-slab: #38e8ff;
+  --gl-stair: #ffb830;
+  --gl-wall: #f472ff;
+  --gl-detail: #ff6b8b;
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  z-index: 6;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(0,0,0,.25);
+  backdrop-filter: blur(4px);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.glow-legend[hidden] { display: none; }
+.glow-legend.blocks-glow-legend {
+  left: 12px;
+  right: auto;
+  bottom: 10px;
+}
+:root[data-resolved-theme="light"] .glow-legend {
+  --gl-block: #16a34a;
+  --gl-slab: #0284c7;
+  --gl-stair: #d97706;
+  --gl-wall: #c026d3;
+  --gl-detail: #e11d48;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, .12);
+}
+.glow-legend .gl-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.glow-legend .gl-sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1.5px solid var(--gl-c);
+  background: color-mix(in srgb, var(--gl-c) 26%, transparent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--gl-c) 75%, transparent);
+  flex: none;
+}
+.glow-legend .gl-block { --gl-c: var(--gl-block); }
+.glow-legend .gl-slab { --gl-c: var(--gl-slab); }
+.glow-legend .gl-slab .gl-sw {
+  height: 6px;
+  margin-top: 3px;
+}
+.glow-legend .gl-stair { --gl-c: var(--gl-stair); }
+.glow-legend .gl-stair .gl-sw {
+  border: none;
+  background: var(--gl-c);
+  clip-path: polygon(0 45%, 48% 45%, 48% 0, 100% 0, 100% 100%, 0 100%);
+  filter: drop-shadow(0 0 3px var(--gl-c));
+  box-shadow: none;
+}
+.glow-legend .gl-wall { --gl-c: var(--gl-wall); }
+.glow-legend .gl-wall .gl-sw {
+  width: 6px;
+  height: 11px;
+  margin: 0 2px;
+}
+.glow-legend .gl-detail { --gl-c: var(--gl-detail); }
+.glow-legend .gl-detail .gl-sw {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
 }
 
 /* One-Click Jump to Part Span Pill */
@@ -3269,12 +3359,18 @@ dialog.lit-dialog::backdrop {
 .legend-wrap.collapsed .legend { display: none; }
 
 /* Compact polish for Building Guide panes & footer at half-1080p (~960px) */
+@media (max-width: 1480px) {
+  .manual-body[data-layout="split"] .manual-3d-hint { display: none !important; }
+}
 @media (max-width: 1120px) {
   .manual-3d-hint { display: none !important; }
   .manual-3d-badge { font-size: 11px; padding: 2px 7px; top: 6px; left: 8px; }
-  .manual-3d-top-right { top: 6px; right: 8px; gap: 4px; }
+  .manual-3d-top-right { top: 6px; right: 8px; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
   .manual-walk-btn,
+  .manual-glow-btn,
   .manual-3d-below button { padding: 2px 7px; font-size: 10.5px; }
+  .glow-legend { gap: 6px; padding: 2px 8px; font-size: 10px; right: 8px; bottom: 6px; }
+  .glow-legend.blocks-glow-legend { left: 8px; right: auto; bottom: 8px; }
   .manual-footer { padding: 5px 8px; gap: 5px; }
   .manual-step-nav { gap: 5px; }
   .manual-step-nav button { padding: 4px 8px; font-size: 12px; }

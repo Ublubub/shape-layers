@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
 import { stateColor, stateLabel, shapeFamily, parseState } from './blockstates.js';
-import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn } from './manual.js';
+import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn, OUTLINE_FORMS, classifyOutlineForm } from './manual.js';
 import { fallbackTexture, getBlockMaterial } from './blockTextures.js';
 
 export class FirstPersonWalk {
@@ -190,12 +190,210 @@ export const ghostMaterial = new THREE.MeshLambertMaterial({
   depthWrite: false,
 });
 
+// ---------------------------------------------------------------- Active-layer glowing outlines
+const outlinePulseUniform = { value: 1.0 };
+export function tickOutlinePulse(now = performance.now()) {
+  outlinePulseUniform.value = 0.88 + 0.12 * Math.sin(now * 0.0032);
+}
+
+const edgePositionsCache = new Map();
+function getEdgePositions(geoKey, geo) {
+  if (edgePositionsCache.has(geoKey)) return edgePositionsCache.get(geoKey);
+  if (!geo || !geo.attributes || !geo.attributes.position || geo.attributes.position.count === 0) {
+    edgePositionsCache.set(geoKey, null);
+    return null;
+  }
+  const edges = new THREE.EdgesGeometry(geo, 22);
+  const posAttr = edges.getAttribute('position');
+  const arr = posAttr && posAttr.count ? new Float32Array(posAttr.array) : null;
+  edges.dispose();
+  edgePositionsCache.set(geoKey, arr);
+  return arr;
+}
+
+const haloGeoCache = new Map();
+function getHaloGeometry(geoKey, geo) {
+  if (haloGeoCache.has(geoKey)) return haloGeoCache.get(geoKey);
+  const pos = geo && geo.attributes && geo.attributes.position;
+  const norm = geo && geo.attributes && geo.attributes.normal;
+  if (!pos || !norm || pos.count === 0) {
+    haloGeoCache.set(geoKey, null);
+    return null;
+  }
+  // Average face normals per quantized vertex position so extruded BackSide hulls form a seamless glowing halo.
+  const accum = new Map();
+  const keys = new Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 1000)},${Math.round(pos.getY(i) * 1000)},${Math.round(pos.getZ(i) * 1000)}`;
+    keys[i] = k;
+    let sum = accum.get(k);
+    if (!sum) { sum = [0, 0, 0]; accum.set(k, sum); }
+    sum[0] += norm.getX(i);
+    sum[1] += norm.getY(i);
+    sum[2] += norm.getZ(i);
+  }
+  const smooth = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const sum = accum.get(keys[i]);
+    const len = Math.hypot(sum[0], sum[1], sum[2]);
+    if (len > 1e-4) {
+      // Scale slightly so mitered cube corners don't over-expand relative to flat faces
+      smooth[i * 3] = sum[0] / len;
+      smooth[i * 3 + 1] = sum[1] / len;
+      smooth[i * 3 + 2] = sum[2] / len;
+    } else {
+      smooth[i * 3] = norm.getX(i);
+      smooth[i * 3 + 1] = norm.getY(i);
+      smooth[i * 3 + 2] = norm.getZ(i);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', pos);
+  g.setAttribute('smoothNormal', new THREE.BufferAttribute(smooth, 3));
+  if (geo.index) g.setIndex(geo.index);
+  haloGeoCache.set(geoKey, g);
+  return g;
+}
+
+const outlineMatCache = new Map();
+function getOutlineMaterials(form, lightTheme) {
+  const key = `${form}|${lightTheme ? 'L' : 'D'}`;
+  if (outlineMatCache.has(key)) return outlineMatCache.get(key);
+  const spec = OUTLINE_FORMS[form] || OUTLINE_FORMS.block;
+  const baseColor = new THREE.Color(lightTheme ? spec.light : spec.dark);
+  const lineColor = lightTheme ? baseColor.clone() : baseColor.clone().lerp(new THREE.Color(0xffffff), 0.14);
+
+  // 1) Crisp neon edge wireframe pulled slightly along camera ray in view space (zero z-fighting, zero screen drift).
+  const lineMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: lineColor },
+      uOpacity: { value: lightTheme ? 0.96 : 0.98 },
+      uPulse: outlinePulseUniform,
+    },
+    vertexShader: `
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        float dist = length(mvPosition.xyz);
+        if (dist > 0.15) {
+          float bias = clamp(dist * 0.0008, 0.016, 0.075);
+          mvPosition.xyz *= (dist - bias) / dist;
+        }
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uPulse;
+      void main() {
+        float a = uOpacity * (0.90 + 0.10 * uPulse);
+        gl_FragColor = vec4(uColor, a);
+      }
+    `,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+  });
+
+  // 2) Soft volumetric outer silhouette halo (extruded BackSide shell around each active block/slab/stair/wall).
+  const haloMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: baseColor },
+      uExpand: { value: 0.036 },
+      uOpacity: { value: lightTheme ? 0.30 : 0.36 },
+      uPulse: outlinePulseUniform,
+    },
+    vertexShader: `
+      attribute vec3 smoothNormal;
+      uniform float uExpand;
+      void main() {
+        vec3 transformed = position + smoothNormal * uExpand;
+        vec4 mvPosition = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+        #endif
+        mvPosition = modelViewMatrix * mvPosition;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uPulse;
+      void main() {
+        gl_FragColor = vec4(uColor, uOpacity * uPulse);
+      }
+    `,
+    side: THREE.BackSide,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    blending: lightTheme ? THREE.NormalBlending : THREE.AdditiveBlending,
+  });
+
+  // 3) Subtle FrontSide Fresnel rim glow so textures stay crisp while angled faces glow with their form color.
+  const rimMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: baseColor },
+      uBaseAlpha: { value: lightTheme ? 0.075 : 0.065 },
+      uRimAlpha: { value: lightTheme ? 0.24 : 0.22 },
+      uPulse: outlinePulseUniform,
+    },
+    vertexShader: `
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vec3 transformedNormal = normal;
+        vec4 mvPosition = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          mvPosition = instanceMatrix * mvPosition;
+          transformedNormal = mat3(instanceMatrix) * transformedNormal;
+        #endif
+        mvPosition = modelViewMatrix * mvPosition;
+        vNormalView = normalize(normalMatrix * transformedNormal);
+        vViewPos = -mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uBaseAlpha;
+      uniform float uRimAlpha;
+      uniform float uPulse;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vec3 N = normalize(vNormalView);
+        vec3 V = normalize(vViewPos);
+        float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+        float rim = pow(1.0 - ndotv, 1.65);
+        float alpha = (uBaseAlpha + uRimAlpha * rim) * uPulse;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+    side: THREE.FrontSide,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+    blending: lightTheme ? THREE.NormalBlending : THREE.AdditiveBlending,
+  });
+
+  const entry = { lineMat, haloMat, rimMat };
+  outlineMatCache.set(key, entry);
+  return entry;
+}
+
 /**
  * Build instanced meshes for a voxel grid. Block (x, y, z) occupies [x, x+1] x [y, y+1] x [z, z+1]
  * in the returned group's space. Layers above `maxLayer` are skipped; layers below `dimBelow`
  * (or outside `[activeYMin..activeYMax]`) are darkened so the active build step pops clearly.
  * Optional `partFilter` supports whole/phase/isolate building instructions with ghost context.
  * `colorMode`: 'material' (vanilla Minecraft textures), 'flat' (solid material colors), or 'shape'.
+ * `layerOutlines`: when true, renders glowing form-coded outlines (block/slab/stair/wall/detail)
+ * around every active block in `[activeYMin..activeYMax]`.
  */
 export function buildBlockGroup(v, {
   maxLayer = v.H - 1,
@@ -207,15 +405,19 @@ export function buildBlockGroup(v, {
   highlightKey = null,
   material = blockMaterial,
   colorMode = 'material',
+  layerOutlines = false,
+  lightTheme = false,
 } = {}) {
   const group = new THREE.Group();
   const { W, D, kind, mat, meta } = v;
   const WD = W * D, top = Math.min(v.H - 1, Math.max(0, maxLayer));
   const useStepRange = activeYMin >= 0;
-  const effDimBelow = useStepRange ? activeYMin : dimBelow;
+  const effActiveMax = useStepRange ? (activeYMax >= 0 ? Math.min(top, activeYMax) : top) : -1;
+  const effDimBelow = dimBelow >= 0 ? dimBelow : (useStepRange ? activeYMin : -1);
   const yStartLoop = (belowMode === 'hide' && effDimBelow > 0) ? Math.min(top, effDimBelow) : 0;
   const isIsolate = !!(partFilter && partFilter.mode === 'isolate');
   const useTextures = colorMode === 'material' && material === blockMaterial;
+  const wantOutlines = !!(layerOutlines && useStepRange);
 
   // Only true full-cube, non-see-through custom blocks hide what is behind them.
   const seeThrough = /glass|leaves|ice|bars|_pane|scaffolding|grate|slime|honey/;
@@ -246,10 +448,13 @@ export function buildBlockGroup(v, {
 
   const buckets = new Map(); // bucket key -> { geo, mat, translucent, list }
   const ghostBuckets = new Map();
+  const outlineInstBuckets = wantOutlines ? new Map() : null; // `${form}|${geoKey}` -> { form, geoKey, geo, list }
+  const outlineLinesByForm = wantOutlines ? new Map() : null; // form -> [{ i, geoKey, geo }]
   const addTo = (map, key, geoFn, matObj, translucent, i) => {
     let b = map.get(key);
     if (!b) { b = { geo: geoFn(), mat: matObj, translucent, list: [] }; map.set(key, b); }
     b.list.push(i);
+    return b.geo;
   };
 
   for (let y = yStartLoop; y <= top; y++) {
@@ -280,16 +485,33 @@ export function buildBlockGroup(v, {
         else if (k === STAIR) { const mm = meta[i]; geoKey = 'm' + mm; geoFn = () => maskGeometry(mm); }
         else { const st = v.custom[meta[i]]; geoKey = 's' + st; geoFn = () => stateGeometry(st); }
 
+        let geo;
         if (isGhost) {
-          addTo(ghostBuckets, geoKey, geoFn, ghostMaterial, true, i);
+          geo = addTo(ghostBuckets, geoKey, geoFn, ghostMaterial, true, i);
         } else if (useTextures) {
           const mEntry = k === FULL ? fullMats[mat[i]]
             : (k === BOTTOM || k === TOP) ? slabMats[mat[i]]
             : k === STAIR ? stairMats[mat[i]]
             : customMats[meta[i]];
-          addTo(buckets, `${geoKey}|${mEntry.key}`, geoFn, mEntry.material, mEntry.translucent, i);
+          geo = addTo(buckets, `${geoKey}|${mEntry.key}`, geoFn, mEntry.material, mEntry.translucent, i);
         } else {
-          addTo(buckets, geoKey, geoFn, material, false, i);
+          geo = addTo(buckets, geoKey, geoFn, material, false, i);
+        }
+
+        // Collect active-layer cells for glowing form-coded outlines (respects partFilter and spotlight highlightKey).
+        if (wantOutlines && !isGhost && role === 'active' && y >= activeYMin && y <= effActiveMax) {
+          if (!highlightKey || cellBlockKey(v, i) === highlightKey) {
+            const form = classifyOutlineForm(v, i);
+            if (form) {
+              const ok = `${form}|${geoKey}`;
+              let ob = outlineInstBuckets.get(ok);
+              if (!ob) { ob = { form, geoKey, geo, list: [] }; outlineInstBuckets.set(ok, ob); }
+              ob.list.push(i);
+              let lf = outlineLinesByForm.get(form);
+              if (!lf) { lf = []; outlineLinesByForm.set(form, lf); }
+              lf.push({ i, geoKey, geo });
+            }
+          }
         }
       }
     }
@@ -318,9 +540,9 @@ export function buildBlockGroup(v, {
       }
 
       const role = partFilter ? cellRole(v, i, partFilter) : 'active';
-      const inActiveBand = role === 'active' && (!useStepRange || (y >= activeYMin && y <= (activeYMax >= 0 ? activeYMax : top)));
+      const inActiveBand = role === 'active' && (!useStepRange || (y >= activeYMin && y <= effActiveMax));
 
-      if (role === 'context' || (belowMode === 'dim' && y < effDimBelow)) {
+      if (role === 'context' || (belowMode === 'dim' && effDimBelow >= 0 && y < effDimBelow)) {
         col.multiplyScalar(0.46);
       } else if (highlightKey && inActiveBand) {
         if (cellBlockKey(v, i) === highlightKey) {
@@ -353,13 +575,82 @@ export function buildBlockGroup(v, {
     group.add(mesh);
   }
 
+  // Build glowing form-coded outlines (volumetric halo + Fresnel rim + crisp shape edges) for active-layer blocks.
+  if (wantOutlines && outlineInstBuckets && outlineInstBuckets.size) {
+    for (const { form, geoKey, geo, list } of outlineInstBuckets.values()) {
+      const mats = getOutlineMaterials(form, lightTheme);
+      const haloGeo = getHaloGeometry(geoKey, geo);
+      if (haloGeo) {
+        const haloMesh = new THREE.InstancedMesh(haloGeo, mats.haloMat, list.length);
+        list.forEach((i, n) => {
+          const y = Math.floor(i / WD), r = i - y * WD, z = Math.floor(r / W), x = r - z * W;
+          m4.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
+          haloMesh.setMatrixAt(n, m4);
+        });
+        haloMesh.instanceMatrix.needsUpdate = true;
+        haloMesh.renderOrder = 3;
+        haloMesh.userData.outline = true;
+        haloMesh.raycast = () => {};
+        group.add(haloMesh);
+      }
+      if (geo && geo.attributes && geo.attributes.position && geo.attributes.position.count > 0) {
+        const rimMesh = new THREE.InstancedMesh(geo, mats.rimMat, list.length);
+        list.forEach((i, n) => {
+          const y = Math.floor(i / WD), r = i - y * WD, z = Math.floor(r / W), x = r - z * W;
+          m4.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
+          rimMesh.setMatrixAt(n, m4);
+        });
+        rimMesh.instanceMatrix.needsUpdate = true;
+        rimMesh.renderOrder = 4;
+        rimMesh.userData.outline = true;
+        rimMesh.raycast = () => {};
+        group.add(rimMesh);
+      }
+    }
+
+    for (const [form, entries] of outlineLinesByForm.entries()) {
+      let totalFloats = 0;
+      for (const e of entries) {
+        const ep = getEdgePositions(e.geoKey, e.geo);
+        if (ep) totalFloats += ep.length;
+      }
+      if (!totalFloats) continue;
+      const merged = new Float32Array(totalFloats);
+      let off = 0;
+      for (const e of entries) {
+        const ep = getEdgePositions(e.geoKey, e.geo);
+        if (!ep) continue;
+        const y = Math.floor(e.i / WD), r = e.i - y * WD, z = Math.floor(r / W), x = r - z * W;
+        const tx = x + 0.5, ty = y + 0.5, tz = z + 0.5;
+        for (let p = 0; p < ep.length; p += 3) {
+          merged[off++] = ep[p] + tx;
+          merged[off++] = ep[p + 1] + ty;
+          merged[off++] = ep[p + 2] + tz;
+        }
+      }
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(merged, 3));
+      const mats = getOutlineMaterials(form, lightTheme);
+      const lines = new THREE.LineSegments(lineGeo, mats.lineMat);
+      lines.renderOrder = 5;
+      lines.userData.outline = true;
+      lines.userData.ownedGeo = true;
+      lines.raycast = () => {};
+      group.add(lines);
+    }
+  }
+
   return group;
 }
 
 export function disposeBlockGroup(group) {
   if (!group) return;
   group.parent && group.parent.remove(group);
-  for (const m of group.children) m.dispose();
+  for (const m of group.children) {
+    if (m.userData && m.userData.ownedGeo && m.geometry) m.geometry.dispose();
+    if (m.userData && m.userData.ownedMat && m.material) m.material.dispose();
+    if (typeof m.dispose === 'function') m.dispose();
+  }
 }
 
 // 3D preview of the voxelized result, in block units (1 unit = 1 block).
@@ -391,6 +682,10 @@ export class BlockView {
     this.layerFrame = null;
     this.v = null;
     this.maxLayer = 0;
+    this.activeLayer = -1;
+    this.clipped = false;
+    this.layerOutlines = true;
+    this.lightTheme = document.documentElement.dataset.resolvedTheme === 'light';
     this.colorMode = 'material';
     this.ray = new THREE.Raycaster();
     this._focusAnim = null;
@@ -408,12 +703,18 @@ export class BlockView {
   resetWalkSpawn() { if (this.walk.active) this.walk.resetSpawn(this.v); }
 
   setColorMode(m) { this.colorMode = m; this.rebuild(); }
+  setLayerOutlines(on) { this.layerOutlines = !!on; this.rebuild(); }
+  applyTheme(light) {
+    this.lightTheme = !!light;
+    this.scene.background = new THREE.Color(light ? 0xdfe8ef : 0x15181d);
+    if (this.v) this.rebuild();
+  }
 
   // ndc: THREE.Vector2 in [-1, 1]. Returns { label, x, y, z } or null.
   pick(ndc) {
     if (!this.group || this.walk.active) return null;
     this.ray.setFromCamera(ndc, this.camera);
-    const pickable = this.group.children.filter((c) => !c.userData.ghost);
+    const pickable = this.group.children.filter((c) => !c.userData.ghost && !c.userData.outline);
     const hit = this.ray.intersectObjects(pickable, false)[0];
     if (!hit || hit.instanceId === undefined) { this.hoverBox.visible = false; return null; }
     const i = hit.object.userData.cells[hit.instanceId];
@@ -462,6 +763,7 @@ export class BlockView {
     this.v = v;
     this.walk.v = v;
     this.maxLayer = v.H - 1;
+    if (this.activeLayer < 0 || this.activeLayer >= v.H) this.activeLayer = 0;
     if (this.grid) { this.scene.remove(this.grid); this.grid.geometry.dispose(); }
     const size = Math.max(v.W, v.D) + 8;
     this.grid = new THREE.GridHelper(size, size, 0x557755, 0x334433);
@@ -472,7 +774,17 @@ export class BlockView {
     if (refit && !this.walk.active) this.frame();
   }
 
-  setLayer(y) { this.maxLayer = y; this.rebuild(); }
+  setLayer(y, opts = null) {
+    this.maxLayer = y;
+    if (opts && typeof opts === 'object') {
+      this.activeLayer = opts.activeLayer !== undefined ? opts.activeLayer : y;
+      this.clipped = !!opts.clipped;
+    } else {
+      this.clipped = this.v ? y < this.v.H - 1 : false;
+      this.activeLayer = y;
+    }
+    this.rebuild();
+  }
 
   frame() {
     if (!this.v) return;
@@ -488,25 +800,45 @@ export class BlockView {
   rebuild() {
     disposeBlockGroup(this.group);
     this.group = null;
-    if (this.layerFrame) { this.scene.remove(this.layerFrame); this.layerFrame.geometry.dispose(); this.layerFrame = null; }
+    if (this.layerFrame) {
+      this.scene.remove(this.layerFrame);
+      this.layerFrame.geometry.dispose();
+      this.layerFrame.material.dispose();
+      this.layerFrame = null;
+    }
     const v = this.v;
     if (!v) return;
     const { W, H, D } = v;
-    const top = this.maxLayer;
-    const clipped = top < H - 1;
-    this.group = buildBlockGroup(v, { maxLayer: top, dimBelow: clipped ? top : -1, colorMode: this.colorMode });
+    const top = Math.max(0, Math.min(H - 1, this.maxLayer));
+    const clipped = this.clipped || top < H - 1;
+    const activeY = Math.max(0, Math.min(top, this.activeLayer >= 0 ? this.activeLayer : top));
+    this.group = buildBlockGroup(v, {
+      maxLayer: top,
+      dimBelow: clipped ? activeY : -1,
+      activeYMin: this.layerOutlines ? activeY : -1,
+      activeYMax: this.layerOutlines ? activeY : -1,
+      belowMode: clipped ? 'dim' : 'solid',
+      colorMode: this.colorMode,
+      layerOutlines: this.layerOutlines,
+      lightTheme: this.lightTheme,
+    });
     this.group.position.set(-W / 2, 0, -D / 2);
     this.scene.add(this.group);
     if (clipped) {
       const g = new THREE.EdgesGeometry(new THREE.BoxGeometry(W, 1, D));
-      this.layerFrame = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xff6b9a }));
-      this.layerFrame.position.set(0, top + 0.5, 0);
+      this.layerFrame = new THREE.LineSegments(g, new THREE.LineBasicMaterial({
+        color: this.layerOutlines ? 0x5cc96b : 0xff6b9a,
+        transparent: true,
+        opacity: this.layerOutlines ? 0.36 : 0.78,
+      }));
+      this.layerFrame.position.set(0, activeY + 0.5, 0);
       this.scene.add(this.layerFrame);
     }
   }
 
   resize(w, h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
   update() {
+    if (this.layerOutlines) tickOutlinePulse();
     if (this.walk.active) { this.walk.tick(); return; }
     this._tickFocus();
     this.controls.update();
@@ -553,7 +885,8 @@ export class Manual3DView {
     this.group = null;
     this.grid = null;
     this.stepFrame = null;
-    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null, belowMode: 'dim' };
+    this.lightTheme = document.documentElement.dataset.resolvedTheme === 'light';
+    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null, belowMode: 'dim', layerOutlines: true };
     this.preset = 'se';
     this.hasFramed = false;
     this._focusAnim = null;
@@ -604,8 +937,12 @@ export class Manual3DView {
   resetWalkSpawn() { if (this.walk.active) this.walk.resetSpawn(this.v); }
 
   applyTheme(light) {
+    this.lightTheme = !!light;
     this.scene.background = new THREE.Color(light ? 0xe7edf3 : 0x15181e);
-    if (this.v) this._rebuildGrid(light);
+    if (this.v) {
+      this._rebuildGrid(light);
+      this.rebuild();
+    }
   }
 
   _rebuildGrid(light = document.documentElement.dataset.resolvedTheme === 'light') {
@@ -626,7 +963,12 @@ export class Manual3DView {
       this._focusAnim = null;
       disposeBlockGroup(this.group);
       this.group = null;
-      if (this.stepFrame) { this.scene.remove(this.stepFrame); this.stepFrame.geometry.dispose(); this.stepFrame = null; }
+      if (this.stepFrame) {
+        this.scene.remove(this.stepFrame);
+        this.stepFrame.geometry.dispose();
+        this.stepFrame.material.dispose();
+        this.stepFrame = null;
+      }
       return;
     }
     this._rebuildGrid();
@@ -715,7 +1057,7 @@ export class Manual3DView {
   pick(ndc) {
     if (!this.group || !this.v) return null;
     this.ray.setFromCamera(ndc, this.camera);
-    const pickable = this.group.children.filter((c) => !c.userData.ghost);
+    const pickable = this.group.children.filter((c) => !c.userData.ghost && !c.userData.outline);
     const hit = this.ray.intersectObjects(pickable, false)[0];
     if (!hit || hit.instanceId === undefined) { this.hoverBox.visible = false; return null; }
     const i = hit.object.userData.cells[hit.instanceId];
@@ -730,12 +1072,18 @@ export class Manual3DView {
   rebuild() {
     disposeBlockGroup(this.group);
     this.group = null;
-    if (this.stepFrame) { this.scene.remove(this.stepFrame); this.stepFrame.geometry.dispose(); this.stepFrame = null; }
+    if (this.stepFrame) {
+      this.scene.remove(this.stepFrame);
+      this.stepFrame.geometry.dispose();
+      this.stepFrame.material.dispose();
+      this.stepFrame = null;
+    }
     const v = this.v;
     if (!v) return;
     const { W, D, H } = v;
     const yStart = Math.max(0, Math.min(H - 1, this.stepOpts.yStart ?? 0));
     const yEnd = Math.max(yStart, Math.min(H - 1, this.stepOpts.yEnd ?? yStart));
+    const outlinesOn = this.stepOpts.layerOutlines !== false;
 
     this.group = buildBlockGroup(v, {
       maxLayer: yEnd,
@@ -745,11 +1093,13 @@ export class Manual3DView {
       partFilter: this.stepOpts.filter,
       highlightKey: this.stepOpts.highlightKey,
       colorMode: this.stepOpts.colorMode || 'material',
+      layerOutlines: outlinesOn,
+      lightTheme: this.lightTheme,
     });
     this.group.position.set(-W / 2, 0, -D / 2);
     this.scene.add(this.group);
 
-    // Subtle glowing band outlining the exact vertical step [yStart..yEnd]
+    // Subtle band outlining the vertical step [yStart..yEnd] (softened when per-block glow is active)
     const fb = this.stepOpts.focusBox;
     const fw = fb ? (fb.xMax - fb.xMin + 1) : W;
     const fd = fb ? (fb.zMax - fb.zMin + 1) : D;
@@ -757,7 +1107,11 @@ export class Manual3DView {
     const fz = fb ? ((fb.zMin + fb.zMax + 1) / 2 - D / 2) : 0;
     const fh = yEnd - yStart + 1;
     const g = new THREE.EdgesGeometry(new THREE.BoxGeometry(fw + 0.08, fh + 0.04, fd + 0.08));
-    this.stepFrame = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x5cc96b, transparent: true, opacity: 0.72 }));
+    this.stepFrame = new THREE.LineSegments(g, new THREE.LineBasicMaterial({
+      color: 0x5cc96b,
+      transparent: true,
+      opacity: outlinesOn ? 0.34 : 0.72,
+    }));
     this.stepFrame.position.set(fx, yStart + fh / 2, fz);
     this.scene.add(this.stepFrame);
   }
@@ -779,6 +1133,7 @@ export class Manual3DView {
     const tick = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(tick);
+      if (this.stepOpts.layerOutlines !== false) tickOutlinePulse();
       if (this.walk.active) {
         this.walk.tick();
       } else {

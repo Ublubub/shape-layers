@@ -21,10 +21,11 @@ function escHtml(s) {
 }
 
 export class ManualView {
-  constructor({ onLayerChange = null, onBuiltChange = null, onWorldOriginChange = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
+  constructor({ onLayerChange = null, onBuiltChange = null, onWorldOriginChange = null, onLayerOutlinesChange = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
     this.onLayerChange = onLayerChange;
     this.onBuiltChange = onBuiltChange;
     this.onWorldOriginChange = onWorldOriginChange;
+    this.onLayerOutlinesChange = onLayerOutlinesChange;
     this.getBuilt = getBuilt;
     this.getSummary = getSummary;
     this.onOpenSectionMaterials = onOpenSectionMaterials;
@@ -38,6 +39,7 @@ export class ManualView {
     this.groupIdentical = true;
     this.showCounts = true;
     this.showTextures2D = true;
+    this.layerOutlines = true;
     this.footerCollapsed = false;
     this.splitRatio = 0.5;
     this.splitOrientPref = 'auto'; // 'auto' | 'horizontal' | 'vertical'
@@ -57,6 +59,8 @@ export class ManualView {
     try {
       const savedBelow = localStorage.getItem('shape-layers:belowMode');
       if (savedBelow === 'dim' || savedBelow === 'solid' || savedBelow === 'hide') this.belowMode = savedBelow;
+      const savedGlow = localStorage.getItem('shape-layers:layerGlow');
+      if (savedGlow !== null) this.layerOutlines = savedGlow === '1';
       const savedTex2D = localStorage.getItem('shape-layers:tex2d');
       if (savedTex2D !== null) this.showTextures2D = savedTex2D === '1';
       const savedFooter = localStorage.getItem('shape-layers:footerCollapsed');
@@ -163,6 +167,11 @@ export class ManualView {
       b.classList.toggle('active', b.dataset.below === this.belowMode);
       b.onclick = () => this.setBelowMode(b.dataset.below);
     });
+    const glowBtn = $('manual-glow-btn');
+    if (glowBtn) {
+      glowBtn.onclick = () => this.setLayerOutlines(!this.layerOutlines);
+    }
+    this._syncGlowUI();
 
     // Minecraft F3 World Origin popover
     const f3Btn = $('manual-f3-btn');
@@ -469,6 +478,25 @@ export class ManualView {
     if (hud) hud.hidden = !on;
     const hint = $('manual-3d-hint');
     if (hint) hint.hidden = !!on;
+    this._syncGlowUI();
+  }
+
+  _syncGlowUI() {
+    const btn = $('manual-glow-btn');
+    if (btn) {
+      btn.classList.toggle('active', this.layerOutlines);
+      btn.setAttribute('aria-pressed', this.layerOutlines ? 'true' : 'false');
+    }
+    const leg = $('manual-3d-glow-legend');
+    if (leg) leg.hidden = !this.layerOutlines || this.view3d.isWalking;
+  }
+
+  setLayerOutlines(on, { silent = false } = {}) {
+    this.layerOutlines = !!on;
+    this._syncGlowUI();
+    try { localStorage.setItem('shape-layers:layerGlow', this.layerOutlines ? '1' : '0'); } catch { /* ignore */ }
+    this._sync3DStep();
+    if (!silent && this.onLayerOutlinesChange) this.onLayerOutlinesChange(this.layerOutlines);
   }
 
   _applySplitRatio(ratio, persist = false) {
@@ -896,6 +924,7 @@ export class ManualView {
       yStart,
       yEnd,
       belowMode: this.belowMode,
+      layerOutlines: this.layerOutlines,
       filter: this.filter,
       highlightKey: this.highlightKey,
       colorMode: this.colorMode,

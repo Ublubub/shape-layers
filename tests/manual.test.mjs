@@ -23,6 +23,9 @@ import {
   applyBlockSwaps,
   resolveSplitOrientation,
   togglePanelVisibility,
+  OUTLINE_FORM_ORDER,
+  OUTLINE_FORMS,
+  classifyOutlineForm,
 } from '../src/manual.js';
 
 function invBox(cx, cy, cz, sx, sy, sz) {
@@ -425,6 +428,58 @@ test('togglePanelVisibility allows dual docked panels on fullscreen and enforces
   assert.deepEqual(togglePanelVisibility({ left: true, right: true }, 'left', { compact: true }), { left: false, right: true });
   assert.deepEqual(togglePanelVisibility({ left: false, right: true }, 'right', { compact: true }), { left: true, right: false });
   assert.deepEqual(togglePanelVisibility({ left: true, right: false }, 'right', { compact: true }), { left: true, right: true });
+});
+
+test('classifyOutlineForm distinguishes full blocks, slabs, stairs, walls, details, and air', () => {
+  const custom = [
+    'minecraft:stone_brick_wall[up=true,east=low]',
+    'minecraft:deepslate_tile_slab[type=top]',
+    'minecraft:deepslate_tile_slab[type=double]',
+    'minecraft:spruce_stairs[facing=north,half=top]',
+    'minecraft:spruce_fence[north=true]',
+    'minecraft:lantern[hanging=true]',
+    'minecraft:cracked_stone_bricks',
+    'minecraft:air',
+  ];
+  const v = {
+    W: 12, H: 1, D: 1,
+    kind: new Uint8Array([0, FULL, BOTTOM, TOP, STAIR, CUSTOM, CUSTOM, CUSTOM, CUSTOM, CUSTOM, CUSTOM, CUSTOM]),
+    mat: new Uint8Array(12),
+    meta: new Uint16Array([0, 0, 0, 0, 0x0f | (0b0011 << 4), 0, 1, 2, 3, 4, 5, 6]),
+    custom,
+  };
+  assert.equal(classifyOutlineForm(v, 0), null);       // empty
+  assert.equal(classifyOutlineForm(v, 1), 'block');    // FULL
+  assert.equal(classifyOutlineForm(v, 2), 'slab');     // BOTTOM slab
+  assert.equal(classifyOutlineForm(v, 3), 'slab');     // TOP slab
+  assert.equal(classifyOutlineForm(v, 4), 'stair');    // STAIR
+  assert.equal(classifyOutlineForm(v, 5), 'wall');     // custom *_wall
+  assert.equal(classifyOutlineForm(v, 6), 'slab');     // custom top slab
+  assert.equal(classifyOutlineForm(v, 7), 'block');    // custom double slab -> full block
+  assert.equal(classifyOutlineForm(v, 8), 'stair');    // custom stairs
+  assert.equal(classifyOutlineForm(v, 9), 'detail');   // custom fence
+  assert.equal(classifyOutlineForm(v, 10), 'detail');  // custom lantern
+  assert.equal(classifyOutlineForm(v, 11), 'block');   // custom full block
+
+  // Custom air returns null
+  const vAir = { W: 1, H: 1, D: 1, kind: new Uint8Array([CUSTOM]), mat: new Uint8Array([0]), meta: new Uint16Array([7]), custom };
+  assert.equal(classifyOutlineForm(vAir, 0), null);
+});
+
+test('OUTLINE_FORMS defines distinct dark and light theme glow colors for every ordered form', () => {
+  assert.deepEqual(OUTLINE_FORM_ORDER, ['block', 'slab', 'stair', 'wall', 'detail']);
+  const darkSet = new Set();
+  const lightSet = new Set();
+  for (const form of OUTLINE_FORM_ORDER) {
+    const spec = OUTLINE_FORMS[form];
+    assert.ok(spec && spec.label, `missing spec for ${form}`);
+    assert.match(spec.dark, /^#[0-9a-f]{6}$/i);
+    assert.match(spec.light, /^#[0-9a-f]{6}$/i);
+    darkSet.add(spec.dark.toLowerCase());
+    lightSet.add(spec.light.toLowerCase());
+  }
+  assert.equal(darkSet.size, OUTLINE_FORM_ORDER.length);
+  assert.equal(lightSet.size, OUTLINE_FORM_ORDER.length);
 });
 
 

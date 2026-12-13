@@ -188,10 +188,32 @@ tc.addEventListener('mouseDown', () => {
 const blockView = new BlockView(canvas, {
   onWalkChange: (on) => syncBlocksWalkUI(on),
 });
+function syncBlockViewLayer() {
+  if (!voxels) return;
+  const all = $('layer-all').checked;
+  blockView.setLayer(all ? voxels.H - 1 : layer, { activeLayer: layer, clipped: !all });
+}
+function syncBlocksGlowUI() {
+  const on = blockView.layerOutlines;
+  const btn = $('btn-blocks-glow');
+  if (btn) {
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  const leg = $('blocks-glow-legend');
+  if (leg) leg.hidden = view !== 'blocks' || !on || !voxels || blockView.isWalking;
+}
+function setLayerGlow(on, { fromManual = false } = {}) {
+  const next = !!on;
+  blockView.setLayerOutlines(next);
+  if (!fromManual) manualView.setLayerOutlines(next, { silent: true });
+  try { localStorage.setItem('shape-layers:layerGlow', next ? '1' : '0'); } catch { /* ignore */ }
+  syncBlocksGlowUI();
+}
 const manualView = new ManualView({
   onLayerChange: (y) => {
     layer = y;
-    if (voxels) blockView.setLayer($('layer-all').checked ? voxels.H - 1 : layer);
+    syncBlockViewLayer();
     updateLayerUI();
   },
   onBuiltChange: () => {
@@ -203,6 +225,7 @@ const manualView = new ManualView({
     updateLayerUI();
     save();
   },
+  onLayerOutlinesChange: (on) => setLayerGlow(on, { fromManual: true }),
   getBuilt: () => built,
   getSummary: () => summary,
   onOpenSectionMaterials: (partIndex, mode = 'packer') => {
@@ -566,7 +589,7 @@ function setVoxels(v, { keepCamera = false } = {}) {
     summary = null;
     if (blockView.isWalking) blockView.exitWalk({ restoreControlsEnabled: false });
     manualView.setVoxels(null);
-    renderMaterials(); updateLayerUI(); updateOverlay(); syncSwapButtons();
+    renderMaterials(); updateLayerUI(); updateOverlay(); syncSwapButtons(); syncBlocksGlowUI();
     return;
   }
   const swaps = settings.blockSwaps && Object.keys(settings.blockSwaps).length ? settings.blockSwaps : null;
@@ -578,13 +601,14 @@ function setVoxels(v, { keepCamera = false } = {}) {
   layer = Math.min(layer, effective.H - 1);
   $('layer-slider').max = effective.H - 1;
   blockView.setVoxels(effective, refit);
-  blockView.setLayer($('layer-all').checked ? effective.H - 1 : layer);
+  syncBlockViewLayer();
   manualView.setVoxels(effective, refit);
   manualView.setLayer(layer, { silent: true });
   updateOverlay();
   updateLayerUI();
   renderMaterials();
   syncSwapButtons();
+  syncBlocksGlowUI();
   litematicaView.onVoxelsUpdated();
 }
 
@@ -1509,7 +1533,7 @@ function setLayer(y, fromSlider = false) {
   if (!voxels) return;
   layer = Math.max(0, Math.min(voxels.H - 1, y));
   if (fromSlider && view === 'blocks') $('layer-all').checked = false;
-  blockView.setLayer($('layer-all').checked ? voxels.H - 1 : layer);
+  syncBlockViewLayer();
   manualView.setLayer(layer, { silent: true });
   updateLayerUI();
 }
@@ -1544,7 +1568,7 @@ function initLayers() {
     save();
   };
   $('layer-ghost').onchange = (e) => { manualView.setGhost(e.target.checked); };
-  $('layer-all').onchange = () => { if (voxels) blockView.setLayer($('layer-all').checked ? voxels.H - 1 : layer); };
+  $('layer-all').onchange = () => syncBlockViewLayer();
   $('layer-all').checked = true;
 }
 
@@ -1561,6 +1585,7 @@ function syncBlocksWalkUI(on) {
     $('block-tip').hidden = true;
     blockView.clearPick();
   }
+  syncBlocksGlowUI();
 }
 
 function setView(v) {
@@ -1580,6 +1605,7 @@ function setView(v) {
   if (v === 'layouts' || v === 'materials') {
     $('block-tip').hidden = true;
     blockView.clearPick();
+    syncBlocksGlowUI();
     manualView.setActive(false);
     orbit.enabled = false;
     blockView.controls.enabled = false;
@@ -1607,6 +1633,7 @@ function setView(v) {
   if (v !== 'design' && (!voxels || !settings.auto)) convert();
   manualView.setActive(v === 'layers');
   syncLivePaletteUI();
+  syncBlocksGlowUI();
   updateGuidance();
   updateDims();
 }
@@ -1686,6 +1713,11 @@ function initViews() {
   let savedMode = 'material';
   try { savedMode = localStorage.getItem('shape-layers:colorMode') || 'material'; } catch { /* ignore */ }
   setColorMode(savedMode);
+
+  if ($('btn-blocks-glow')) {
+    $('btn-blocks-glow').onclick = () => setLayerGlow(!blockView.layerOutlines);
+  }
+  setLayerGlow(manualView.layerOutlines, { fromManual: true });
 
   if ($('btn-blocks-walk')) {
     $('btn-blocks-walk').onclick = () => {
@@ -3375,7 +3407,7 @@ function applyTheme(t) {
   document.documentElement.dataset.resolvedTheme = t;
   const bg = t === 'light' ? 0xeef0f3 : 0x121418;
   scene.background = new THREE.Color(bg);
-  blockView.scene.background = new THREE.Color(t === 'light' ? 0xdfe8ef : 0x15181d);
+  blockView.applyTheme(t === 'light');
   makeGrid();
   manualView.applyTheme(t === 'light');
   if (layoutBrowser && view === 'layouts') layoutBrowser.refresh();
@@ -3447,6 +3479,7 @@ function initKeys() {
     else if (view === 'layers' && k === 'b') manualView.toggleCurrentStepBuilt();
     else if (view === 'layers' && (e.key === '[' || e.key === ']')) manualView.cyclePart(e.key === '[' ? -1 : 1);
     else if (view === 'layers' && k === 'g') manualView.toggleGhostContext();
+    else if ((view === 'layers' || view === 'blocks') && k === 'o') setLayerGlow(!blockView.layerOutlines);
     else if (view === 'design' && (k === 'delete' || k === 'backspace')) deleteSelected();
     else if (view === 'design' && k === 'escape') select(null);
     else if (view === 'layers' && k === 'escape') {

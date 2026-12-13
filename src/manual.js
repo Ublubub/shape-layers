@@ -3,7 +3,7 @@
 // No DOM / Three.js dependency so it can be unit-tested in Node.
 
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo } from './blocks.js';
-import { stateColor } from './blockstates.js';
+import { stateColor, parseState, shapeFamily } from './blockstates.js';
 
 // Natural ground-up construction phase ordering for architectural part names.
 const PHASE_RANK = [
@@ -779,6 +779,40 @@ export function togglePanelVisibility(current, side, { compact = false } = {}) {
     return { left: cur.left, right: nextRightHidden };
   }
   return cur;
+}
+
+// Form-coded glowing outline palette for active-layer blocks in 3D viewers.
+// Distinguishes full blocks, slabs, stairs, walls, and decorative details at a glance.
+export const OUTLINE_FORM_ORDER = ['block', 'slab', 'stair', 'wall', 'detail'];
+
+export const OUTLINE_FORMS = {
+  block:  { label: 'Block',  dark: '#4dff88', light: '#16a34a' },
+  slab:   { label: 'Slab',   dark: '#38e8ff', light: '#0284c7' },
+  stair:  { label: 'Stair',  dark: '#ffb830', light: '#d97706' },
+  wall:   { label: 'Wall',   dark: '#f472ff', light: '#c026d3' },
+  detail: { label: 'Detail', dark: '#ff6b8b', light: '#e11d48' },
+};
+
+// Classify a voxel cell into its 3D glowing outline form ('block' | 'slab' | 'stair' | 'wall' | 'detail' | null).
+export function classifyOutlineForm(v, idx) {
+  if (!v || !v.kind) return null;
+  const k = v.kind[idx];
+  if (!k) return null;
+  if (k === FULL) return 'block';
+  if (k === BOTTOM || k === TOP) return 'slab';
+  if (k === STAIR) return 'stair';
+  if (k === CUSTOM) {
+    const raw = String((v.custom && v.custom[v.meta[idx]]) || '');
+    const st = parseState(raw);
+    const fam = shapeFamily(st.name);
+    if (fam === 'air') return null;
+    if (fam === 'full') return 'block';
+    if (fam === 'slab') return st.props.type === 'double' ? 'block' : 'slab';
+    if (fam === 'stairs') return 'stair';
+    if (st.name.endsWith('_wall')) return 'wall';
+    return 'detail';
+  }
+  return 'block';
 }
 
 
