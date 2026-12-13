@@ -14,6 +14,7 @@ import {
   findNearestStepIndex,
   computeRunLengths,
   presetCameraOffset,
+  computeCompassHeadingDeg,
   formatWorldCoords,
   computeMeasureStats,
   clampSplitRatio,
@@ -26,6 +27,7 @@ import {
   OUTLINE_FORM_ORDER,
   OUTLINE_FORMS,
   classifyOutlineForm,
+  countLayerOutlineForms,
 } from '../src/manual.js';
 
 function invBox(cx, cy, cz, sx, sy, sz) {
@@ -481,6 +483,85 @@ test('OUTLINE_FORMS defines distinct dark and light theme glow colors for every 
   assert.equal(darkSet.size, OUTLINE_FORM_ORDER.length);
   assert.equal(lightSet.size, OUTLINE_FORM_ORDER.length);
 });
+
+test('presetCameraOffset supports cardinal N/E/S/W presets with exact distance preservation', () => {
+  const dist = 24;
+  for (const preset of ['n', 'e', 's', 'w']) {
+    const off = presetCameraOffset(preset, dist);
+    const actual = Math.hypot(off.x, off.y, off.z);
+    assert.ok(Math.abs(actual - dist) < 1e-9, `expected distance ${dist} for ${preset}, got ${actual}`);
+    assert.ok(off.y > 0, `expected camera above target for ${preset}`);
+  }
+  const n = presetCameraOffset('n', 10);
+  const s = presetCameraOffset('s', 10);
+  const e = presetCameraOffset('e', 10);
+  const w = presetCameraOffset('w', 10);
+  assert.ok(Math.abs(n.x) < 1e-9 && n.z < 0, 'N preset looks from -Z');
+  assert.ok(Math.abs(s.x) < 1e-9 && s.z > 0, 'S preset looks from +Z');
+  assert.ok(e.x > 0 && Math.abs(e.z) < 1e-9, 'E preset looks from +X');
+  assert.ok(w.x < 0 && Math.abs(w.z) < 1e-9, 'W preset looks from -X');
+});
+
+test('computeCompassHeadingDeg maps camera orbit azimuth to compass ring rotation degrees', () => {
+  assert.ok(Math.abs(computeCompassHeadingDeg(0, 10, 0, 0) - 0) < 1e-9);
+  assert.ok(Math.abs(computeCompassHeadingDeg(10, 0, 0, 0) - 90) < 1e-9);
+  assert.ok(Math.abs(computeCompassHeadingDeg(-10, 0, 0, 0) - (-90)) < 1e-9);
+  assert.ok(Math.abs(Math.abs(computeCompassHeadingDeg(0, -10, 0, 0)) - 180) < 1e-9);
+  assert.ok(Math.abs(computeCompassHeadingDeg(5, 5, 0, 0) - 45) < 1e-9);
+  // Offset target preserves relative direction
+  assert.ok(Math.abs(computeCompassHeadingDeg(20, 10, 10, 10) - 90) < 1e-9);
+  // Degenerate top-down (zero horizontal offset) safely returns 0
+  assert.equal(computeCompassHeadingDeg(5, 5, 5, 5), 0);
+});
+
+test('countLayerOutlineForms tallies blocks, slabs, stairs, walls, and details per layer and respects part filter', () => {
+  const custom = [
+    'minecraft:stone_brick_wall[up=true]',
+    'minecraft:lantern[hanging=false]',
+    'minecraft:air',
+  ];
+  // 2 layers (H=2), W=4, D=2 => WD=8 cells per layer
+  // Layer 0 (part 1): 2 FULL, 1 BOTTOM slab, 1 STAIR, 1 wall, 1 lantern, 1 custom air, 1 empty => 6 active
+  // Layer 1 (part 2): 1 FULL, 1 TOP slab, 6 empty => 2 active
+  const kind = new Uint8Array(16);
+  const mat = new Uint8Array(16);
+  const meta = new Uint16Array(16);
+  const part = new Uint8Array(16);
+
+  // Layer 0
+  kind[0] = FULL; part[0] = 1;
+  kind[1] = FULL; part[1] = 1;
+  kind[2] = BOTTOM; part[2] = 1;
+  kind[3] = STAIR; meta[3] = 0x3f; part[3] = 1;
+  kind[4] = CUSTOM; meta[4] = 0; part[4] = 1; // wall
+  kind[5] = CUSTOM; meta[5] = 1; part[5] = 1; // lantern (detail)
+  kind[6] = CUSTOM; meta[6] = 2; part[6] = 1; // air (ignored)
+  // Layer 1
+  kind[8] = FULL; part[8] = 2;
+  kind[9] = TOP; part[9] = 2;
+
+  const v = { W: 4, H: 2, D: 2, kind, mat, meta, custom, part, parts: ['Base', 'Roof'] };
+
+  assert.deepEqual(countLayerOutlineForms(v, 0, 0), {
+    block: 2, slab: 1, stair: 1, wall: 1, detail: 1, total: 6,
+  });
+  assert.deepEqual(countLayerOutlineForms(v, 1, 1), {
+    block: 1, slab: 1, stair: 0, wall: 0, detail: 0, total: 2,
+  });
+  // Multi-layer span
+  assert.deepEqual(countLayerOutlineForms(v, 0, 1), {
+    block: 3, slab: 2, stair: 1, wall: 1, detail: 1, total: 8,
+  });
+  // Part filter isolating Roof on Layer 0 returns zeros
+  assert.deepEqual(countLayerOutlineForms(v, 0, 0, { mode: 'isolate', partIndex: 2, showContext: true }), {
+    block: 0, slab: 0, stair: 0, wall: 0, detail: 0, total: 0,
+  });
+  // Null voxels safely returns zeros
+  assert.deepEqual(countLayerOutlineForms(null, 0, 0), {
+    block: 0, slab: 0, stair: 0, wall: 0, detail: 0, total: 0,
+  });
+});
+
 
 
 

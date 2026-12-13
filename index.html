@@ -201,6 +201,7 @@
               <label class="chk" title="Collapse identical consecutive layers into one Repeat ×N step"><input type="checkbox" id="manual-group-chk" checked /> Group ×N</label>
               <label class="chk" title="Show straight wall block-run length numbers on the 2D blueprint"><input type="checkbox" id="manual-counts-chk" checked /> 123 Runs</label>
               <label class="chk" title="Render vanilla Minecraft block textures inside zoomed-in 2D blueprint cells"><input type="checkbox" id="manual-tex2d-chk" checked /> Textures 2D</label>
+              <label class="chk" title="Outline active 2D blueprint cells with matching Block / Slab / Stair / Wall / Detail neon colors"><input type="checkbox" id="manual-form2d-chk" checked /> 2D Borders</label>
               <div class="menu f3-menu">
                 <button type="button" id="manual-f3-btn" title="Set real Minecraft F3 world coordinates for corner (0, 0, 0)">🧭 F3</button>
                 <div class="f3-pop" id="manual-f3-pop" hidden>
@@ -283,13 +284,22 @@
                 <button type="button" data-below="hide" title="Show ONLY the active layer / step in 3D">Layer only</button>
               </div>
             </div>
+            <div class="compass-widget" id="manual-3d-compass" aria-label="3D orientation compass — click N, E, S, W or center to snap view">
+              <div class="compass-ring">
+                <button type="button" class="compass-dir compass-n" data-dir="n" title="Look from North (−Z)"><span>N</span></button>
+                <button type="button" class="compass-dir compass-e" data-dir="e" title="Look from East (+X)"><span>E</span></button>
+                <button type="button" class="compass-dir compass-s" data-dir="s" title="Look from South (+Z)"><span>S</span></button>
+                <button type="button" class="compass-dir compass-w" data-dir="w" title="Look from West (−X)"><span>W</span></button>
+              </div>
+              <button type="button" class="compass-center" data-dir="top" title="Top-down view">●</button>
+            </div>
             <div class="manual-3d-hint" id="manual-3d-hint">Drag orbit · Dbl-click focus · Scroll zoom</div>
-            <div class="glow-legend" id="manual-3d-glow-legend" aria-label="Active layer outline color key">
-              <span class="gl-item gl-block" title="Full blocks on active layer"><i class="gl-sw"></i>Block</span>
-              <span class="gl-item gl-slab" title="Bottom &amp; top slabs on active layer"><i class="gl-sw"></i>Slab</span>
-              <span class="gl-item gl-stair" title="Normal &amp; inverted stairs on active layer"><i class="gl-sw"></i>Stair</span>
-              <span class="gl-item gl-wall" title="Stone &amp; brick walls on active layer"><i class="gl-sw"></i>Wall</span>
-              <span class="gl-item gl-detail" title="Fences, panes, trapdoors, lanterns &amp; details"><i class="gl-sw"></i>Detail</span>
+            <div class="glow-legend" id="manual-3d-glow-legend" role="group" aria-label="Filter active layer by block form">
+              <button type="button" class="gl-item gl-block" data-form="block" title="Click to spotlight only full blocks on this step"><i class="gl-sw"></i><span>Block</span><em class="gl-cnt">0</em></button>
+              <button type="button" class="gl-item gl-slab" data-form="slab" title="Click to spotlight only slabs on this step"><i class="gl-sw"></i><span>Slab</span><em class="gl-cnt">0</em></button>
+              <button type="button" class="gl-item gl-stair" data-form="stair" title="Click to spotlight only stairs on this step"><i class="gl-sw"></i><span>Stair</span><em class="gl-cnt">0</em></button>
+              <button type="button" class="gl-item gl-wall" data-form="wall" title="Click to spotlight only walls on this step"><i class="gl-sw"></i><span>Wall</span><em class="gl-cnt">0</em></button>
+              <button type="button" class="gl-item gl-detail" data-form="detail" title="Click to spotlight only details (fences, panes, trapdoors, lanterns)"><i class="gl-sw"></i><span>Detail</span><em class="gl-cnt">0</em></button>
             </div>
             <div class="walk-hud" id="manual-walk-hud" hidden>
               <span><b>Walkthrough</b> · WASD move · Drag look · Space/Shift up/down · R spawn</span>
@@ -369,12 +379,29 @@
         <button type="button" id="btn-blocks-swap" title="Swap any block type across the entire build">⇄ Swap blocks</button>
         <span class="lbl muted-s blocks-hover-hint">Hover a block for details</span>
       </div>
-      <div class="glow-legend blocks-glow-legend" id="blocks-glow-legend" hidden aria-label="Active layer outline color key">
-        <span class="gl-item gl-block" title="Full blocks on active layer"><i class="gl-sw"></i>Block</span>
-        <span class="gl-item gl-slab" title="Bottom &amp; top slabs on active layer"><i class="gl-sw"></i>Slab</span>
-        <span class="gl-item gl-stair" title="Normal &amp; inverted stairs on active layer"><i class="gl-sw"></i>Stair</span>
-        <span class="gl-item gl-wall" title="Stone &amp; brick walls on active layer"><i class="gl-sw"></i>Wall</span>
-        <span class="gl-item gl-detail" title="Fences, panes, trapdoors, lanterns &amp; details"><i class="gl-sw"></i>Detail</span>
+      <div class="compass-widget blocks-compass" id="blocks-3d-compass" hidden aria-label="3D orientation compass — click N, E, S, W or center to snap view">
+        <div class="compass-ring">
+          <button type="button" class="compass-dir compass-n" data-dir="n" title="Look from North (−Z)"><span>N</span></button>
+          <button type="button" class="compass-dir compass-e" data-dir="e" title="Look from East (+X)"><span>E</span></button>
+          <button type="button" class="compass-dir compass-s" data-dir="s" title="Look from South (+Z)"><span>S</span></button>
+          <button type="button" class="compass-dir compass-w" data-dir="w" title="Look from West (−X)"><span>W</span></button>
+        </div>
+        <button type="button" class="compass-center" data-dir="top" title="Top-down view">●</button>
+      </div>
+      <div class="glow-legend blocks-glow-legend" id="blocks-glow-legend" hidden role="group" aria-label="Filter active layer by block form">
+        <button type="button" class="gl-item gl-block" data-form="block" title="Click to spotlight only full blocks on active layer"><i class="gl-sw"></i><span>Block</span><em class="gl-cnt">0</em></button>
+        <button type="button" class="gl-item gl-slab" data-form="slab" title="Click to spotlight only slabs on active layer"><i class="gl-sw"></i><span>Slab</span><em class="gl-cnt">0</em></button>
+        <button type="button" class="gl-item gl-stair" data-form="stair" title="Click to spotlight only stairs on active layer"><i class="gl-sw"></i><span>Stair</span><em class="gl-cnt">0</em></button>
+        <button type="button" class="gl-item gl-wall" data-form="wall" title="Click to spotlight only walls on active layer"><i class="gl-sw"></i><span>Wall</span><em class="gl-cnt">0</em></button>
+        <button type="button" class="gl-item gl-detail" data-form="detail" title="Click to spotlight only details (fences, panes, trapdoors, lanterns)"><i class="gl-sw"></i><span>Detail</span><em class="gl-cnt">0</em></button>
+      </div>
+      <div class="focus-step-pill" id="focus-step-pill" hidden aria-label="Focus mode layer controls">
+        <button type="button" id="fsp-prev" title="Previous layer (PageDown)">◀</button>
+        <span class="fsp-label" id="fsp-label">Layer 1 / 1</span>
+        <button type="button" id="fsp-next" title="Next layer (PageUp)">▶</button>
+        <span class="fsp-sep"></span>
+        <button type="button" id="fsp-built" title="Mark layer built (B)">✓ Built</button>
+        <button type="button" id="fsp-panels" title="Restore side panels (Tab)">⤡ Panels</button>
       </div>
       <div class="walk-hud blocks-walk-hud" id="blocks-walk-hud" hidden>
         <span><b>Walkthrough</b> · WASD move · Drag look · Space/Shift up/down · R spawn</span>
@@ -1040,6 +1067,8 @@
     </div>
     <div class="bd-list" id="builds-list"></div>
   </aside>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite" aria-atomic="false"></div>
 
   <script type="module" src="src/main.js"></script>
 </body>

@@ -1,6 +1,6 @@
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo, blockLabel } from './blocks.js';
 import { parseState, shapeFamily, stateMask, stateColor, stateLabel } from './blockstates.js';
-import { cellRole, cellBlockKey, computeRunLengths, formatWorldCoords, computeMeasureStats } from './manual.js';
+import { cellRole, cellBlockKey, computeRunLengths, formatWorldCoords, computeMeasureStats, OUTLINE_FORMS, classifyOutlineForm } from './manual.js';
 import { blockTextureInfo } from './materials.js';
 
 const tex2DCache = new Map();
@@ -88,13 +88,16 @@ function shadeHex(hex, f) {
 export function drawLayer(ctx, v, y, opts) {
   const {
     cs, ox = 0, oy = 0, ghost = true, grid = true, theme,
-    filter = null, highlightKey = null, showCounts = false, hoverCell = null,
-    showTextures = false, onTexLoad = null,
+    filter = null, highlightKey = null, highlightForm = null,
+    showCounts = false, hoverCell = null,
+    showTextures = false, showFormBorders = false, onTexLoad = null,
   } = opts;
   const { W, D, kind, mat } = v;
   const WD = W * D;
   const base = y * WD;
   const useTex = showTextures && cs >= 8;
+  const isLightTheme = theme === LIGHT_THEME;
+  const hasSpotlight = !!(highlightKey || highlightForm);
 
   ctx.fillStyle = theme.bg;
   ctx.fillRect(ox, oy, W * cs, D * cs);
@@ -132,8 +135,11 @@ export function drawLayer(ctx, v, y, opts) {
         continue;
       }
 
-      const isDimmed = highlightKey && cellBlockKey(v, i) !== highlightKey;
-      const isSpotlight = highlightKey && !isDimmed;
+      const form = (showFormBorders || highlightForm) ? classifyOutlineForm(v, i) : null;
+      const matchKey = !highlightKey || cellBlockKey(v, i) === highlightKey;
+      const matchForm = !highlightForm || form === highlightForm;
+      const isDimmed = hasSpotlight && !(matchKey && matchForm);
+      const isSpotlight = hasSpotlight && !isDimmed;
       const col = k === CUSTOM ? stateColor(v.custom[v.meta[i]]) : BLOCKS[mat[i]].color;
       ctx.save();
       if (isDimmed) ctx.globalAlpha = 0.18;
@@ -242,10 +248,20 @@ export function drawLayer(ctx, v, y, opts) {
           ctx.fillRect(px + cs * 0.3, py + (k === BOTTOM ? cs * 0.6 : cs * 0.2), cs * 0.4, cs * 0.2);
         }
       }
+      // Form-coded neon cell border matching 3D active-layer outlines
+      if (showFormBorders && form && !isDimmed && cs >= 6) {
+        const spec = OUTLINE_FORMS[form] || OUTLINE_FORMS.block;
+        const bw = Math.max(1.25, Math.min(2.6, cs * 0.11));
+        ctx.globalAlpha = highlightForm ? 0.96 : 0.85;
+        ctx.strokeStyle = isLightTheme ? spec.light : spec.dark;
+        ctx.lineWidth = bw;
+        ctx.strokeRect(px + bw / 2 + 0.25, py + bw / 2 + 0.25, cs - bw - 0.5, cs - bw - 0.5);
+      }
       if (isSpotlight) {
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = '#ffd43b';
-        ctx.lineWidth = Math.max(1.5, cs * 0.12);
+        const spec = highlightForm ? (OUTLINE_FORMS[highlightForm] || null) : null;
+        ctx.strokeStyle = highlightKey ? '#ffd43b' : (spec ? (isLightTheme ? spec.light : spec.dark) : '#ffd43b');
+        ctx.lineWidth = Math.max(1.5, cs * 0.13);
         ctx.strokeRect(px + ctx.lineWidth / 2, py + ctx.lineWidth / 2, cs - ctx.lineWidth, cs - ctx.lineWidth);
       }
       ctx.restore();
@@ -656,6 +672,7 @@ export class LayerView {
     this.ghost = true;
     this.showCounts = true;
     this.showTextures = true;
+    this.showFormBorders = true;
     this._texRaf = 0;
     this._onTexLoad = () => {
       if (this._texRaf) return;
@@ -663,6 +680,7 @@ export class LayerView {
     };
     this.filter = null;
     this.highlightKey = null;
+    this.highlightForm = null;
     this.hoverCell = null;
     this.worldOrigin = { x: 0, y: 0, z: 0 };
     this.measure = null;
@@ -794,8 +812,10 @@ export class LayerView {
   setMode(mode) { this.mode = mode; this.measure = null; this.needsFit = true; this.fit(); }
   setFilter(filter) { this.filter = filter; this.draw(); }
   setHighlightKey(key) { this.highlightKey = key; this.draw(); }
+  setHighlightForm(form) { this.highlightForm = form || null; this.draw(); }
   setShowCounts(on) { this.showCounts = on; this.draw(); }
   setShowTextures(on) { this.showTextures = !!on; this.draw(); }
+  setShowFormBorders(on) { this.showFormBorders = !!on; this.draw(); }
   setHoverCell(cell) { this.hoverCell = cell; this.draw(); }
   setSlice(k) {
     if (this.mode === 'top' || !this.v) return;
@@ -894,9 +914,9 @@ export class LayerView {
     if (this.mode === 'top') {
       drawLayer(ctx, this.v, this.layer, {
         cs, ox, oy, ghost: this.ghost, theme: t,
-        filter: this.filter, highlightKey: this.highlightKey,
+        filter: this.filter, highlightKey: this.highlightKey, highlightForm: this.highlightForm,
         showCounts: this.showCounts, hoverCell: this.hoverCell,
-        showTextures: this.showTextures, onTexLoad: this._onTexLoad,
+        showTextures: this.showTextures, showFormBorders: this.showFormBorders, onTexLoad: this._onTexLoad,
       });
       ctx.save();
       ctx.setLineDash([6, 4]); ctx.strokeStyle = t.center; ctx.lineWidth = 1.2;

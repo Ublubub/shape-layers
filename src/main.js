@@ -19,7 +19,7 @@ import { BlockView, buildBlockGroup, disposeBlockGroup } from './blockView.js';
 import { ManualView } from './manualView.js';
 import { MaterialsView } from './materialsView.js';
 import { LitematicaView } from './litematicaView.js';
-import { orderBuildParts, formatWorldCoords, applyBlockSwaps, expandFamilySwaps, getSwapCandidates, togglePanelVisibility } from './manual.js';
+import { orderBuildParts, formatWorldCoords, applyBlockSwaps, expandFamilySwaps, getSwapCandidates, togglePanelVisibility, countLayerOutlineForms } from './manual.js';
 import { computeMaterials, mcIconHTML, blockTextureInfo, prettyBlockName } from './materials.js';
 import { download, toMcfunction, toSchem, toStructureNbt } from './exporters.js';
 import { LayoutBrowser } from './layoutBrowser.js';
@@ -185,13 +185,63 @@ tc.addEventListener('mouseDown', () => {
   dragStart = s ? { base: s.position[1] - Math.abs(s.scale[1]) / 2 } : null;
 });
 
+// ---------------------------------------------------------------- Toast feedback banner
+function showToast(message, { actionLabel = null, onAction = null, duration = 3400 } = {}) {
+  const stack = $('toast-stack');
+  if (!stack || !message) return;
+  while (stack.children.length >= 3) stack.firstElementChild.remove();
+  const el = document.createElement('div');
+  el.className = 'toast-item';
+  const msgSpan = document.createElement('span');
+  msgSpan.className = 'toast-msg';
+  msgSpan.textContent = message;
+  el.appendChild(msgSpan);
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    clearTimeout(timer);
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 180);
+  };
+  if (actionLabel && typeof onAction === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-act';
+    btn.textContent = actionLabel;
+    btn.onclick = () => {
+      dismiss();
+      onAction();
+    };
+    el.appendChild(btn);
+  }
+  stack.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  const timer = setTimeout(dismiss, duration);
+}
+window.showToast = showToast;
+
+function updateBlocksCompassUI(deg) {
+  const el = $('blocks-3d-compass');
+  if (!el) return;
+  el.style.setProperty('--compass-deg', `${deg}deg`);
+}
+
 const blockView = new BlockView(canvas, {
   onWalkChange: (on) => syncBlocksWalkUI(on),
+  onCompassHeading: (deg) => updateBlocksCompassUI(deg),
 });
 function syncBlockViewLayer() {
   if (!voxels) return;
   const all = $('layer-all').checked;
   blockView.setLayer(all ? voxels.H - 1 : layer, { activeLayer: layer, clipped: !all });
+  syncBlocksGlowUI();
+  syncFocusStepPill();
+}
+function toggleBlocksHighlightForm(form) {
+  const next = blockView.highlightForm === form ? null : form;
+  blockView.setHighlightForm(next);
+  syncBlocksGlowUI();
 }
 function syncBlocksGlowUI() {
   const on = blockView.layerOutlines;
@@ -200,15 +250,81 @@ function syncBlocksGlowUI() {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
+  const comp = $('blocks-3d-compass');
+  if (comp) comp.hidden = view !== 'blocks' || !voxels;
   const leg = $('blocks-glow-legend');
-  if (leg) leg.hidden = view !== 'blocks' || !on || !voxels || blockView.isWalking;
+  if (leg) {
+    const show = view === 'blocks' && (on || !!blockView.highlightForm) && !!voxels && !blockView.isWalking;
+    leg.hidden = !show;
+    if (show && voxels) {
+      const counts = countLayerOutlineForms(voxels, layer, layer, null);
+      leg.querySelectorAll('button[data-form]').forEach((b) => {
+        const f = b.dataset.form;
+        const n = counts[f] || 0;
+        const cntEl = b.querySelector('.gl-cnt');
+        if (cntEl) cntEl.textContent = n;
+        b.classList.toggle('empty', n === 0);
+        const act = blockView.highlightForm === f;
+        b.classList.toggle('active', act);
+        b.setAttribute('aria-pressed', act ? 'true' : 'false');
+      });
+    }
+  }
 }
-function setLayerGlow(on, { fromManual = false } = {}) {
+function syncFocusStepPill() {
+  const pill = $('focus-step-pill');
+  if (!pill) return;
+  const rightHidden = window._isRightPanelHidden ? window._isRightPanelHidden() : false;
+  const zenMode = window._isFocusMode ? window._isFocusMode() : false;
+  const showBlocks = view === 'blocks' && !!voxels && !blockView.isWalking && rightHidden;
+  const showLayers = view === 'layers' && !!voxels && !manualView.isWalking && manualView.viewMode !== 'booklet' && manualView.footerCollapsed && zenMode;
+  const show = showBlocks || showLayers;
+  pill.hidden = !show;
+  if (viewport) viewport.classList.toggle('has-focus-pill', show);
+  if (!show) return;
+
+  const lbl = $('fsp-label');
+  const prevBtn = $('fsp-prev');
+  const nextBtn = $('fsp-next');
+  const builtBtn = $('fsp-built');
+  const oy = settings.worldOrigin && Number.isFinite(settings.worldOrigin.y) ? Math.trunc(settings.worldOrigin.y) : 0;
+
+  if (showBlocks) {
+    const yTxt = oy !== 0 ? ` · Y=${layer + oy}` : '';
+    if (lbl) lbl.textContent = `Layer ${layer + 1} / ${voxels.H}${yTxt}`;
+    if (prevBtn) prevBtn.disabled = layer <= 0;
+    if (nextBtn) nextBtn.disabled = layer >= voxels.H - 1;
+    if (builtBtn) {
+      const done = built.has(layer);
+      builtBtn.disabled = false;
+      builtBtn.classList.toggle('done', done);
+      builtBtn.textContent = done ? '✓ Built' : 'Mark built';
+    }
+  } else {
+    const st = manualView.currentStep;
+    const total = manualView.stepPlan.steps.length;
+    if (lbl) {
+      lbl.textContent = st
+        ? `Step ${st.stepNum}/${total} · L${st.yStart + 1}${st.count > 1 ? `–${st.yEnd + 1}` : ''}`
+        : `Layer ${layer + 1} / ${voxels.H}`;
+    }
+    if (prevBtn) prevBtn.disabled = $('manual-prev') ? $('manual-prev').disabled : false;
+    if (nextBtn) nextBtn.disabled = $('manual-next') ? $('manual-next').disabled : false;
+    if (builtBtn) {
+      const done = !!(st && manualView._isStepBuilt(st));
+      builtBtn.disabled = !st;
+      builtBtn.classList.toggle('done', done);
+      builtBtn.textContent = done ? '✓ Built' : 'Mark built';
+    }
+  }
+}
+function setLayerGlow(on, { fromManual = false, silent = false } = {}) {
   const next = !!on;
   blockView.setLayerOutlines(next);
   if (!fromManual) manualView.setLayerOutlines(next, { silent: true });
   try { localStorage.setItem('shape-layers:layerGlow', next ? '1' : '0'); } catch { /* ignore */ }
   syncBlocksGlowUI();
+  if (!silent) showToast(next ? '✨ Layer Glow ON' : 'Layer Glow OFF', { duration: 1800 });
 }
 const manualView = new ManualView({
   onLayerChange: (y) => {
@@ -226,6 +342,8 @@ const manualView = new ManualView({
     save();
   },
   onLayerOutlinesChange: (on) => setLayerGlow(on, { fromManual: true }),
+  onFooterCollapseChange: () => syncFocusStepPill(),
+  onToast: showToast,
   getBuilt: () => built,
   getSummary: () => summary,
   onOpenSectionMaterials: (partIndex, mode = 'packer') => {
@@ -587,9 +705,10 @@ function setVoxels(v, { keepCamera = false } = {}) {
   if (!v) {
     voxels = null;
     summary = null;
+    blockView.highlightForm = null;
     if (blockView.isWalking) blockView.exitWalk({ restoreControlsEnabled: false });
     manualView.setVoxels(null);
-    renderMaterials(); updateLayerUI(); updateOverlay(); syncSwapButtons(); syncBlocksGlowUI();
+    renderMaterials(); updateLayerUI(); updateOverlay(); syncSwapButtons(); syncBlocksGlowUI(); syncFocusStepPill();
     return;
   }
   const swaps = settings.blockSwaps && Object.keys(settings.blockSwaps).length ? settings.blockSwaps : null;
@@ -597,6 +716,7 @@ function setVoxels(v, { keepCamera = false } = {}) {
   voxels = effective;
   summary = summarize(effective, BLOCKS.length);
   const refit = !keepCamera && (!lastDims || lastDims.join() !== [effective.W, effective.H, effective.D].join());
+  if (refit) blockView.highlightForm = null;
   lastDims = [effective.W, effective.H, effective.D];
   layer = Math.min(layer, effective.H - 1);
   $('layer-slider').max = effective.H - 1;
@@ -609,6 +729,7 @@ function setVoxels(v, { keepCamera = false } = {}) {
   renderMaterials();
   syncSwapButtons();
   syncBlocksGlowUI();
+  syncFocusStepPill();
   litematicaView.onVoxelsUpdated();
 }
 
@@ -1541,7 +1662,13 @@ function setLayer(y, fromSlider = false) {
 function updateLayerUI() {
   const v = voxels;
   $('layer-slider').disabled = !v;
-  if (!v) { $('layer-info').textContent = 'Convert to see layers.'; $('layer-y').textContent = ''; return; }
+  if (!v) {
+    $('layer-info').textContent = 'Convert to see layers.';
+    $('layer-y').textContent = '';
+    syncBlocksGlowUI();
+    syncFocusStepPill();
+    return;
+  }
   $('layer-slider').value = layer;
   const pl = summary.perLayer[layer];
   $('layer-y').textContent = `${layer + 1} / ${v.H}`;
@@ -1551,6 +1678,30 @@ function updateLayerUI() {
   $('layer-info').innerHTML = `Layer <b>${layer + 1}</b> (${yTxt}) · <b>${pl.full}</b> blocks · <b>${pl.slab}</b> slabs · <b>${pl.stair}</b> stairs` + (pl.custom ? ` · <b>${pl.custom}</b> stamp blocks` : '') +
     (built.has(layer) ? ' · ✅ built' : '') + `<br><small>${doneCount} of ${v.H} layers marked built</small>`;
   $('layer-built').checked = built.has(layer);
+  syncFocusStepPill();
+}
+
+function toggleActiveLayerBuilt(forceState = null) {
+  if (!voxels) return;
+  const y = layer;
+  const had = built.has(y);
+  const next = forceState === null ? !had : !!forceState;
+  if (next) built.add(y); else built.delete(y);
+  updateLayerUI();
+  manualView.syncBuiltUI();
+  save();
+  showToast(
+    next ? `✓ Marked Layer ${y + 1} built` : `Unmarked Layer ${y + 1}`,
+    {
+      actionLabel: 'Undo',
+      onAction: () => {
+        if (had) built.add(y); else built.delete(y);
+        updateLayerUI();
+        manualView.syncBuiltUI();
+        save();
+      },
+    },
+  );
 }
 
 function renderMaterials() {
@@ -1561,12 +1712,7 @@ function initLayers() {
   $('layer-slider').addEventListener('input', (e) => setLayer(+e.target.value, true));
   $('layer-up').onclick = () => setLayer(layer + 1, true);
   $('layer-down').onclick = () => setLayer(layer - 1, true);
-  $('layer-built').onchange = (e) => {
-    if (e.target.checked) built.add(layer); else built.delete(layer);
-    updateLayerUI();
-    manualView.syncBuiltUI();
-    save();
-  };
+  $('layer-built').onchange = (e) => toggleActiveLayerBuilt(e.target.checked);
   $('layer-ghost').onchange = (e) => { manualView.setGhost(e.target.checked); };
   $('layer-all').onchange = () => syncBlockViewLayer();
   $('layer-all').checked = true;
@@ -1586,6 +1732,7 @@ function syncBlocksWalkUI(on) {
     blockView.clearPick();
   }
   syncBlocksGlowUI();
+  syncFocusStepPill();
 }
 
 function setView(v) {
@@ -1606,6 +1753,7 @@ function setView(v) {
     $('block-tip').hidden = true;
     blockView.clearPick();
     syncBlocksGlowUI();
+    syncFocusStepPill();
     manualView.setActive(false);
     orbit.enabled = false;
     blockView.controls.enabled = false;
@@ -1634,6 +1782,7 @@ function setView(v) {
   manualView.setActive(v === 'layers');
   syncLivePaletteUI();
   syncBlocksGlowUI();
+  syncFocusStepPill();
   updateGuidance();
   updateDims();
 }
@@ -1717,7 +1866,35 @@ function initViews() {
   if ($('btn-blocks-glow')) {
     $('btn-blocks-glow').onclick = () => setLayerGlow(!blockView.layerOutlines);
   }
-  setLayerGlow(manualView.layerOutlines, { fromManual: true });
+  document.querySelectorAll('#blocks-glow-legend button[data-form]').forEach((b) => {
+    b.onclick = () => toggleBlocksHighlightForm(b.dataset.form);
+  });
+  document.querySelectorAll('#blocks-3d-compass button[data-dir]').forEach((b) => {
+    b.onclick = () => blockView.setCardinalView(b.dataset.dir);
+  });
+  setLayerGlow(manualView.layerOutlines, { fromManual: true, silent: true });
+
+  if ($('fsp-prev')) {
+    $('fsp-prev').onclick = () => {
+      if (view === 'layers') manualView.stepBy(-1);
+      else setLayer(layer - 1, true);
+    };
+  }
+  if ($('fsp-next')) {
+    $('fsp-next').onclick = () => {
+      if (view === 'layers') manualView.stepBy(1);
+      else setLayer(layer + 1, true);
+    };
+  }
+  if ($('fsp-built')) {
+    $('fsp-built').onclick = () => {
+      if (view === 'layers') manualView.toggleCurrentStepBuilt();
+      else toggleActiveLayerBuilt();
+    };
+  }
+  if ($('fsp-panels')) {
+    $('fsp-panels').onclick = () => { if (window._toggleFocusMode) window._toggleFocusMode(); };
+  }
 
   if ($('btn-blocks-walk')) {
     $('btn-blocks-walk').onclick = () => {
@@ -1807,6 +1984,7 @@ function initViews() {
       desktopPanels = { left, right };
       try { localStorage.setItem('shape-layers:panels', JSON.stringify(desktopPanels)); } catch { /* ignore */ }
     }
+    syncFocusStepPill();
     if (triggerResize) {
       requestAnimationFrame(() => {
         resize();
@@ -1836,6 +2014,8 @@ function initViews() {
   if (typeof compactMq.addEventListener === 'function') compactMq.addEventListener('change', syncCompactBreakpoint);
   else if (typeof compactMq.addListener === 'function') compactMq.addListener(syncCompactBreakpoint);
 
+  window._isRightPanelHidden = () => !!panelState.right;
+  window._isFocusMode = () => !!(panelState.left && panelState.right);
   applyPanelState(panelState, { persist: false, triggerResize: false });
 
   let preFocusPanels = { left: false, right: false };
@@ -1859,9 +2039,11 @@ function initViews() {
     const isRight = panelState.right;
     if (isLeft && isRight) {
       applyPanelState(preFocusPanels.left && preFocusPanels.right ? { left: false, right: false } : preFocusPanels);
+      showToast('⤡ Panels restored', { duration: 1800 });
     } else {
       preFocusPanels = { left: isLeft, right: isRight };
       applyPanelState({ left: true, right: true });
+      showToast('⛶ Focus mode — press Tab to restore panels', { duration: 2200 });
     }
   };
   if (btnFocus) btnFocus.onclick = () => window._toggleFocusMode();
@@ -1998,7 +2180,10 @@ function initFile() {
     shapes = []; settings = defaultSettings(); built = new Set(); gathered = new Set(); buildName = 'Shape Layers Build'; activeLayout = null; activeSavedBuildId = null; selectedId = null; nextId = 1; lastDims = null;
     rebuildMeshes(); applySettingsUI(); renderShapeList(); fillProps(); setVoxels(null); commit();
   };
-  $('btn-save').onclick = () => download('shape-layers-project.json', JSON.stringify({ version: 3, buildName, activeLayout, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
+  $('btn-save').onclick = () => {
+    download('shape-layers-project.json', JSON.stringify({ version: 3, buildName, activeLayout, shapes, settings, stamps, palettes, profiles, built: [...built], gathered: [...gathered] }, null, 2), 'application/json');
+    showToast('Saved shape-layers-project.json');
+  };
   $('btn-open').onclick = () => $('file-input').click();
   $('file-input').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -2006,6 +2191,7 @@ function initFile() {
       activeSavedBuildId = null;
       loadProject(JSON.parse(await f.text()));
       rebuildMeshes(); migrateFit(); applySettingsUI(); renderShapeList(); renderStampList(); fillProps(); syncSwapButtons(); commit(); frameDesign();
+      showToast(`Opened ${f.name}`);
     } catch (err) { alert('Could not open file: ' + err.message); }
     e.target.value = '';
   };
@@ -2030,14 +2216,19 @@ async function doExport(kind) {
   if (kind === 'litematic') { litematicaView.open(); return; }
   if (!voxels) { convert(); alert('Converting first — try the export again in a moment.'); return; }
   const v = voxels, base = `shape-layers-${v.W}x${v.H}x${v.D}`;
-  if (kind === 'mcfunction') download(base + '.mcfunction', toMcfunction(v), 'text/plain');
-  if (kind === 'schem') download(base + '.schem', await toSchem(v));
-  if (kind === 'nbt') download(base + '.nbt', await toStructureNbt(v));
+  if (kind === 'mcfunction') { download(base + '.mcfunction', toMcfunction(v), 'text/plain'); showToast(`Exported ${base}.mcfunction`); }
+  if (kind === 'schem') { download(base + '.schem', await toSchem(v)); showToast(`Exported ${base}.schem`); }
+  if (kind === 'nbt') { download(base + '.nbt', await toStructureNbt(v)); showToast(`Exported ${base}.nbt`); }
   if (kind === 'materials') materialsView.exportCSV();
   if (kind === 'layer-png') {
     const m = manualView.mode2D;
-    if (m === 'top') renderLayerImage(layer).toBlob((b) => download(`${base}-layer-${layer + 1}.png`, b));
-    else renderSectionImage(m, manualView.slice2D[m]).toBlob((b) => download(`${base}-${m}-${m === 'front' ? 'z' : 'x'}${manualView.slice2D[m]}.png`, b));
+    if (m === 'top') {
+      const fn = `${base}-layer-${layer + 1}.png`;
+      renderLayerImage(layer).toBlob((b) => { download(fn, b); showToast(`Saved ${fn}`); });
+    } else {
+      const fn = `${base}-${m}-${m === 'front' ? 'z' : 'x'}${manualView.slice2D[m]}.png`;
+      renderSectionImage(m, manualView.slice2D[m]).toBlob((b) => { download(fn, b); showToast(`Saved ${fn}`); });
+    }
   }
   if (kind === 'sheet') manualView.printManual();
 }
@@ -3128,13 +3319,29 @@ function initBlockSwapper() {
     const f = cleanSwapId(fromId);
     const t = cleanSwapId(toId);
     if (!f || !t || f === t) return;
+    const prevSwaps = { ...(settings.blockSwaps || {}) };
     const pairs = famChk.checked ? expandFamilySwaps(f, t) : { [f]: t };
+    const nPairs = Object.keys(pairs).length;
     applySwapPairs(pairs);
     populateSource(t);
     searchIn.value = '';
     customIn.value = '';
     renderCandidates();
     renderActive();
+    showToast(
+      `Swapped ${prettyBlockName(f)} → ${prettyBlockName(t)}${nPairs > 1 ? ` (${nPairs} variants)` : ''}`,
+      {
+        actionLabel: 'Undo',
+        onAction: () => {
+          settings.blockSwaps = prevSwaps;
+          reapplyBlockSwaps();
+          save();
+          populateSource(f);
+          renderCandidates();
+          renderActive();
+        },
+      }
+    );
   };
 
   srcSel.onchange = () => {
@@ -3153,12 +3360,26 @@ function initBlockSwapper() {
     }
   });
   clearAllBtn.onclick = () => {
+    const prevSwaps = { ...(settings.blockSwaps || {}) };
+    const count = Object.keys(prevSwaps).length;
+    if (!count) return;
     settings.blockSwaps = {};
     reapplyBlockSwaps();
     save();
     populateSource();
     renderCandidates();
     renderActive();
+    showToast(`Cleared ${count} block swap${count === 1 ? '' : 's'}`, {
+      actionLabel: 'Undo',
+      onAction: () => {
+        settings.blockSwaps = prevSwaps;
+        reapplyBlockSwaps();
+        save();
+        populateSource();
+        renderCandidates();
+        renderActive();
+      },
+    });
   };
   $('swap-close').onclick = () => dlg.close();
   dlg.addEventListener('click', (e) => {
@@ -3321,6 +3542,7 @@ function initSavedBuilds() {
             convert();
             frameDesign();
             close();
+            showToast(`Loaded "${entry.name}"`);
           } catch (err) {
             alert('Could not open saved build: ' + (err?.message || err));
           }
@@ -3336,6 +3558,7 @@ function initSavedBuilds() {
           }
           await persistList();
           renderList();
+          showToast(`Renamed to "${entry.name}"`);
         } else if (act === 'dup') {
           const copy = JSON.parse(JSON.stringify(entry));
           copy.id = 'bld_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -3346,12 +3569,14 @@ function initSavedBuilds() {
           savedBuilds.splice(idx + 1, 0, copy);
           await persistList();
           renderList();
+          showToast(`Duplicated "${entry.name}"`);
         } else if (act === 'del') {
           if (!confirm(`Delete saved build "${entry.name}"?`)) return;
           savedBuilds = savedBuilds.filter((b) => b.id !== entry.id);
           if (activeSavedBuildId === entry.id) activeSavedBuildId = null;
           await persistList();
           renderList();
+          showToast(`Deleted "${entry.name}"`);
         }
       };
       listEl.appendChild(card);
@@ -3384,6 +3609,7 @@ function initSavedBuilds() {
     await persistList();
     save();
     renderList();
+    showToast(`Saved "${name}"`);
   };
 
   saveUpdateBtn.onclick = async () => {
@@ -3397,6 +3623,7 @@ function initSavedBuilds() {
     await persistList();
     save();
     renderList();
+    showToast(`Updated "${name}"`);
   };
 
   buildsCtrl = { open, close, isOpen: () => !drawer.hidden };
@@ -3475,6 +3702,7 @@ function initKeys() {
     else if (view === 'design' && k === 'r') setGizmo('scale');
     else if (view === 'design' && k === 'f') frameDesign();
     else if (view === 'blocks' && k === 'f') blockView.frame();
+    else if (view === 'blocks' && k === 'b') toggleActiveLayerBuilt();
     else if (view === 'layers' && k === 'f') manualView.fitViews();
     else if (view === 'layers' && k === 'b') manualView.toggleCurrentStepBuilt();
     else if (view === 'layers' && (e.key === '[' || e.key === ']')) manualView.cyclePart(e.key === '[' ? -1 : 1);
@@ -3482,9 +3710,16 @@ function initKeys() {
     else if ((view === 'layers' || view === 'blocks') && k === 'o') setLayerGlow(!blockView.layerOutlines);
     else if (view === 'design' && (k === 'delete' || k === 'backspace')) deleteSelected();
     else if (view === 'design' && k === 'escape') select(null);
+    else if (view === 'blocks' && k === 'escape') {
+      if (blockView.highlightForm) {
+        blockView.setHighlightForm(null);
+        syncBlocksGlowUI();
+      }
+    }
     else if (view === 'layers' && k === 'escape') {
       manualView.clearMeasure();
       manualView.closePopovers();
+      manualView.clearHighlight();
     }
     else if (e.key === 'Tab' && !e.shiftKey && view !== 'layouts' && view !== 'materials') {
       e.preventDefault();

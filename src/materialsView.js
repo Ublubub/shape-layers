@@ -1116,6 +1116,7 @@ export class MaterialsView {
       const orig = btn.textContent;
       btn.dataset.flash = '1';
       btn.textContent = '✓ Copied!';
+      if (window.showToast) window.showToast('✓ Checklist copied to clipboard');
       setTimeout(() => {
         delete btn.dataset.flash;
         btn.textContent = orig;
@@ -1139,5 +1140,6 @@ export class MaterialsView {
     } else {
       download(`${base}-survival-materials.csv`, survivalMaterialList(matData, this.useStonecutter), 'text/csv');
     }
+    if (window.showToast) window.showToast(`⬇ Exported ${base}${usePlaced ? '-materials.csv' : '-survival-materials.csv'}`);
   }
 }

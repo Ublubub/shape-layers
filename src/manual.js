@@ -354,13 +354,25 @@ export function computeRunLengths(v, y, filter = null, { minLen = 3, maxLabels =
 }
 
 // Unit-direction camera offset for 3D compass presets at an exact orbit distance.
-// Preserving `distance` lets compass buttons (NW/NE/SE/SW/Top) swing cleanly without losing zoom.
+// Preserving `distance` lets compass buttons (N/E/S/W/NW/NE/SE/SW/Top) swing cleanly without losing zoom.
 export function presetCameraOffset(preset = 'se', distance = 20) {
   const d = Math.max(0.001, Number.isFinite(distance) ? distance : 20);
   let dx, dy, dz;
   if (preset === 'top') {
     // Nearly straight down from above (slight south tilt so north stays up)
     dx = 0; dy = 1.45; dz = 0.08;
+  } else if (preset === 'n' || preset === 's' || preset === 'e' || preset === 'w') {
+    // Cardinal face-on elevated view looking from that compass side toward the center
+    const cardinals = {
+      n: [0, -1],
+      s: [0, 1],
+      e: [1, 0],
+      w: [-1, 0],
+    };
+    const [cx, cz] = cardinals[preset];
+    dx = cx * 1.05;
+    dy = 0.78;
+    dz = cz * 1.05;
   } else {
     const dirs = {
       se: [1, 1],
@@ -375,6 +387,15 @@ export function presetCameraOffset(preset = 'se', distance = 20) {
   }
   const len = Math.hypot(dx, dy, dz);
   return { x: (dx / len) * d, y: (dy / len) * d, z: (dz / len) * d };
+}
+
+// Compute CSS rotation degrees for a 2D HUD compass ring so its North (12 o'clock) marker
+// points in the exact screen direction of world North (-Z) from the current 3D camera orbit.
+export function computeCompassHeadingDeg(camX, camZ, targetX = 0, targetZ = 0) {
+  const vx = (Number.isFinite(camX) ? camX : 0) - (Number.isFinite(targetX) ? targetX : 0);
+  const vz = (Number.isFinite(camZ) ? camZ : 0) - (Number.isFinite(targetZ) ? targetZ : 0);
+  if (Math.hypot(vx, vz) < 1e-6) return 0;
+  return (Math.atan2(vx, vz) * 180) / Math.PI;
 }
 
 // Convert build-local (x, y, z) into real Minecraft F3 coordinates using an optional world origin offset.
@@ -813,6 +834,29 @@ export function classifyOutlineForm(v, idx) {
     return 'detail';
   }
   return 'block';
+}
+
+// Count active cells in layers [yStart..yEnd] broken down by 3D glowing outline form.
+export function countLayerOutlineForms(v, yStart, yEnd = yStart, filter = null) {
+  const counts = { block: 0, slab: 0, stair: 0, wall: 0, detail: 0, total: 0 };
+  if (!v || !v.kind || !v.H) return counts;
+  const { W, H, D, kind } = v;
+  const WD = W * D;
+  const y0 = Math.max(0, Math.min(H - 1, yStart));
+  const y1 = Math.max(y0, Math.min(H - 1, yEnd));
+  for (let y = y0; y <= y1; y++) {
+    const start = y * WD;
+    const end = start + WD;
+    for (let i = start; i < end; i++) {
+      if (!kind[i] || cellRole(v, i, filter) !== 'active') continue;
+      const form = classifyOutlineForm(v, i);
+      if (form && counts[form] !== undefined) {
+        counts[form]++;
+        counts.total++;
+      }
+    }
+  }
+  return counts;
 }
 
 

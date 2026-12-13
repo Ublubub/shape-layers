@@ -8,7 +8,7 @@ import { BLOCKS } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
-import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio, resolveSplitOrientation } from './manual.js';
+import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio, resolveSplitOrientation, countLayerOutlineForms } from './manual.js';
 import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
@@ -21,11 +21,13 @@ function escHtml(s) {
 }
 
 export class ManualView {
-  constructor({ onLayerChange = null, onBuiltChange = null, onWorldOriginChange = null, onLayerOutlinesChange = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
+  constructor({ onLayerChange = null, onBuiltChange = null, onWorldOriginChange = null, onLayerOutlinesChange = null, onFooterCollapseChange = null, onToast = null, getBuilt = () => new Set(), getSummary = () => null, onOpenSectionMaterials = null } = {}) {
     this.onLayerChange = onLayerChange;
     this.onBuiltChange = onBuiltChange;
     this.onWorldOriginChange = onWorldOriginChange;
     this.onLayerOutlinesChange = onLayerOutlinesChange;
+    this.onFooterCollapseChange = onFooterCollapseChange;
+    this.onToast = onToast;
     this.getBuilt = getBuilt;
     this.getSummary = getSummary;
     this.onOpenSectionMaterials = onOpenSectionMaterials;
@@ -39,6 +41,7 @@ export class ManualView {
     this.groupIdentical = true;
     this.showCounts = true;
     this.showTextures2D = true;
+    this.showFormBorders2D = true;
     this.layerOutlines = true;
     this.footerCollapsed = false;
     this.splitRatio = 0.5;
@@ -52,6 +55,7 @@ export class ManualView {
     this.paletteScope = 'step'; // 'step' | 'section'
     this.paletteForm = 'all';   // 'all' | 'full' | 'slab' | 'stair' | 'wall_fence' | 'detail'
     this.highlightKey = null;
+    this.highlightForm = null;
     this.cameraPreset = 'se';
     this.colorMode = 'material';
     this.belowMode = 'dim'; // 'dim' | 'solid' | 'hide'
@@ -63,6 +67,8 @@ export class ManualView {
       if (savedGlow !== null) this.layerOutlines = savedGlow === '1';
       const savedTex2D = localStorage.getItem('shape-layers:tex2d');
       if (savedTex2D !== null) this.showTextures2D = savedTex2D === '1';
+      const savedForm2D = localStorage.getItem('shape-layers:form2d');
+      if (savedForm2D !== null) this.showFormBorders2D = savedForm2D === '1';
       const savedFooter = localStorage.getItem('shape-layers:footerCollapsed');
       if (savedFooter !== null) this.footerCollapsed = savedFooter === '1';
       const savedSplit = localStorage.getItem('shape-layers:splitRatio');
@@ -97,9 +103,11 @@ export class ManualView {
       },
     });
     this.layerView.setShowTextures(this.showTextures2D);
+    this.layerView.setShowFormBorders(this.showFormBorders2D);
     this.view3d = new Manual3DView($('manual-3d-canvas'), {
       onHoverCell: (hit, e) => this._on3DHover(hit, e),
       onWalkChange: (on) => this._syncWalkUI(on),
+      onCompassHeading: (deg) => this._updateCompassUI(deg),
     });
 
     this._bindUI();
@@ -171,6 +179,12 @@ export class ManualView {
     if (glowBtn) {
       glowBtn.onclick = () => this.setLayerOutlines(!this.layerOutlines);
     }
+    document.querySelectorAll('#manual-3d-glow-legend button[data-form]').forEach((b) => {
+      b.onclick = () => this.toggleHighlightForm(b.dataset.form);
+    });
+    document.querySelectorAll('#manual-3d-compass button[data-dir]').forEach((b) => {
+      b.onclick = () => this.setCardinalView(b.dataset.dir);
+    });
     this._syncGlowUI();
 
     // Minecraft F3 World Origin popover
@@ -216,6 +230,15 @@ export class ManualView {
         this.showTextures2D = e.target.checked;
         this.layerView.setShowTextures(this.showTextures2D);
         try { localStorage.setItem('shape-layers:tex2d', this.showTextures2D ? '1' : '0'); } catch { /* ignore */ }
+      };
+    }
+    const form2dChk = $('manual-form2d-chk');
+    if (form2dChk) {
+      form2dChk.checked = this.showFormBorders2D;
+      form2dChk.onchange = (e) => {
+        this.showFormBorders2D = e.target.checked;
+        this.layerView.setShowFormBorders(this.showFormBorders2D);
+        try { localStorage.setItem('shape-layers:form2d', this.showFormBorders2D ? '1' : '0'); } catch { /* ignore */ }
       };
     }
     $('manual-fit-btn').onclick = () => this.fitViews();
@@ -479,6 +502,7 @@ export class ManualView {
     const hint = $('manual-3d-hint');
     if (hint) hint.hidden = !!on;
     this._syncGlowUI();
+    if (this.onFooterCollapseChange) this.onFooterCollapseChange(this.footerCollapsed);
   }
 
   _syncGlowUI() {
@@ -488,7 +512,37 @@ export class ManualView {
       btn.setAttribute('aria-pressed', this.layerOutlines ? 'true' : 'false');
     }
     const leg = $('manual-3d-glow-legend');
-    if (leg) leg.hidden = !this.layerOutlines || this.view3d.isWalking;
+    if (leg) {
+      leg.hidden = (!this.layerOutlines && !this.highlightForm) || this.view3d.isWalking;
+      leg.querySelectorAll('button[data-form]').forEach((b) => {
+        const active = this.highlightForm === b.dataset.form;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+  }
+
+  _updateCompassUI(deg) {
+    const el = $('manual-3d-compass');
+    if (!el) return;
+    el.style.setProperty('--compass-deg', `${deg}deg`);
+  }
+
+  _updateGlowLegendCounts(yStart, yEnd) {
+    const leg = $('manual-3d-glow-legend');
+    if (!leg) return;
+    const counts = this.v
+      ? countLayerOutlineForms(this.v, yStart, yEnd, this.filter)
+      : { block: 0, slab: 0, stair: 0, wall: 0, detail: 0, total: 0 };
+    leg.querySelectorAll('button[data-form]').forEach((b) => {
+      const form = b.dataset.form;
+      const n = counts[form] || 0;
+      const cntEl = b.querySelector('.gl-cnt');
+      if (cntEl) cntEl.textContent = n;
+      b.classList.toggle('empty', n === 0);
+      b.classList.toggle('active', this.highlightForm === form);
+      b.setAttribute('aria-pressed', this.highlightForm === form ? 'true' : 'false');
+    });
   }
 
   setLayerOutlines(on, { silent = false } = {}) {
@@ -520,6 +574,7 @@ export class ManualView {
     if (persist) {
       try { localStorage.setItem('shape-layers:footerCollapsed', this.footerCollapsed ? '1' : '0'); } catch { /* ignore */ }
     }
+    if (this.onFooterCollapseChange) this.onFooterCollapseChange(this.footerCollapsed);
     this._resizeActiveCanvases();
   }
 
@@ -673,6 +728,7 @@ export class ManualView {
     this.stopPlay();
     this.v = v;
     this.highlightKey = null;
+    this.highlightForm = null;
     if (!v) {
       this.partStats = [];
       this.sectionMats = [];
@@ -680,6 +736,7 @@ export class ManualView {
       this.stepPlan = { steps: [], totalActiveBlocks: 0, yMin: 0, yMax: 0 };
       this.stepIdx = 0;
       this.view3d.setVoxels(null);
+      this._updateGlowLegendCounts(0, -1);
       this._renderPartsBar();
       this._renderFooter();
       if ($('manual-booklet')) $('manual-booklet').innerHTML = '';
@@ -738,6 +795,7 @@ export class ManualView {
     if (m === 'split' && this.layerView.mode !== 'top') this.setSectionMode('top');
     this._applyViewModeUI();
     this._sync3DLoop();
+    if (this.onFooterCollapseChange) this.onFooterCollapseChange(this.footerCollapsed);
     requestAnimationFrame(() => {
       if (m === 'split' || m === '2d') {
         this.layerView.resize();
@@ -803,6 +861,12 @@ export class ManualView {
     if (this.viewMode === 'booklet') this._renderBooklet();
   }
 
+  setCardinalView(dir) {
+    this.cameraPreset = dir;
+    document.querySelectorAll('#manual-angles button').forEach((b) => b.classList.toggle('active', b.dataset.angle === dir));
+    this.view3d.setCardinalView(dir);
+  }
+
   setSectionMode(mode) {
     this.layerView.setMode(mode);
     document.querySelectorAll('#section-mode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
@@ -832,10 +896,28 @@ export class ManualView {
     this._renderFooter();
   }
 
+  toggleHighlightForm(form) {
+    this.highlightForm = this.highlightForm === form ? null : form;
+    this._syncGlowUI();
+    this._refreshVisuals();
+  }
+
+  clearHighlight() {
+    if (!this.highlightKey && !this.highlightForm) return false;
+    this.highlightKey = null;
+    this.highlightForm = null;
+    this._syncGlowUI();
+    this._refreshVisuals();
+    this._renderFooter();
+    return true;
+  }
+
   toggleCurrentStepBuilt() {
     const st = this.currentStep;
     if (!st) return;
     const built = this.getBuilt();
+    const prevSnapshot = [];
+    for (let y = st.yStart; y <= st.yEnd; y++) prevSnapshot.push([y, built.has(y)]);
     const allBuilt = this._isStepBuilt(st, built);
     for (let y = st.yStart; y <= st.yEnd; y++) {
       if (allBuilt) built.delete(y); else built.add(y);
@@ -843,6 +925,24 @@ export class ManualView {
     this._renderFooter();
     this._renderPartsBar();
     if (this.onBuiltChange) this.onBuiltChange();
+    if (this.onToast) {
+      const span = st.count > 1 ? `Layers ${st.yStart + 1}–${st.yEnd + 1}` : `Layer ${st.yStart + 1}`;
+      this.onToast(
+        allBuilt ? `Unmarked ${span}` : `✓ Marked ${span} built`,
+        {
+          actionLabel: 'Undo',
+          onAction: () => {
+            const b = this.getBuilt();
+            for (const [y, had] of prevSnapshot) {
+              if (had) b.add(y); else b.delete(y);
+            }
+            this._renderFooter();
+            this._renderPartsBar();
+            if (this.onBuiltChange) this.onBuiltChange();
+          },
+        },
+      );
+    }
   }
 
   _isStepBuilt(st, built = this.getBuilt()) {
@@ -910,6 +1010,7 @@ export class ManualView {
     if (!this.v) return;
     this.layerView.setFilter(this.filter);
     this.layerView.setHighlightKey(this.highlightKey);
+    this.layerView.setHighlightForm(this.highlightForm);
     this.layerView.setShowCounts(this.showCounts);
     this.layerView.setLayer(this.layer);
     this._sync3DStep();
@@ -927,9 +1028,11 @@ export class ManualView {
       layerOutlines: this.layerOutlines,
       filter: this.filter,
       highlightKey: this.highlightKey,
+      highlightForm: this.highlightForm,
       colorMode: this.colorMode,
       focusBox: this.focusBox,
     });
+    this._updateGlowLegendCounts(yStart, yEnd);
     const badge = $('manual-3d-badge');
     if (badge) {
       const partTxt = this.partMode !== 'all' && this.partStats.length > 1

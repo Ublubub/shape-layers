@@ -440,9 +440,11 @@ export class LitematicaView {
         await writable.write(blob);
         await writable.close();
         this._showStatus(`✅ Saved "${filename}" directly into ${this.dirHandle.name}/ — in Minecraft press M → Load Schematics!`, 'ok');
+        if (window.showToast) window.showToast(`✓ Saved "${filename}" to ${this.dirHandle.name}/`);
       } else {
         download(filename, blob);
         this._showStatus(`⬇ Downloaded "${filename}" (${(blob.size / 1024).toFixed(1)} KB). Drop it into ${defaultSchematicsPath()} and press M in Minecraft.`, 'ok');
+        if (window.showToast) window.showToast(`⬇ Downloaded ${filename}`);
       }
     } catch (err) {
       this._showStatus('Export failed: ' + (err?.message || err), 'err');
@@ -459,10 +461,12 @@ export class LitematicaView {
         const blob = await toStructureNbt(v, opts);
         download(`${base}.nbt`, blob);
         this._showStatus(`⬇ Downloaded "${base}.nbt" for Create Mod / Structure Blocks / Litematica.`, 'ok');
+        if (window.showToast) window.showToast(`⬇ Downloaded ${base}.nbt`);
       } else {
         const blob = await toSchem(v, opts.dataVersion);
         download(`${base}.schem`, blob);
         this._showStatus(`⬇ Downloaded "${base}.schem" for WorldEdit / Litematica.`, 'ok');
+        if (window.showToast) window.showToast(`⬇ Downloaded ${base}.schem`);
       }
     } catch (err) {
       this._showStatus('Export failed: ' + (err?.message || err), 'err');

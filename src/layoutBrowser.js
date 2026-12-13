@@ -8,6 +8,7 @@ import { BLOCKS, blockIndex } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { vaultProfile } from './voxelizer.js';
 import { paletteGradientSwatches } from './wallTextures.js';
+import { blockTextureInfo, mcIconHTML } from './materials.js';
 
 const $ = (id) => document.getElementById(id);
 const AX = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
@@ -1486,7 +1487,7 @@ export class LayoutBrowser {
       sizeWrap.appendChild(row);
     }
 
-    // Palette picker (preferred dark stone first, showing multi-stone gradient swatches)
+    // Palette picker (preferred dark stone first, showing real Minecraft block texture gradient strips)
     const palWrap = $('lb-palettes');
     palWrap.innerHTML = '';
     for (const p of st.palettes || []) {
@@ -1494,9 +1495,12 @@ export class LayoutBrowser {
       b.type = 'button';
       b.className = 'lb-pal' + (p.id === this.paletteId ? ' sel' : '');
       const gradIds = paletteGradientSwatches(p.id, p.mats);
-      const swatches = gradIds.map((id) => `<i style="background:${blockColor(id)}" title="${blockName(id)}"></i>`).join('');
+      const texStrip = gradIds.map((id) => {
+        const info = blockTextureInfo(id);
+        return `<span class="lb-tex-tile" title="${blockName(id)}">${mcIconHTML(info, 20)}</span>`;
+      }).join('');
       const subtitle = p.desc || [...new Set(gradIds.map((id) => blockName(id)))].join(' · ');
-      b.innerHTML = `<div class="lb-pal-top"><b>${p.name}</b>${p.preferred ? '<span class="lb-pref">★ Preferred</span>' : ''}<span class="lb-swatches">${swatches}</span></div><small>${subtitle}</small>`;
+      b.innerHTML = `<div class="lb-pal-top"><b>${p.name}</b>${p.preferred ? '<span class="lb-pref">★ Preferred</span>' : ''}</div><div class="lb-tex-strip">${texStrip}</div><small>${subtitle}</small>`;
       b.onclick = () => {
         this.paletteId = p.id;
         this.renderInspector();

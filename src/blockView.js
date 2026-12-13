@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
 import { stateColor, stateLabel, shapeFamily, parseState } from './blockstates.js';
-import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn, OUTLINE_FORMS, classifyOutlineForm } from './manual.js';
+import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn, OUTLINE_FORMS, classifyOutlineForm, computeCompassHeadingDeg } from './manual.js';
 import { fallbackTexture, getBlockMaterial } from './blockTextures.js';
 
 export class FirstPersonWalk {
@@ -386,6 +386,86 @@ function getOutlineMaterials(form, lightTheme) {
   return entry;
 }
 
+function buildNorthMarker(W, D, lightTheme) {
+  if (typeof document === 'undefined') return null;
+  const cvs = document.createElement('canvas');
+  cvs.width = 256;
+  cvs.height = 320;
+  const ctx = cvs.getContext('2d');
+  if (!ctx) return null;
+
+  const accent = lightTheme ? '#d6334c' : '#ff6b7a';
+  const stroke = lightTheme ? 'rgba(255,255,255,0.92)' : 'rgba(15,18,24,0.9)';
+  const pillBg = lightTheme ? 'rgba(255,255,255,0.88)' : 'rgba(18,22,28,0.86)';
+  const textCol = lightTheme ? '#b82138' : '#ff8a96';
+
+  ctx.clearRect(0, 0, cvs.width, cvs.height);
+  const cx = 128;
+
+  // Arrowhead pointing toward -Z (top of canvas = -Z after rotation.x = -PI/2)
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx, 18);
+  ctx.lineTo(cx + 62, 134);
+  ctx.lineTo(cx + 22, 114);
+  ctx.lineTo(cx + 22, 168);
+  ctx.lineTo(cx - 22, 168);
+  ctx.lineTo(cx - 22, 114);
+  ctx.lineTo(cx - 62, 134);
+  ctx.closePath();
+  ctx.fillStyle = accent;
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = stroke;
+  ctx.stroke();
+
+  // Circular badge with bold "N"
+  ctx.beginPath();
+  ctx.arc(cx, 240, 54, 0, Math.PI * 2);
+  ctx.fillStyle = pillBg;
+  ctx.fill();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = accent;
+  ctx.stroke();
+
+  ctx.font = '800 68px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = textCol;
+  ctx.fillText('N', cx, 244);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+
+  const scale = Math.max(1.8, Math.min(3.8, Math.max(W, D) * 0.065));
+  const geo = new THREE.PlaneGeometry(scale, scale * (320 / 256));
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  const pad = Math.max(1.8, Math.min(3.4, scale * 0.78));
+  mesh.position.set(0, 0.03, -D / 2 - pad);
+  mesh.renderOrder = 2;
+  mesh.raycast = () => {};
+  mesh.userData = { northMarker: true, tex };
+  return mesh;
+}
+
+function disposeNorthMarker(marker) {
+  if (!marker) return;
+  if (marker.parent) marker.parent.remove(marker);
+  if (marker.userData && marker.userData.tex) marker.userData.tex.dispose();
+  if (marker.material) marker.material.dispose();
+  if (marker.geometry) marker.geometry.dispose();
+}
+
 /**
  * Build instanced meshes for a voxel grid. Block (x, y, z) occupies [x, x+1] x [y, y+1] x [z, z+1]
  * in the returned group's space. Layers above `maxLayer` are skipped; layers below `dimBelow`
@@ -403,6 +483,7 @@ export function buildBlockGroup(v, {
   belowMode = 'dim',
   partFilter = null,
   highlightKey = null,
+  highlightForm = null,
   material = blockMaterial,
   colorMode = 'material',
   layerOutlines = false,
@@ -418,6 +499,7 @@ export function buildBlockGroup(v, {
   const isIsolate = !!(partFilter && partFilter.mode === 'isolate');
   const useTextures = colorMode === 'material' && material === blockMaterial;
   const wantOutlines = !!(layerOutlines && useStepRange);
+  const hasSpotlight = !!(highlightKey || highlightForm);
 
   // Only true full-cube, non-see-through custom blocks hide what is behind them.
   const seeThrough = /glass|leaves|ice|bars|_pane|scaffolding|grate|slime|honey/;
@@ -498,19 +580,19 @@ export function buildBlockGroup(v, {
           geo = addTo(buckets, geoKey, geoFn, material, false, i);
         }
 
-        // Collect active-layer cells for glowing form-coded outlines (respects partFilter and spotlight highlightKey).
+        // Collect active-layer cells for glowing form-coded outlines (respects partFilter, highlightKey, highlightForm).
         if (wantOutlines && !isGhost && role === 'active' && y >= activeYMin && y <= effActiveMax) {
-          if (!highlightKey || cellBlockKey(v, i) === highlightKey) {
-            const form = classifyOutlineForm(v, i);
-            if (form) {
-              const ok = `${form}|${geoKey}`;
-              let ob = outlineInstBuckets.get(ok);
-              if (!ob) { ob = { form, geoKey, geo, list: [] }; outlineInstBuckets.set(ok, ob); }
-              ob.list.push(i);
-              let lf = outlineLinesByForm.get(form);
-              if (!lf) { lf = []; outlineLinesByForm.set(form, lf); }
-              lf.push({ i, geoKey, geo });
-            }
+          const form = classifyOutlineForm(v, i);
+          const matchKey = !highlightKey || cellBlockKey(v, i) === highlightKey;
+          const matchForm = !highlightForm || form === highlightForm;
+          if (form && matchKey && matchForm) {
+            const ok = `${form}|${geoKey}`;
+            let ob = outlineInstBuckets.get(ok);
+            if (!ob) { ob = { form, geoKey, geo, list: [] }; outlineInstBuckets.set(ok, ob); }
+            ob.list.push(i);
+            let lf = outlineLinesByForm.get(form);
+            if (!lf) { lf = []; outlineLinesByForm.set(form, lf); }
+            lf.push({ i, geoKey, geo });
           }
         }
       }
@@ -544,8 +626,10 @@ export function buildBlockGroup(v, {
 
       if (role === 'context' || (belowMode === 'dim' && effDimBelow >= 0 && y < effDimBelow)) {
         col.multiplyScalar(0.46);
-      } else if (highlightKey && inActiveBand) {
-        if (cellBlockKey(v, i) === highlightKey) {
+      } else if (hasSpotlight && inActiveBand) {
+        const matchKey = !highlightKey || cellBlockKey(v, i) === highlightKey;
+        const matchForm = !highlightForm || classifyOutlineForm(v, i) === highlightForm;
+        if (matchKey && matchForm) {
           if (useTextures) col.setRGB(1.18, 1.18, 1.14);
           else col.lerp(white, 0.22);
         } else {
@@ -655,7 +739,7 @@ export function disposeBlockGroup(group) {
 
 // 3D preview of the voxelized result, in block units (1 unit = 1 block).
 export class BlockView {
-  constructor(domElement, { onWalkChange = null } = {}) {
+  constructor(domElement, { onWalkChange = null, onCompassHeading = null } = {}) {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
     this.camera.position.set(30, 30, 30);
@@ -665,9 +749,10 @@ export class BlockView {
     this.controls.maxDistance = 1200;
     this.controls.enabled = false;
     this.onWalkChange = onWalkChange;
+    this.onCompassHeading = onCompassHeading;
     this.walk = new FirstPersonWalk(this.camera, this.controls, domElement, {
       onStateChange: (on) => {
-        if (on) { this._focusAnim = null; this.clearPick(); }
+        if (on) { this._focusAnim = null; this._orbitAnim = null; this.clearPick(); }
         if (this.onWalkChange) this.onWalkChange(on);
       },
     });
@@ -679,17 +764,21 @@ export class BlockView {
 
     this.group = null;
     this.grid = null;
+    this.northMarker = null;
     this.layerFrame = null;
     this.v = null;
     this.maxLayer = 0;
     this.activeLayer = -1;
     this.clipped = false;
     this.layerOutlines = true;
+    this.highlightForm = null;
     this.lightTheme = document.documentElement.dataset.resolvedTheme === 'light';
     this.colorMode = 'material';
     this.ray = new THREE.Raycaster();
     this._focusAnim = null;
-    this.controls.addEventListener('start', () => { this._focusAnim = null; });
+    this._orbitAnim = null;
+    this._lastHeading = NaN;
+    this.controls.addEventListener('start', () => { this._focusAnim = null; this._orbitAnim = null; });
     // outline of the hovered block
     this.hoverBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02)), new THREE.LineBasicMaterial({ color: 0xffd43b }));
     this.hoverBox.visible = false;
@@ -704,10 +793,69 @@ export class BlockView {
 
   setColorMode(m) { this.colorMode = m; this.rebuild(); }
   setLayerOutlines(on) { this.layerOutlines = !!on; this.rebuild(); }
+  setHighlightForm(form) { this.highlightForm = form || null; this.rebuild(); }
   applyTheme(light) {
     this.lightTheme = !!light;
     this.scene.background = new THREE.Color(light ? 0xdfe8ef : 0x15181d);
-    if (this.v) this.rebuild();
+    if (this.v) {
+      this._rebuildNorthMarker();
+      this.rebuild();
+    }
+  }
+
+  _rebuildNorthMarker() {
+    disposeNorthMarker(this.northMarker);
+    this.northMarker = null;
+    if (!this.v) return;
+    this.northMarker = buildNorthMarker(this.v.W, this.v.D, this.lightTheme);
+    if (this.northMarker) this.scene.add(this.northMarker);
+  }
+
+  setCardinalView(dir = 'n') {
+    if (!this.v) return;
+    if (this.walk.active) this.walk.exit();
+    this._focusAnim = null;
+    const t = this.controls.target;
+    const curDist = this.camera.position.distanceTo(t);
+    const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, curDist));
+    const off = presetCameraOffset(dir, dist);
+    const endPos = new THREE.Vector3(t.x + off.x, t.y + off.y, t.z + off.z);
+    this._orbitAnim = {
+      startPos: this.camera.position.clone(),
+      endPos,
+      t0: performance.now(),
+      duration: 210,
+    };
+  }
+
+  _tickOrbitAnim() {
+    const a = this._orbitAnim;
+    if (!a) return;
+    const p = Math.min(1, (performance.now() - a.t0) / a.duration);
+    const k = 1 - Math.pow(1 - p, 3);
+    this.camera.position.lerpVectors(a.startPos, a.endPos, k);
+    if (p >= 1) this._orbitAnim = null;
+  }
+
+  _emitCompassHeading() {
+    if (!this.onCompassHeading) return;
+    let deg;
+    if (this.walk.active) {
+      deg = (this.walk.yaw * 180) / Math.PI;
+    } else {
+      deg = computeCompassHeadingDeg(
+        this.camera.position.x,
+        this.camera.position.z,
+        this.controls.target.x,
+        this.controls.target.z,
+      );
+    }
+    if (!Number.isFinite(deg)) return;
+    const rounded = Math.round(deg * 2) / 2;
+    if (rounded !== this._lastHeading) {
+      this._lastHeading = rounded;
+      this.onCompassHeading(rounded);
+    }
   }
 
   // ndc: THREE.Vector2 in [-1, 1]. Returns { label, x, y, z } or null.
@@ -731,6 +879,7 @@ export class BlockView {
     const { W, D } = this.v;
     const endTarget = new THREE.Vector3(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
     const offset = this.camera.position.clone().sub(this.controls.target);
+    this._orbitAnim = null;
     if (!animate) {
       this._focusAnim = null;
       this.controls.target.copy(endTarget);
@@ -770,6 +919,7 @@ export class BlockView {
     // line up grid lines with block edges (block edges sit at x - W/2)
     this.grid.position.set(((v.W + size) % 2) * 0.5, -0.001, ((v.D + size) % 2) * 0.5);
     this.scene.add(this.grid);
+    this._rebuildNorthMarker();
     this.rebuild();
     if (refit && !this.walk.active) this.frame();
   }
@@ -790,6 +940,7 @@ export class BlockView {
     if (!this.v) return;
     if (this.walk.active) { this.walk.resetSpawn(this.v); return; }
     this._focusAnim = null;
+    this._orbitAnim = null;
     const { W, H, D } = this.v;
     const r = Math.max(W, H, D);
     this.controls.target.set(0, H / 2, 0);
@@ -812,12 +963,14 @@ export class BlockView {
     const top = Math.max(0, Math.min(H - 1, this.maxLayer));
     const clipped = this.clipped || top < H - 1;
     const activeY = Math.max(0, Math.min(top, this.activeLayer >= 0 ? this.activeLayer : top));
+    const wantStepBand = !!(this.layerOutlines || this.highlightForm);
     this.group = buildBlockGroup(v, {
       maxLayer: top,
       dimBelow: clipped ? activeY : -1,
-      activeYMin: this.layerOutlines ? activeY : -1,
-      activeYMax: this.layerOutlines ? activeY : -1,
+      activeYMin: wantStepBand ? activeY : -1,
+      activeYMax: wantStepBand ? activeY : -1,
       belowMode: clipped ? 'dim' : 'solid',
+      highlightForm: this.highlightForm,
       colorMode: this.colorMode,
       layerOutlines: this.layerOutlines,
       lightTheme: this.lightTheme,
@@ -839,19 +992,26 @@ export class BlockView {
   resize(w, h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
   update() {
     if (this.layerOutlines) tickOutlinePulse();
-    if (this.walk.active) { this.walk.tick(); return; }
+    if (this.walk.active) {
+      this.walk.tick();
+      this._emitCompassHeading();
+      return;
+    }
     this._tickFocus();
+    this._tickOrbitAnim();
     this.controls.update();
+    this._emitCompassHeading();
   }
 }
 
 // Dedicated elevated 3D ground-up build-up viewer for the 3 · Layers Building Manual.
 export class Manual3DView {
-  constructor(canvas, { onHoverCell = null, onFocusCell = null, onWalkChange = null } = {}) {
+  constructor(canvas, { onHoverCell = null, onFocusCell = null, onWalkChange = null, onCompassHeading = null } = {}) {
     this.canvas = canvas;
     this.onHoverCell = onHoverCell;
     this.onFocusCell = onFocusCell;
     this.onWalkChange = onWalkChange;
+    this.onCompassHeading = onCompassHeading;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 
@@ -866,6 +1026,7 @@ export class Manual3DView {
       onStateChange: (on) => {
         if (on) {
           this._focusAnim = null;
+          this._orbitAnim = null;
           this.hoverBox.visible = false;
           if (this.onHoverCell) this.onHoverCell(null, null);
         }
@@ -884,13 +1045,16 @@ export class Manual3DView {
     this.v = null;
     this.group = null;
     this.grid = null;
+    this.northMarker = null;
     this.stepFrame = null;
     this.lightTheme = document.documentElement.dataset.resolvedTheme === 'light';
-    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, colorMode: 'material', focusBox: null, belowMode: 'dim', layerOutlines: true };
+    this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, highlightForm: null, colorMode: 'material', focusBox: null, belowMode: 'dim', layerOutlines: true };
     this.preset = 'se';
     this.hasFramed = false;
     this._focusAnim = null;
-    this.controls.addEventListener('start', () => { this._focusAnim = null; });
+    this._orbitAnim = null;
+    this._lastHeading = NaN;
+    this.controls.addEventListener('start', () => { this._focusAnim = null; this._orbitAnim = null; });
     this.running = false;
     this.raf = 0;
 
@@ -947,11 +1111,15 @@ export class Manual3DView {
 
   _rebuildGrid(light = document.documentElement.dataset.resolvedTheme === 'light') {
     if (this.grid) { this.scene.remove(this.grid); this.grid.geometry.dispose(); this.grid = null; }
+    disposeNorthMarker(this.northMarker);
+    this.northMarker = null;
     if (!this.v) return;
     const size = Math.max(this.v.W, this.v.D) + 10;
     this.grid = new THREE.GridHelper(size, size, light ? 0x8ea0b2 : 0x3b4d45, light ? 0xcfd7e0 : 0x242a33);
     this.grid.position.set(((this.v.W + size) % 2) * 0.5, -0.002, ((this.v.D + size) % 2) * 0.5);
     this.scene.add(this.grid);
+    this.northMarker = buildNorthMarker(this.v.W, this.v.D, light);
+    if (this.northMarker) this.scene.add(this.northMarker);
   }
 
   setVoxels(v, refit = true) {
@@ -961,8 +1129,11 @@ export class Manual3DView {
       if (this.walk.active) this.walk.exit();
       this.hasFramed = false;
       this._focusAnim = null;
+      this._orbitAnim = null;
       disposeBlockGroup(this.group);
       this.group = null;
+      disposeNorthMarker(this.northMarker);
+      this.northMarker = null;
       if (this.stepFrame) {
         this.scene.remove(this.stepFrame);
         this.stepFrame.geometry.dispose();
@@ -971,7 +1142,7 @@ export class Manual3DView {
       }
       return;
     }
-    this._rebuildGrid();
+    this._rebuildGrid(this.lightTheme);
     this.rebuild();
     if (!this.walk.active && (refit || !this.hasFramed)) this.setCameraPreset(this.preset, this.stepOpts.focusBox, { preserveView: false });
   }
@@ -981,12 +1152,65 @@ export class Manual3DView {
     this.rebuild();
   }
 
+  setCardinalView(dir = 'n') {
+    if (!this.v) return;
+    this.preset = dir;
+    if (this.walk.active) this.walk.exit();
+    this._focusAnim = null;
+    if (!this.hasFramed) {
+      this.setCameraPreset(dir, this.stepOpts.focusBox, { preserveView: false });
+      return;
+    }
+    const t = this.controls.target;
+    const curDist = this.camera.position.distanceTo(t);
+    const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, curDist));
+    const off = presetCameraOffset(dir, dist);
+    const endPos = new THREE.Vector3(t.x + off.x, t.y + off.y, t.z + off.z);
+    this._orbitAnim = {
+      startPos: this.camera.position.clone(),
+      endPos,
+      t0: performance.now(),
+      duration: 210,
+    };
+  }
+
+  _tickOrbitAnim() {
+    const a = this._orbitAnim;
+    if (!a) return;
+    const p = Math.min(1, (performance.now() - a.t0) / a.duration);
+    const k = 1 - Math.pow(1 - p, 3);
+    this.camera.position.lerpVectors(a.startPos, a.endPos, k);
+    if (p >= 1) this._orbitAnim = null;
+  }
+
+  _emitCompassHeading() {
+    if (!this.onCompassHeading) return;
+    let deg;
+    if (this.walk.active) {
+      deg = (this.walk.yaw * 180) / Math.PI;
+    } else {
+      deg = computeCompassHeadingDeg(
+        this.camera.position.x,
+        this.camera.position.z,
+        this.controls.target.x,
+        this.controls.target.z,
+      );
+    }
+    if (!Number.isFinite(deg)) return;
+    const rounded = Math.round(deg * 2) / 2;
+    if (rounded !== this._lastHeading) {
+      this._lastHeading = rounded;
+      this.onCompassHeading(rounded);
+    }
+  }
+
   focusOnCell(cell, { animate = true } = {}) {
     if (!cell || !this.v || this.walk.active) return;
     const { W, D } = this.v;
     const endTarget = new THREE.Vector3(cell.x - W / 2 + 0.5, cell.y + 0.5, cell.z - D / 2 + 0.5);
     const offset = this.camera.position.clone().sub(this.controls.target);
     this.hasFramed = true;
+    this._orbitAnim = null;
     if (!animate) {
       this._focusAnim = null;
       this.controls.target.copy(endTarget);
@@ -1020,6 +1244,7 @@ export class Manual3DView {
     if (!this.v) return;
     if (this.walk.active) this.walk.exit();
     this._focusAnim = null;
+    this._orbitAnim = null;
     if (preserveView && this.hasFramed) {
       const t = this.controls.target;
       const curDist = this.camera.position.distanceTo(t);
@@ -1092,6 +1317,7 @@ export class Manual3DView {
       belowMode: this.stepOpts.belowMode || 'dim',
       partFilter: this.stepOpts.filter,
       highlightKey: this.stepOpts.highlightKey,
+      highlightForm: this.stepOpts.highlightForm,
       colorMode: this.stepOpts.colorMode || 'material',
       layerOutlines: outlinesOn,
       lightTheme: this.lightTheme,
@@ -1138,8 +1364,10 @@ export class Manual3DView {
         this.walk.tick();
       } else {
         this._tickFocus();
+        this._tickOrbitAnim();
         this.controls.update();
       }
+      this._emitCompassHeading();
       this.renderer.render(this.scene, this.camera);
     };
     tick();
