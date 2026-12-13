@@ -207,13 +207,23 @@
                 <div class="f3-pop" id="manual-f3-pop" hidden>
                   <div class="f3-pop-head">
                     <b>Minecraft F3 Origin</b>
-                    <button type="button" id="manual-f3-reset" title="Reset world offset to 0, 0, 0">Reset</button>
+                    <button type="button" id="manual-f3-reset" title="Reset world offset and orientation to default">Reset</button>
                   </div>
-                  <p class="f3-pop-hint">World coordinates of build corner (0, 0, 0). Rulers, hover tooltips, and Layer Y update live.</p>
+                  <p class="f3-pop-hint">F3 coordinates of build corner (0, 0, 0). Rulers, tooltips, compass, and Layer Y update live.</p>
                   <div class="f3-inputs">
                     <label><span>X</span><input type="number" id="f3-x" step="1" value="0" /></label>
                     <label><span>Y</span><input type="number" id="f3-y" step="1" value="0" /></label>
                     <label><span>Z</span><input type="number" id="f3-z" step="1" value="0" /></label>
+                  </div>
+                  <div class="f3-rot-sec">
+                    <span class="f3-rot-lbl">Blueprint top faces (in your world)</span>
+                    <div class="seg f3-rot-seg" id="f3-rot" role="group" aria-label="Blueprint top direction in Minecraft world">
+                      <button type="button" data-rot="0" class="active" title="Standard Minecraft: blueprint top (-z) faces North (-Z)">N</button>
+                      <button type="button" data-rot="1" title="Rotated 90° CW: blueprint top faces East (+X)">E</button>
+                      <button type="button" data-rot="2" title="Rotated 180°: blueprint top faces South (+Z)">S</button>
+                      <button type="button" data-rot="3" title="Rotated 270° (90° CCW): blueprint top faces West (-X)">W</button>
+                    </div>
+                    <small class="f3-rot-hint" id="f3-rot-hint">N ↑ · X → · Z ↓ (default −Z = North)</small>
                   </div>
                 </div>
               </div>

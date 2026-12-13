@@ -38,7 +38,7 @@ const defaultSettings = () => ({
   bpu: 1, stretch: [1, 1, 1], keepProp: true,
   slabs: true, topSlabs: true, stairs: true, stairCorners: true, hollow: false,
   wallTexturing: true, threshold: 0.5, quality: 'normal', auto: true,
-  worldOrigin: { x: 0, y: 0, z: 0 },
+  worldOrigin: { x: 0, y: 0, z: 0, rot: 0 },
   blockSwaps: {},
 });
 const defaultRepeat = () => ({ count: 1, axis: 'z', spacing: 6 });
@@ -338,6 +338,7 @@ const manualView = new ManualView({
   },
   onWorldOriginChange: (origin) => {
     settings.worldOrigin = { ...origin };
+    blockView.setWorldRot(origin.rot || 0);
     updateLayerUI();
     save();
   },
@@ -1556,7 +1557,9 @@ function applySettingsUI() {
   $('opt-auto').checked = settings.auto;
   $('opt-threshold').value = settings.threshold;
   $('out-threshold').textContent = Math.round(settings.threshold * 100) + '%';
-  manualView.setWorldOrigin(settings.worldOrigin || { x: 0, y: 0, z: 0 }, { silent: true });
+  const wo = settings.worldOrigin || { x: 0, y: 0, z: 0, rot: 0 };
+  manualView.setWorldOrigin(wo, { silent: true });
+  blockView.setWorldRot(wo.rot || 0);
   syncLivePaletteUI();
 }
 

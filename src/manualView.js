@@ -8,7 +8,7 @@ import { BLOCKS } from './blocks.js';
 import { stateColor } from './blockstates.js';
 import { LayerView, drawLayer, drawIsometricStep, viewDims, LIGHT_THEME, DARK_THEME } from './layerView.js';
 import { Manual3DView } from './blockView.js';
-import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio, resolveSplitOrientation, countLayerOutlineForms } from './manual.js';
+import { computePartStats, buildManualSteps, findStepAtLayer, findAdjacentStepIndex, findNearestStepIndex, formatWorldCoords, clampSplitRatio, resolveSplitOrientation, countLayerOutlineForms, normalizeWorldRot, worldAxisInfo } from './manual.js';
 import { blockTextureInfo, blockForm, blockFormLabel, mcIconHTML, computeMaterials, computeSectionMaterials, formatStacks, cleanBlockId } from './materials.js';
 import { stacks } from './exporters.js';
 
@@ -59,7 +59,7 @@ export class ManualView {
     this.cameraPreset = 'se';
     this.colorMode = 'material';
     this.belowMode = 'dim'; // 'dim' | 'solid' | 'hide'
-    this.worldOrigin = { x: 0, y: 0, z: 0 };
+    this.worldOrigin = { x: 0, y: 0, z: 0, rot: 0 };
     try {
       const savedBelow = localStorage.getItem('shape-layers:belowMode');
       if (savedBelow === 'dim' || savedBelow === 'solid' || savedBelow === 'hide') this.belowMode = savedBelow;
@@ -202,14 +202,22 @@ export class ManualView {
           const val = parseInt($(id)?.value, 10);
           return Number.isFinite(val) ? val : 0;
         };
-        this.setWorldOrigin({ x: parse('f3-x'), y: parse('f3-y'), z: parse('f3-z') });
+        this.setWorldOrigin({ x: parse('f3-x'), y: parse('f3-y'), z: parse('f3-z'), rot: this.worldOrigin.rot || 0 });
       };
       ['f3-x', 'f3-y', 'f3-z'].forEach((id) => {
         const el = $(id);
         if (el) el.addEventListener('input', readF3);
       });
+      document.querySelectorAll('#f3-rot button[data-rot]').forEach((b) => {
+        b.onclick = () => {
+          const rot = normalizeWorldRot(parseInt(b.dataset.rot, 10));
+          this.setWorldOrigin({ ...this.worldOrigin, rot });
+          const info = worldAxisInfo(rot);
+          if (this.onToast) this.onToast(`Compass aligned: blueprint top → ${info.topLabel}`, { duration: 2400 });
+        };
+      });
       const resetBtn = $('manual-f3-reset');
-      if (resetBtn) resetBtn.onclick = () => this.setWorldOrigin({ x: 0, y: 0, z: 0 });
+      if (resetBtn) resetBtn.onclick = () => this.setWorldOrigin({ x: 0, y: 0, z: 0, rot: 0 });
     }
 
     // Toggles
@@ -633,19 +641,37 @@ export class ManualView {
       x: origin && Number.isFinite(origin.x) ? Math.trunc(origin.x) : 0,
       y: origin && Number.isFinite(origin.y) ? Math.trunc(origin.y) : 0,
       z: origin && Number.isFinite(origin.z) ? Math.trunc(origin.z) : 0,
+      rot: normalizeWorldRot(origin && origin.rot),
     };
     this.worldOrigin = next;
-    const isOffset = next.x !== 0 || next.y !== 0 || next.z !== 0;
+    const hasCoords = next.x !== 0 || next.y !== 0 || next.z !== 0;
+    const isOffset = hasCoords || next.rot !== 0;
+    const info = worldAxisInfo(next.rot);
     const fx = $('f3-x'), fy = $('f3-y'), fz = $('f3-z');
     if (fx && document.activeElement !== fx) fx.value = String(next.x);
     if (fy && document.activeElement !== fy) fy.value = String(next.y);
     if (fz && document.activeElement !== fz) fz.value = String(next.z);
+    document.querySelectorAll('#f3-rot button[data-rot]').forEach((b) => {
+      const act = parseInt(b.dataset.rot, 10) === next.rot;
+      b.classList.toggle('active', act);
+      b.setAttribute('aria-pressed', act ? 'true' : 'false');
+    });
+    const rotHint = $('f3-rot-hint');
+    if (rotHint) {
+      rotHint.textContent = next.rot === 0
+        ? `${info.header} (default −Z = North)`
+        : `${info.header} (top → ${info.topLabel})`;
+    }
     const btn = $('manual-f3-btn');
     if (btn) {
       btn.classList.toggle('active', isOffset);
-      btn.textContent = isOffset ? `🧭 F3 ${next.x},${next.y},${next.z}` : '🧭 F3';
+      if (hasCoords && next.rot !== 0) btn.textContent = `🧭 F3 ${next.x},${next.y},${next.z} · ${info.topDir}`;
+      else if (hasCoords) btn.textContent = `🧭 F3 ${next.x},${next.y},${next.z}`;
+      else if (next.rot !== 0) btn.textContent = `🧭 F3 · ${info.topDir}`;
+      else btn.textContent = '🧭 F3';
     }
     this.layerView.setWorldOrigin(next);
+    this.view3d.setWorldRot(next.rot);
     this._sync3DStep();
     this._renderFooter();
     if (!silent && this.onWorldOriginChange) this.onWorldOriginChange(next);

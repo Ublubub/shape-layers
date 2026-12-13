@@ -353,23 +353,46 @@ export function computeRunLengths(v, y, filter = null, { minLen = 3, maxLabels =
   return picked;
 }
 
+// Normalize world orientation quarter-turns (clockwise viewed from above: 0=N, 1=E, 2=S, 3=W for blueprint top -z).
+export function normalizeWorldRot(rot = 0) {
+  const n = Number.isFinite(rot) ? Math.round(rot) : 0;
+  return ((n % 4) + 4) % 4;
+}
+
+const CARDINAL_ORDER = ['n', 'e', 's', 'w'];
+const DIAGONAL_ORDER = ['nw', 'ne', 'se', 'sw'];
+
+// 2D blueprint axis metadata for a given world orientation (`rot` = 0..3).
+export function worldAxisInfo(rot = 0) {
+  const r = normalizeWorldRot(rot);
+  if (r === 1) return { rot: 1, topDir: 'E', topLabel: 'East (+X)', northArrow: '←', uAxis: 'Z', uSign: 1, vAxis: 'X', vSign: -1, header: 'N ←  Z →  X ↑' };
+  if (r === 2) return { rot: 2, topDir: 'S', topLabel: 'South (+Z)', northArrow: '↓', uAxis: 'X', uSign: -1, vAxis: 'Z', vSign: -1, header: 'N ↓  X ←  Z ↑' };
+  if (r === 3) return { rot: 3, topDir: 'W', topLabel: 'West (−X)', northArrow: '→', uAxis: 'Z', uSign: -1, vAxis: 'X', vSign: 1, header: 'N →  Z ←  X ↓' };
+  return { rot: 0, topDir: 'N', topLabel: 'North (−Z)', northArrow: '↑', uAxis: 'X', uSign: 1, vAxis: 'Z', vSign: 1, header: 'N ↑  X →  Z ↓' };
+}
+
 // Unit-direction camera offset for 3D compass presets at an exact orbit distance.
 // Preserving `distance` lets compass buttons (N/E/S/W/NW/NE/SE/SW/Top) swing cleanly without losing zoom.
-export function presetCameraOffset(preset = 'se', distance = 20) {
+// `worldRot` (0..3) maps world compass directions onto the local voxel scene axes.
+export function presetCameraOffset(preset = 'se', distance = 20, worldRot = 0) {
   const d = Math.max(0.001, Number.isFinite(distance) ? distance : 20);
+  const r = normalizeWorldRot(worldRot);
+  const cardinals = {
+    n: [0, -1],
+    s: [0, 1],
+    e: [1, 0],
+    w: [-1, 0],
+  };
   let dx, dy, dz;
   if (preset === 'top') {
-    // Nearly straight down from above (slight south tilt so north stays up)
-    dx = 0; dy = 1.45; dz = 0.08;
+    // Nearly straight down from above with a slight World-South tilt so World North stays at screen top
+    const localSouth = CARDINAL_ORDER[(2 - r + 4) % 4];
+    const [sx, sz] = cardinals[localSouth];
+    dx = sx * 0.08; dy = 1.45; dz = sz * 0.08;
   } else if (preset === 'n' || preset === 's' || preset === 'e' || preset === 'w') {
-    // Cardinal face-on elevated view looking from that compass side toward the center
-    const cardinals = {
-      n: [0, -1],
-      s: [0, 1],
-      e: [1, 0],
-      w: [-1, 0],
-    };
-    const [cx, cz] = cardinals[preset];
+    // Cardinal face-on elevated view looking from that World compass side toward the center
+    const localDir = CARDINAL_ORDER[(CARDINAL_ORDER.indexOf(preset) - r + 4) % 4];
+    const [cx, cz] = cardinals[localDir];
     dx = cx * 1.05;
     dy = 0.78;
     dz = cz * 1.05;
@@ -380,7 +403,9 @@ export function presetCameraOffset(preset = 'se', distance = 20) {
       nw: [-1, -1],
       ne: [1, -1],
     };
-    const [sx, sz] = dirs[preset] || dirs.se;
+    const diagIdx = DIAGONAL_ORDER.indexOf(preset);
+    const localDiag = diagIdx >= 0 ? DIAGONAL_ORDER[(diagIdx - r + 4) % 4] : 'se';
+    const [sx, sz] = dirs[localDiag] || dirs.se;
     dx = sx * 0.78;
     dy = 0.92;
     dz = sz * 0.78;
@@ -390,25 +415,34 @@ export function presetCameraOffset(preset = 'se', distance = 20) {
 }
 
 // Compute CSS rotation degrees for a 2D HUD compass ring so its North (12 o'clock) marker
-// points in the exact screen direction of world North (-Z) from the current 3D camera orbit.
-export function computeCompassHeadingDeg(camX, camZ, targetX = 0, targetZ = 0) {
+// points in the exact screen direction of World North from the current 3D camera orbit.
+export function computeCompassHeadingDeg(camX, camZ, targetX = 0, targetZ = 0, worldRot = 0) {
   const vx = (Number.isFinite(camX) ? camX : 0) - (Number.isFinite(targetX) ? targetX : 0);
   const vz = (Number.isFinite(camZ) ? camZ : 0) - (Number.isFinite(targetZ) ? targetZ : 0);
-  if (Math.hypot(vx, vz) < 1e-6) return 0;
-  return (Math.atan2(vx, vz) * 180) / Math.PI;
+  const r = normalizeWorldRot(worldRot);
+  const baseDeg = Math.hypot(vx, vz) < 1e-6 ? 0 : (Math.atan2(vx, vz) * 180) / Math.PI;
+  let deg = baseDeg - r * 90;
+  while (deg <= -180) deg += 360;
+  while (deg > 180) deg -= 360;
+  return deg;
 }
 
-// Convert build-local (x, y, z) into real Minecraft F3 coordinates using an optional world origin offset.
+// Convert build-local (x, y, z) into real Minecraft F3 coordinates using an optional world origin offset + rotation.
 export function formatWorldCoords(x, y, z, origin = null) {
   const ox = origin && Number.isFinite(origin.x) ? Math.trunc(origin.x) : 0;
   const oy = origin && Number.isFinite(origin.y) ? Math.trunc(origin.y) : 0;
   const oz = origin && Number.isFinite(origin.z) ? Math.trunc(origin.z) : 0;
-  const wx = x + ox;
+  const rot = normalizeWorldRot(origin && origin.rot);
+  let dx = x, dz = z;
+  if (rot === 1) { dx = -z; dz = x; }
+  else if (rot === 2) { dx = -x; dz = -z; }
+  else if (rot === 3) { dx = z; dz = -x; }
+  const wx = dx + ox;
   const wy = y + oy;
-  const wz = z + oz;
-  const isOffset = ox !== 0 || oy !== 0 || oz !== 0;
+  const wz = dz + oz;
+  const isOffset = ox !== 0 || oy !== 0 || oz !== 0 || rot !== 0;
   const text = isOffset ? `X ${wx}, Y ${wy}, Z ${wz}` : `x ${wx}, y ${wy}, z ${wz}`;
-  return { x: wx, y: wy, z: wz, isOffset, text };
+  return { x: wx, y: wy, z: wz, rot, isOffset, text };
 }
 
 // Compute inclusive block span, axis deltas, and diagonal length for the 2D Shift+Drag measure tool.

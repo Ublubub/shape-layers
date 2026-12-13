@@ -15,6 +15,8 @@ import {
   computeRunLengths,
   presetCameraOffset,
   computeCompassHeadingDeg,
+  normalizeWorldRot,
+  worldAxisInfo,
   formatWorldCoords,
   computeMeasureStats,
   clampSplitRatio,
@@ -561,6 +563,57 @@ test('countLayerOutlineForms tallies blocks, slabs, stairs, walls, and details p
     block: 0, slab: 0, stair: 0, wall: 0, detail: 0, total: 0,
   });
 });
+
+test('world orientation rotation aligns F3 coordinates, compass heading, and cardinal presets across all 4 facings', () => {
+  assert.equal(normalizeWorldRot(0), 0);
+  assert.equal(normalizeWorldRot(3), 3);
+  assert.equal(normalizeWorldRot(-1), 3);
+  assert.equal(normalizeWorldRot(5), 1);
+
+  // rot=3: blueprint top (-z) faces World West (-X), blueprint right (+x) faces World North (-Z)
+  const originW = { x: 100, y: 64, z: 200, rot: 3 };
+  // Moving +5 along local +x (right) decreases World Z by 5 (North!)
+  const rightCell = formatWorldCoords(5, 2, 0, originW);
+  assert.deepEqual({ x: rightCell.x, y: rightCell.y, z: rightCell.z }, { x: 100, y: 66, z: 195 });
+  // Moving +4 along local +z (down/back from blueprint top) increases World X by 4 (East!), so local -z is West (-X)
+  const downCell = formatWorldCoords(0, 0, 4, originW);
+  assert.deepEqual({ x: downCell.x, y: downCell.y, z: downCell.z }, { x: 104, y: 64, z: 200 });
+
+  // rot=1: blueprint top (-z) faces World East (+X), blueprint right (+x) faces World South (+Z)
+  const originE = { x: -10, y: 70, z: -20, rot: 1 };
+  const eCell = formatWorldCoords(3, 1, 2, originE);
+  assert.deepEqual({ x: eCell.x, y: eCell.y, z: eCell.z }, { x: -12, y: 71, z: -17 });
+
+  // rot=2: blueprint top (-z) faces World South (+Z)
+  const originS = { x: 10, y: 64, z: 10, rot: 2 };
+  const sCell = formatWorldCoords(2, 0, 3, originS);
+  assert.deepEqual({ x: sCell.x, y: sCell.y, z: sCell.z }, { x: 8, y: 64, z: 7 });
+
+  // 2D axis metadata for rot=3 matches N -> right, Z <- left, X down
+  const infoW = worldAxisInfo(3);
+  assert.equal(infoW.topDir, 'W');
+  assert.equal(infoW.uAxis, 'Z');
+  assert.equal(infoW.uSign, -1);
+  assert.equal(infoW.vAxis, 'X');
+  assert.equal(infoW.vSign, 1);
+
+  // Compass heading with rot=3: camera at local South (0, +10) looking toward local -z (World West)
+  // puts West at top (12 o'clock) and North at right (3 o'clock = +90 deg)
+  assert.ok(Math.abs(computeCompassHeadingDeg(0, 10, 0, 0, 3) - 90) < 1e-9);
+  // Camera at local West (-10, 0) looking toward local +x (World North) puts North at top (0 deg)
+  assert.ok(Math.abs(computeCompassHeadingDeg(-10, 0, 0, 0, 3) - 0) < 1e-9);
+
+  // Clicking World 'n' preset with rot=3 moves camera to local +x (World North edge)
+  const nOffW = presetCameraOffset('n', 10, 3);
+  assert.ok(nOffW.x > 0 && Math.abs(nOffW.z) < 1e-9);
+  // Clicking World 'w' preset with rot=3 moves camera to local -z (World West edge)
+  const wOffW = presetCameraOffset('w', 10, 3);
+  assert.ok(Math.abs(wOffW.x) < 1e-9 && wOffW.z < 0);
+  // Clicking 'top' preset with rot=3 tilts slightly toward World South (local -x) so World North stays screen-up
+  const topOffW = presetCameraOffset('top', 10, 3);
+  assert.ok(topOffW.x < 0 && Math.abs(topOffW.z) < 1e-9);
+});
+
 
 
 

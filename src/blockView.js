@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, blockLabel } from './blocks.js';
 import { maskGeometry, stateGeometry } from './blockShapes.js';
 import { stateColor, stateLabel, shapeFamily, parseState } from './blockstates.js';
-import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn, OUTLINE_FORMS, classifyOutlineForm, computeCompassHeadingDeg } from './manual.js';
+import { cellRole, cellBlockKey, presetCameraOffset, findWalkSpawn, OUTLINE_FORMS, classifyOutlineForm, computeCompassHeadingDeg, normalizeWorldRot } from './manual.js';
 import { fallbackTexture, getBlockMaterial } from './blockTextures.js';
 
 export class FirstPersonWalk {
@@ -386,7 +386,7 @@ function getOutlineMaterials(form, lightTheme) {
   return entry;
 }
 
-function buildNorthMarker(W, D, lightTheme) {
+function buildNorthMarker(W, D, lightTheme, worldRot = 0) {
   if (typeof document === 'undefined') return null;
   const cvs = document.createElement('canvas');
   cvs.width = 256;
@@ -402,7 +402,7 @@ function buildNorthMarker(W, D, lightTheme) {
   ctx.clearRect(0, 0, cvs.width, cvs.height);
   const cx = 128;
 
-  // Arrowhead pointing toward -Z (top of canvas = -Z after rotation.x = -PI/2)
+  // Arrowhead pointing toward -Z in unrotated space (top of canvas = -Z after rotation.x = -PI/2)
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(cx, 18);
@@ -449,9 +449,15 @@ function buildNorthMarker(W, D, lightTheme) {
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.x = -Math.PI / 2;
+  const r = normalizeWorldRot(worldRot);
   const pad = Math.max(1.8, Math.min(3.4, scale * 0.78));
-  mesh.position.set(0, 0.03, -D / 2 - pad);
+  mesh.rotation.order = 'YXZ';
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.rotation.y = (r * Math.PI) / 2;
+  if (r === 1) mesh.position.set(-W / 2 - pad, 0.03, 0);
+  else if (r === 2) mesh.position.set(0, 0.03, D / 2 + pad);
+  else if (r === 3) mesh.position.set(W / 2 + pad, 0.03, 0);
+  else mesh.position.set(0, 0.03, -D / 2 - pad);
   mesh.renderOrder = 2;
   mesh.raycast = () => {};
   mesh.userData = { northMarker: true, tex };
@@ -773,6 +779,7 @@ export class BlockView {
     this.layerOutlines = true;
     this.highlightForm = null;
     this.lightTheme = document.documentElement.dataset.resolvedTheme === 'light';
+    this.worldRot = 0;
     this.colorMode = 'material';
     this.ray = new THREE.Raycaster();
     this._focusAnim = null;
@@ -794,6 +801,14 @@ export class BlockView {
   setColorMode(m) { this.colorMode = m; this.rebuild(); }
   setLayerOutlines(on) { this.layerOutlines = !!on; this.rebuild(); }
   setHighlightForm(form) { this.highlightForm = form || null; this.rebuild(); }
+  setWorldRot(rot) {
+    const next = normalizeWorldRot(rot);
+    if (this.worldRot === next) return;
+    this.worldRot = next;
+    this._lastHeading = NaN;
+    if (this.v) this._rebuildNorthMarker();
+    this._emitCompassHeading();
+  }
   applyTheme(light) {
     this.lightTheme = !!light;
     this.scene.background = new THREE.Color(light ? 0xdfe8ef : 0x15181d);
@@ -807,7 +822,7 @@ export class BlockView {
     disposeNorthMarker(this.northMarker);
     this.northMarker = null;
     if (!this.v) return;
-    this.northMarker = buildNorthMarker(this.v.W, this.v.D, this.lightTheme);
+    this.northMarker = buildNorthMarker(this.v.W, this.v.D, this.lightTheme, this.worldRot);
     if (this.northMarker) this.scene.add(this.northMarker);
   }
 
@@ -818,7 +833,7 @@ export class BlockView {
     const t = this.controls.target;
     const curDist = this.camera.position.distanceTo(t);
     const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, curDist));
-    const off = presetCameraOffset(dir, dist);
+    const off = presetCameraOffset(dir, dist, this.worldRot);
     const endPos = new THREE.Vector3(t.x + off.x, t.y + off.y, t.z + off.z);
     this._orbitAnim = {
       startPos: this.camera.position.clone(),
@@ -841,13 +856,16 @@ export class BlockView {
     if (!this.onCompassHeading) return;
     let deg;
     if (this.walk.active) {
-      deg = (this.walk.yaw * 180) / Math.PI;
+      deg = (this.walk.yaw * 180) / Math.PI - this.worldRot * 90;
+      while (deg <= -180) deg += 360;
+      while (deg > 180) deg -= 360;
     } else {
       deg = computeCompassHeadingDeg(
         this.camera.position.x,
         this.camera.position.z,
         this.controls.target.x,
         this.controls.target.z,
+        this.worldRot,
       );
     }
     if (!Number.isFinite(deg)) return;
@@ -1048,6 +1066,7 @@ export class Manual3DView {
     this.northMarker = null;
     this.stepFrame = null;
     this.lightTheme = document.documentElement.dataset.resolvedTheme === 'light';
+    this.worldRot = 0;
     this.stepOpts = { yStart: 0, yEnd: 0, filter: null, highlightKey: null, highlightForm: null, colorMode: 'material', focusBox: null, belowMode: 'dim', layerOutlines: true };
     this.preset = 'se';
     this.hasFramed = false;
@@ -1100,6 +1119,15 @@ export class Manual3DView {
   toggleWalk() { if (this.walk.active) this.exitWalk(); else this.enterWalk(); }
   resetWalkSpawn() { if (this.walk.active) this.walk.resetSpawn(this.v); }
 
+  setWorldRot(rot) {
+    const next = normalizeWorldRot(rot);
+    if (this.worldRot === next) return;
+    this.worldRot = next;
+    this._lastHeading = NaN;
+    if (this.v) this._rebuildGrid(this.lightTheme);
+    this._emitCompassHeading();
+  }
+
   applyTheme(light) {
     this.lightTheme = !!light;
     this.scene.background = new THREE.Color(light ? 0xe7edf3 : 0x15181e);
@@ -1118,7 +1146,7 @@ export class Manual3DView {
     this.grid = new THREE.GridHelper(size, size, light ? 0x8ea0b2 : 0x3b4d45, light ? 0xcfd7e0 : 0x242a33);
     this.grid.position.set(((this.v.W + size) % 2) * 0.5, -0.002, ((this.v.D + size) % 2) * 0.5);
     this.scene.add(this.grid);
-    this.northMarker = buildNorthMarker(this.v.W, this.v.D, light);
+    this.northMarker = buildNorthMarker(this.v.W, this.v.D, light, this.worldRot);
     if (this.northMarker) this.scene.add(this.northMarker);
   }
 
@@ -1164,7 +1192,7 @@ export class Manual3DView {
     const t = this.controls.target;
     const curDist = this.camera.position.distanceTo(t);
     const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, curDist));
-    const off = presetCameraOffset(dir, dist);
+    const off = presetCameraOffset(dir, dist, this.worldRot);
     const endPos = new THREE.Vector3(t.x + off.x, t.y + off.y, t.z + off.z);
     this._orbitAnim = {
       startPos: this.camera.position.clone(),
@@ -1187,13 +1215,16 @@ export class Manual3DView {
     if (!this.onCompassHeading) return;
     let deg;
     if (this.walk.active) {
-      deg = (this.walk.yaw * 180) / Math.PI;
+      deg = (this.walk.yaw * 180) / Math.PI - this.worldRot * 90;
+      while (deg <= -180) deg += 360;
+      while (deg > 180) deg -= 360;
     } else {
       deg = computeCompassHeadingDeg(
         this.camera.position.x,
         this.camera.position.z,
         this.controls.target.x,
         this.controls.target.z,
+        this.worldRot,
       );
     }
     if (!Number.isFinite(deg)) return;
@@ -1249,7 +1280,7 @@ export class Manual3DView {
       const t = this.controls.target;
       const curDist = this.camera.position.distanceTo(t);
       const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, curDist));
-      const off = presetCameraOffset(preset, dist);
+      const off = presetCameraOffset(preset, dist, this.worldRot);
       this.camera.position.set(t.x + off.x, t.y + off.y, t.z + off.z);
       this.controls.update();
       return;
@@ -1264,7 +1295,7 @@ export class Manual3DView {
     const cy = Math.min(H * 0.6, Math.max(1, bh * 0.45));
     const span = Math.max(bw, bd, bh * 0.9);
     const dist = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, Math.max(12, span * 1.35) * 1.44));
-    const off = presetCameraOffset(preset, dist);
+    const off = presetCameraOffset(preset, dist, this.worldRot);
 
     this.controls.target.set(cx, cy, cz);
     this.camera.position.set(cx + off.x, cy + off.y, cz + off.z);

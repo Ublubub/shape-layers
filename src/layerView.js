@@ -1,6 +1,6 @@
 import { BLOCKS, FULL, BOTTOM, TOP, STAIR, CUSTOM, stairInfo, blockLabel } from './blocks.js';
 import { parseState, shapeFamily, stateMask, stateColor, stateLabel } from './blockstates.js';
-import { cellRole, cellBlockKey, computeRunLengths, formatWorldCoords, computeMeasureStats, OUTLINE_FORMS, classifyOutlineForm } from './manual.js';
+import { cellRole, cellBlockKey, computeRunLengths, formatWorldCoords, computeMeasureStats, OUTLINE_FORMS, classifyOutlineForm, normalizeWorldRot, worldAxisInfo } from './manual.js';
 import { blockTextureInfo } from './materials.js';
 
 const tex2DCache = new Map();
@@ -776,6 +776,7 @@ export class LayerView {
       x: origin && Number.isFinite(origin.x) ? Math.trunc(origin.x) : 0,
       y: origin && Number.isFinite(origin.y) ? Math.trunc(origin.y) : 0,
       z: origin && Number.isFinite(origin.z) ? Math.trunc(origin.z) : 0,
+      rot: normalizeWorldRot(origin && origin.rot),
     };
     this.draw();
   }
@@ -909,7 +910,9 @@ export class LayerView {
     const { U, V } = viewDims(this.v, this.mode);
     const cs = this.zoom, ox = this.pan.x, oy = this.pan.y;
     const wo = this.worldOrigin;
-    const hasOrigin = wo.x !== 0 || wo.y !== 0 || wo.z !== 0;
+    const wRot = normalizeWorldRot(wo.rot);
+    const hasOrigin = wo.x !== 0 || wo.y !== 0 || wo.z !== 0 || wRot !== 0;
+    const axisInfo = worldAxisInfo(wRot);
 
     if (this.mode === 'top') {
       drawLayer(ctx, this.v, this.layer, {
@@ -935,16 +938,19 @@ export class LayerView {
 
     if (this.measure) this._drawMeasure(ctx, ox, oy, cs);
 
-    // rulers (respecting Minecraft F3 world origin when set)
+    // rulers (respecting Minecraft F3 world origin + orientation rotation when set)
     ctx.fillStyle = t.grid10;
     ctx.font = '11px system-ui, sans-serif';
     const step = this.zoom >= 14 ? 5 : this.zoom >= 5 ? 10 : 50;
-    const uOffset = this.mode === 'side' ? wo.z : wo.x;
+    const hAxis = this.mode === 'side' ? axisInfo.vAxis : axisInfo.uAxis;
+    const hSign = this.mode === 'side' ? axisInfo.vSign : axisInfo.uSign;
+    const hOffset = hAxis === 'X' ? wo.x : wo.z;
     ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    for (let u = 0; u <= U; u += step) ctx.fillText(String(u + uOffset), ox + u * cs, oy - 6);
+    for (let u = 0; u <= U; u += step) ctx.fillText(String(hOffset + hSign * u), ox + u * cs, oy - 6);
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     if (this.mode === 'top') {
-      for (let r = 0; r <= V; r += step) ctx.fillText(String(r + wo.z), ox - 6, oy + r * cs);
+      const vOffset = axisInfo.vAxis === 'X' ? wo.x : wo.z;
+      for (let r = 0; r <= V; r += step) ctx.fillText(String(vOffset + axisInfo.vSign * r), ox - 6, oy + r * cs);
     } else {
       for (let y = 0; y <= V; y += step) ctx.fillText(String(y + wo.y), ox - 6, oy + (V - y) * cs);
     }
@@ -952,16 +958,20 @@ export class LayerView {
     let label;
     if (this.mode === 'top') {
       const yDisp = hasOrigin ? `Y=${this.layer + wo.y}` : `y=${this.layer}`;
-      label = `Top blueprint · Layer ${this.layer + 1} (${yDisp})   N ↑  x →  z ↓   ·   Shift+drag measure · Dbl-click focus 3D`;
+      const axTxt = hasOrigin ? axisInfo.header : 'N ↑  x →  z ↓';
+      label = `Top blueprint · Layer ${this.layer + 1} (${yDisp})   ${axTxt}   ·   Shift+drag measure · Dbl-click focus 3D`;
     } else {
       const st = sectionStats(this.v, this.mode, this.slice[this.mode]);
-      const axis = this.mode === 'front' ? 'x' : 'z';
-      const sliceDisp = this.mode === 'front' ? (this.slice.front + wo.z) : (this.slice.side + wo.x);
-      const midDisp = st.mid + (this.mode === 'front' ? wo.x : wo.z);
-      label = (this.mode === 'front'
-        ? `Front section ${hasOrigin ? 'Z' : 'z'} = ${sliceDisp}  (x →  y ↑)`
-        : `Side section ${hasOrigin ? 'X' : 'x'} = ${sliceDisp}  (z →  y ↑)`) +
-        `   ·   width ${st.width}` + (st.clear !== null ? `   ·   clear at ${axis}=${midDisp}: ${st.clear}` : '') +
+      const sliceAxis = this.mode === 'front' ? axisInfo.vAxis : axisInfo.uAxis;
+      const sliceSign = this.mode === 'front' ? axisInfo.vSign : axisInfo.uSign;
+      const sliceBase = sliceAxis === 'X' ? wo.x : wo.z;
+      const sliceDisp = sliceBase + sliceSign * this.slice[this.mode];
+      const midDisp = hOffset + hSign * st.mid;
+      const hDirArrow = hSign > 0 ? '→' : '←';
+      const hAxisDisp = hasOrigin ? hAxis : hAxis.toLowerCase();
+      const sAxisDisp = hasOrigin ? sliceAxis : sliceAxis.toLowerCase();
+      label = `${this.mode === 'front' ? 'Front' : 'Side'} section ${sAxisDisp} = ${sliceDisp}  (${hAxisDisp} ${hDirArrow}  y ↑)` +
+        `   ·   width ${st.width}` + (st.clear !== null ? `   ·   clear at ${hAxisDisp}=${midDisp}: ${st.clear}` : '') +
         '   ·   Shift+drag measure';
     }
     ctx.fillText(label, 10, 8);
@@ -979,7 +989,7 @@ export class LayerView {
       return;
     }
     const wo = this.worldOrigin;
-    const hasOrigin = wo.x !== 0 || wo.y !== 0 || wo.z !== 0;
+    const hasOrigin = wo.x !== 0 || wo.y !== 0 || wo.z !== 0 || normalizeWorldRot(wo.rot) !== 0;
     let i, where, cell = null;
     if (this.mode === 'top') {
       i = u + row * this.v.W + this.layer * this.v.W * this.v.D;
@@ -993,7 +1003,7 @@ export class LayerView {
       const cz = this.mode === 'front' ? this.slice.front : u;
       const wc = formatWorldCoords(cx, y, cz, wo);
       where = hasOrigin
-        ? (this.mode === 'front' ? `X ${wc.x}, Y ${wc.y}, Z ${wc.z}` : `X ${wc.x}, Y ${wc.y}, Z ${wc.z}`)
+        ? `X ${wc.x}, Y ${wc.y}, Z ${wc.z}`
         : (this.mode === 'front' ? `x ${u}, y ${y}` : `z ${u}, y ${y}`);
     }
     if (this.onHoverCell && (!this.hoverCell || !cell || this.hoverCell.x !== cell.x || this.hoverCell.z !== cell.z)) {

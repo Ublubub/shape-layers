@@ -2441,6 +2441,33 @@ dialog.lit-dialog::backdrop {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.f3-rot-sec {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.f3-rot-lbl {
+  font-size: 11px;
+  color: var(--muted);
+}
+.f3-rot-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0;
+}
+.f3-rot-seg button {
+  padding: 4px 0;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.f3-rot-hint {
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 
 /* 3D Top-Right Bar (Walk + Below-Layer Visibility Toggle) */
 .manual-3d-top-right {
